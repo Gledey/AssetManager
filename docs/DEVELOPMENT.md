@@ -1,0 +1,591 @@
+# AssetManager 架构与开发维护指南
+本文以包含 `package.json` 和 `src-tauri/` 的目录为仓库根目录。所有源码路径相对此目录，命令默认从仓库根目录的 PowerShell 执行。示例使用虚构资产，尖括号中的占位符需要替换，程序不会自动展开它们。
+
+## 阅读路线
+- 初次接手，先读[运行模型](#运行模型)、[文件地图](#文件地图)和[磁盘契约](#磁盘契约)。
+- 排查资源缺失，读[扫描和发现](#扫描和发现)与[文件系统提交](#文件系统提交)。
+- 修改字段，交叉核对[接口数据](#接口数据)、[命令清单](#命令清单)与[编辑和同步](#编辑和同步)。
+- 修改导入，重点读[商品预览状态机](#商品预览状态机)和[三种创建方式](#三种创建方式)。
+- 排查 Windows 行为，读[桌面边界](#桌面边界)和[排障索引](#排障索引)。
+- 准备发布，读[开发与发布](#开发与发布)。
+
+## 运行模型
+AssetManager 是面向 Windows 11 的本地文件资产管理器。React 在 WebView2 中维护视图和草稿，Rust 负责磁盘、网络与系统调用。分类就是目录层级。一个带 `_meta.toml` 的目录代表一项资源。
+资源键是相对库根的路径，移动或重命名会改变键。没有持久 UUID。任何本体格式均可存放。扫描遇到资源标记就停止向下递归。元数据和本体以磁盘为准，索引只保存目录骨架和忽略决定。应用启动及刷新时重新扫描，没有后台文件监听或元数据数据库。
+
+```text
+React 视图 → src/api.ts → Tauri invoke → main.rs
+                                         ├─ Mutex<Store> → Library → 目录和索引
+                                         ├─ Pending → Booth JSON 和临时图片
+                                         └─ AppHandle → 封面文件访问授权
+扫描结果 → App → 分类树、过滤网格 → 单项详情 → 编辑草稿
+```
+### 状态所有权
+| 状态 | 所有者 | 有效期 |
+| --- | --- | --- |
+| 资源数据 | 资源目录 | 随物理文件移动 |
+| 当前库和骨架 | `Store` 数据目录 | 跨启动，单库 |
+| 商品缓存 | Rust `Pending` | 当前进程，按商品 ID |
+| 视图、弹窗、已选详情 | `App` | 当前窗口 |
+| 分类候选路径、版本源、编辑覆盖值 | 对应 React 组件 | 当前操作 |
+| 界面及回收偏好 | WebView `localStorage` | 当前 WebView 存储环境 |
+
+`main.rs::run` 持有 `Mutex<Store>`，将内部错误链格式化为字符串。多数命令通过 `Store::library` 重新读取根路径和索引。同一进程内通过该锁串行执行库操作，外部文件管理器不受此锁约束。
+商品请求及涉及下载的写入使用 `spawn_blocking`，避免直接阻塞界面线程。预览先请求商品再访问库。单项同步会在持有库锁期间联网。排查命令排队时同时查看网络延迟、磁盘复制和锁作用域。
+
+## 文件地图
+### 前端
+下表文件均在 `src/`，入口 HTML 位于仓库根目录。
+
+| 文件 | 职责与主要协作者 |
+| --- | --- |
+| `main.tsx` | 创建 React 根，加载样式并渲染 App |
+| `App.tsx` | 启动读取、切库、扫描、筛选状态、主题、弹窗、移动确认及错误反馈 |
+| `api.ts` | TypeScript 数据契约、命令封装、文件对话框、路径拆分与分类扁平化 |
+| `shared.tsx` | 原生 dialog 封装、上下文菜单、剪贴板反馈、封面、共享字段及标签解析 |
+| `SidebarTree.tsx` | 子树计数、隐藏空分类、独立搜索、折叠、行内改名及拖动目标 |
+| `CategoryTreePicker.tsx` | 从真实路径和虚路径生成可搜索树，管理浮层和原分类标识 |
+| `AssetGrid.tsx` | 计算可见集合、排序、标题选择、卡片快捷操作、右键菜单与同步入口 |
+| `AssetDetail.tsx` | 只读与编辑切换、本体图标、版本重识别、差异补丁、封面及删除确认 |
+| `CreateAssetModal.tsx` | Booth、手动、纳管共用表单，合并版本源、封面和分类选择 |
+| `UntrackedDrawer.tsx` | 区分缺标记目录、待定目录与散文件，分派纳管、确认和忽略 |
+| `BoothSyncModal.tsx` | 固定同步范围、确认、串行进度、错误汇总及完成后刷新 |
+| `useBoothPreview.ts` | 商品链接解析、失焦请求、Promise 复用与过期结果隔离 |
+| `useFileDrop.ts` | WebView 外部拖放订阅、接收目标判断、路径合并及解绑 |
+| `useCardDrag.ts` | 指针捕获、阈值、命中检测、幽灵标签及取消清理 |
+| `titleFormat.ts` | 纯展示函数 `cleanCardTitle`，不参与持久化 |
+| `styles.css` | Tailwind 入口、主题变量、层级、拖放反馈、变更高亮和响应式布局 |
+
+### Rust
+下表文件均在 `src-tauri/src/`。
+
+| 文件 | 职责与主要协作者 |
+| --- | --- |
+| `main.rs` | 构建 Tauri、挂载 dialog、注册全部命令、管理共享状态与文件授权 |
+| `index_store.rs` | 数据目录、配置、Tree/Index、原子写入、路径和名称验证 |
+| `scanner.rs` | 遍历分类、与旧骨架比较、并行读取资源、回写新骨架 |
+| `library.rs` | 分类与资源 CRUD、待纳管校验、提交和回滚、打开本体 |
+| `metadata.rs` | 字段模型、TOML 解析和排序、有效封面、本体清单及更新 |
+| `folder_cover.rs` | Windows 专用文件属性、INI、Shell 通知与回滚快照 |
+| `booth.rs` | HTTP、商品缓存、分类映射、首图验证、导入、同步及来源回收 |
+| `version.rs` | 版本候选生成、噪声屏蔽、前缀与末尾规则 |
+| `tests.rs` | 仅测试构建引入，使用临时目录、商品样例和可替换的图片加载函数 |
+
+### 工程配置
+- `index.html` 在 React 挂载前解析主题和配色，避免首次绘制闪烁。
+- `package.json` 定义前端依赖及 `dev`、`build`、`tauri` 脚本。
+- `pnpm-lock.yaml` 锁定前端依赖，`pnpm-workspace.yaml` 声明构建脚本许可。
+- `tsconfig.json` 启用严格类型检查，覆盖前端源码与 Vite 配置。
+- `vite.config.ts` 加载 React 和 Tailwind，固定开发端口，忽略 Rust 和开发数据目录。
+- `src-tauri/Cargo.toml` 和 `Cargo.lock` 定义并锁定桌面程序依赖。
+- `src-tauri/build.rs` 调用 `tauri_build::build()`。
+- `src-tauri/tauri.conf.json` 定义窗口、前端构建、拖放、CSP 和打包策略。
+- `src-tauri/capabilities/default.json` 规定主窗口可用权限。
+- `src-tauri/icons/icon.ico` 是 Windows 程序图标，需随源码保留。
+
+## 磁盘契约
+### 目录示例
+```text
+<LIBRARY_ROOT>/
+├─ Clothing/
+│  ├─ Jackets/
+│  │  └─ Raincoat/
+│  │     ├─ _meta.toml
+│  │     ├─ _cover.png
+│  │     ├─ desktop.ini
+│  │     ├─ Raincoat_v1.02.zip
+│  │     └─ Textures/
+│  └─ Common/
+│     └─ _meta.toml
+├─ Loose.zip
+└─ Inbox/
+```
+`Clothing/Jackets` 是分类，`Clothing/Jackets/Raincoat` 是资源键。`Textures` 是资源本体。即使内部还有标记文件，也不会成为分类或独立资源。同一层可以混放子分类、资源和未注册条目。
+根目录的相对路径为 `""`。IPC 中的库内路径统一以 `/` 分段。
+
+### 资源描述文件
+`_meta.toml` 是唯一扫描标记。下面同时展示 12 个标准键和可选附加链接。
+
+```toml
+# 可保留手写备注
+name = "Raincoat"
+url = "https://example.com/catalog/raincoat"
+author = "Example Studio"
+published_at = "2025-04-10T09:30:00+09:00"
+version = "1.02"
+cover = "_cover.png"
+is_adult = false
+created_at = "2025-05-01T14:20:00.000+08:00"
+tags = ["Clothing", "Rain"]
+alias = "雨衣"
+description = """
+包含服装与贴图。
+使用说明见附加链接。
+"""
+schema_version = 1
+
+[[extra_urls]]
+label = "说明文档"
+url = "https://example.com/docs/raincoat"
+```
+标准键顺序由 `metadata.rs::FIELD_ORDER` 决定。表内序号也是写回顺序。
+
+| 序号 | 键 | 类型 | 缺省与写入规则 |
+| ---: | --- | --- | --- |
+| 1 | `name` | string | 缺失或空白回退目录名，显式提交名称不能为空 |
+| 2 | `url` | string | 默认空，仅有非空主链接时展示链接操作 |
+| 3 | `author` | string | 默认空，Booth 取店铺名 |
+| 4 | `published_at` | string | 默认空，保存带时区的 ISO 8601 文本 |
+| 5 | `version` | string | 默认空，保留前导零、点号和字母后缀 |
+| 6 | `cover` | string | 仅顶层文件名，缺键与空字符串含义不同 |
+| 7 | `is_adult` | bool | 默认 false |
+| 8 | `created_at` | string | 创建时写本地 RFC 3339 毫秒时间，缺省回退目录创建时间 |
+| 9 | `tags` | string[] | 默认空数组，数组顺序参与比较 |
+| 10 | `alias` | string | 单值备注名，默认空，允许用户手写 |
+| 11 | `description` | string | 默认空，Booth 导入留空 |
+| 12 | `schema_version` | integer | 新建写 1，详情读取缺省为 1 |
+
+时间字段应保留引号。原生 TOML 日期类型不走字符串读取分支。读文件允许 UTF-8 BOM，解析错误会带文件路径返回。手写文件可以缺键，编辑不会无条件补齐所有旧键。写回时使用 `toml_edit::DocumentMut`，替换值继承原有装饰信息。
+已知字段按规范重排，未知字段保留。不要依赖旧键的绝对行号。`aliases` 与 `updated_at` 属于可能存在的旧字段，应用不主动生成或刷新。`[[extra_urls]]` 由详情读取，当前表单不提供编辑入口。不要通过重新序列化前端对象覆盖整份文件，否则会丢失未知内容。
+更新名称只改显示元数据。已有资源的目录名不会随编辑名称自动改变。移动分类不写任何分类字段，也不改动描述文件的字节和修改时间。
+
+### 封面和本体
+1. `cover = ""` 明确禁止自动探测。
+2. 非空配置指向有效顶层图片时直接使用。
+3. 缺键或指定图片不可用时，先找 `_cover.*`，再找 `cover.*`。
+4. 每组按 `jpg、png、webp、jpeg、gif、bmp` 顺序探测。
+5. 找不到图片时前端显示占位图。新建无图一般省略 `cover`。
+
+本体计数只看直接子项，排除标记、当前有效封面与系统杂项。自定义封面解除引用后可能重新成为普通本体文件。本体列表按目录优先、名称升序排列，双击交由系统默认程序打开。
+
+### 配置与骨架
+`config.toml` 只记录当前库。占位符表示实际选择后保存的规范化路径。
+
+```toml
+library_root = "<LIBRARY_ROOT>"
+```
+`tree_index.json` 示例与上面的目录示例对应，假设已忽略 Inbox。
+
+```json
+{
+  "schema_version": 1,
+  "library_root": "<LIBRARY_ROOT>",
+  "tree": {
+    "categories": {
+      "Clothing": {
+        "categories": {
+          "Jackets": { "assets": ["Raincoat"] }
+        },
+        "assets": ["Common"]
+      }
+    }
+  },
+  "ignored": ["Inbox"]
+}
+```
+- `categories` 是分类名到下一层 Tree 的映射，`assets` 只存当前层资源目录名。
+- 两者为空时允许省略，空分类可表示为 `{}`。
+- `ignored` 存放库内相对路径，文件和目录均可加入，缺省为空。
+- Rust 使用 `BTreeMap` 和 `BTreeSet` 保持可预测的排序与去重。
+- 索引不包含描述内容、封面字节、资源版本或绝对本体路径。
+- 配置与索引根路径字符串相同时才复用骨架，当前索引版本为 1。
+- 索引损坏会停止覆盖并报错。先备份，再决定是否重新初始化。
+- 切库后的首次成功扫描会覆盖单份索引。切回原库不保证找回旧忽略决定。
+
+### 界面偏好
+`localStorage` 值都是字符串。布尔偏好由组件显式转换。
+
+| 键 | 默认 | 生效位置 |
+| --- | --- | --- |
+| `theme` | `system` | 跟随系统，或固定 `light` / `dark`，无效值按系统处理 |
+| `palette` | `forest` | 森绿、青蓝绿、静蓝、暮紫、暖琥珀 |
+| `treeLines` | `true` | 侧栏和选择器共同的层级线开关 |
+| `hideEmpty` | `false` | 仅隐藏侧栏中整棵子树无资源的分类 |
+| `preferAlias` | `true` | 卡片优先显示非空备注名 |
+| `cleanTitle` | `true` | 以原名显示卡片时启用净化 |
+| `deleteSourceDefault` | `false` | 每次外部创建表单的回收复选框初值 |
+
+配色枚举依次为 `forest`、`teal`、`ocean`、`iris`、`amber`。新增配色需同时更新首屏白名单、App 选项和 CSS 的浅暗变量。`system` 监听 `prefers-color-scheme: dark`，切换固定模式时移除监听。
+搜索、排序、折叠集合、弹窗与当前详情属于内存状态。
+
+## 接口数据
+`src/api.ts` 是前端入口。下列类型描述传输结构，`?` 表示可省略。返回的 Rust `Option::None` 通常为 JSON null。相对路径、时间和计数以磁盘读取结果为准。
+
+```ts
+type Fields = {
+  name: string, author: string, version: string, published_at: string
+  is_adult: boolean, tags: string[], url: string, alias: string, description: string
+}
+type Asset = Fields & {
+  rel_path: string, created_at: string, cover_path: string | null, item_count: number
+}
+type Entry = { name: string, rel_path: string, is_dir: boolean }
+type Detail = Asset & {
+  items: Entry[], schema_version: number, cover: string | null
+  extra_urls: { label: string, url: string }[]
+}
+type Tree = { categories?: Record<string, Tree>, assets?: string[] }
+type Discovery = { rel_path: string, is_dir: boolean, has_direct_files: boolean }
+type Scan = {
+  library_root: string, tree: Tree, assets: Asset[], untracked_dirs: Discovery[]
+  missing_toml_dirs: string[], ignored_count: number
+}
+type Patch = Partial<Fields> & { cover_path?: string, clear_cover?: boolean }
+type Origin = {
+  sources: string[], existing_rel_path?: string, existing_is_dir?: boolean, delete_sources?: boolean
+}
+type Create = Fields & Origin & {
+  category_rel_path: string, booth_item_id?: string, cover_path?: string
+}
+type Import = Origin & { item_id: string, category: string, version_source?: string }
+type CreateResult = { rel_path: string, source_delete_failures: string[] }
+type BoothPreview = Pick<Fields, "name" | "url" | "author" | "published_at" | "is_adult" | "tags"> & {
+  item_id: string, booth_category: string, suggested_category: string
+  existing_category: string | null, has_cover: boolean
+}
+```
+Rust 的 `AssetDetail.asset` 使用 Serde 展平，前端直接访问 `detail.name`。上面的 Detail 包含后端完整返回值，前端接口只声明目前实际使用的子集。`cover` 是配置值，`cover_path` 是解析后的本机文件路径，两者可能不同。
+`untracked_dirs` 沿用历史名称，判断文件类型必须读取 `is_dir`。创建字段展平到 `input`。编辑时省略键表示保持原值，空字符串、空数组和 false 都可表达显式修改。
+`sources` 存外部本体路径，`existing_rel_path` 存库内待纳管路径，两种来源互斥。`booth_item_id` 指向缓存商品，客户端不能直接指定用于下载的图片 URL。`CreateResult.rel_path` 是最终路径，不能拿原始商品名自行拼接。
+
+## 命令清单
+以 `main.rs` 的 `generate_handler!` 为准，共 22 个应用命令。参数列采用前端 `invoke` 外层键名。对象内部保留 Rust 的 snake_case。`AppHandle` 和 `State` 由 Tauri 注入，前端不传。
+表中为 Promise 成功值，`void` 表示无业务返回。失败通常拒绝为字符串。
+
+| 命令 | 参数 | 成功值 | 职责 |
+| --- | --- | --- | --- |
+| `get_library_root` | 无 | string 或 null | 读取当前库配置 |
+| `set_library_root` | path | void | 校验并保存库路径，前端另行扫描 |
+| `scan_library` | 无 | Scan | 实读元数据，保存骨架并授权封面 |
+| `get_asset_detail` | relPath | Detail | 读取单项与本体清单，授权实际封面 |
+| `confirm_as_category` | relPath | void | 将待定目录或缺标记目录确认为分类 |
+| `get_unregistered_items` | relPath | Entry[] | 返回待纳管目录的顶层版本候选 |
+| `ignore_dirs` | relPaths | void | 校验全组后一次保存忽略集合，单项也传数组 |
+| `clear_ignored` | 无 | void | 清空当前索引忽略集合 |
+| `create_category` | parentRelPath, name | string | 创建分类并返回实际路径 |
+| `rename_category` | relPath, newName | string | 改目录名、子树键和忽略前缀 |
+| `delete_category` | relPath | void | 仅删除物理空目录 |
+| `detect_version` | sources, existing? | string | 识别本地版本，无结果为空字符串 |
+| `fetch_booth_preview` | url, fresh? | BoothPreview | 拉取或复用商品并匹配分类 |
+| `import_booth` | request: Import | CreateResult | 使用缓存商品和版本源完成导入或纳管 |
+| `create_asset` | input: Create | CreateResult | 手动创建或纳管，可引用 Booth 首图 |
+| `update_asset` | relPath, patch, boothItemId? | void | 应用差异字段和封面，保持位置 |
+| `sync_booth_asset` | relPath | updated 或 unchanged | 联网同步单项并按差异提交 |
+| `move_asset` | relPath, targetCategoryRelPath | string | 物理移动并返回新路径 |
+| `delete_asset` | relPath | void | 将整个资源目录移至回收站 |
+| `open_in_explorer` | relPath | void | 通过系统打开已校验目录 |
+| `open_path` | relPath | void | 打开顶层本体文件或目录 |
+| `open_url` | url | void | 仅接受带主机的 HTTP 或 HTTPS 链接 |
+
+```ts
+await invoke("ignore_dirs", { relPaths: ["Inbox", "Loose.zip"] })
+await invoke("update_asset", {
+  relPath: "Clothing/Jackets/Raincoat",
+  patch: { alias: "短款雨衣", tags: ["Rain", "Jacket"] }
+})
+```
+新增命令时同步检查注册、参数命名、返回序列化、前端封装和错误展示。系统文件选择由 dialog 插件承担，不计入上述应用命令。
+
+## 扫描和发现
+1. `App` 先读当前库配置，空配置进入选择库界面。
+2. 选库时校验目录存在、可读、没有资源标记且不包含程序数据目录。
+3. `Library::walk` 在每层分类读取直接子项，排除系统杂项、忽略路径和链接。
+4. 收集资源路径后，Rayon 并行调用 `metadata::read`，最后按相对路径排序。
+5. 生成视图树和持久化树。缺标记条目只补回持久化树，避免混入正常资源计数。
+6. 保存骨架后，命令逐项授权有效封面路径并返回视图。
+
+| 磁盘与旧索引 | 行为 |
+| --- | --- |
+| 首次扫描、普通目录 | 当作已有分类继续递归，不预建任何目录 |
+| 根或分类下的普通散文件 | 即使首次扫描也报告，`has_direct_files=true` |
+| 发现 `_meta.toml` | 收为资源，不继续向下遍历 |
+| 已知资源丢失标记 | 保留旧身份，持续提示补建或转为分类 |
+| 已知分类 | 继续递归 |
+| 新出现的无标记目录 | 只列最外层，探测直属文件作为建议依据 |
+| 节点已从磁盘消失 | 重建时从树中移除 |
+
+外部移动到已知分类的资源按旧路径消失、新路径出现处理。放入新裸目录深处的资源，要等外层目录被确认为分类后才能被扫描。散文件不能确认为分类。忽略全部只处理当前未注册列表，跳过缺标记资源。清除忽略后需重新扫描。忽略数量来自集合长度，可能包含已不存在的路径。
+`junk` 忽略 ASCII 大小写，过滤 `.git`、`Thumbs.db`、`desktop.ini`、`$RECYCLE.BIN` 和 `System Volume Information`。扫描错误会中断本次收集，不要把读取错误当成空库并覆盖已有索引。
+
+## 商品预览状态机
+### URL、字段和缓存
+- 主站链接形如 `https://booth.pm/<locale>/items/<id>`，店铺链接形如 `https://<shop>.booth.pm/items/<id>`。
+- 允许查询串、锚点和结尾斜杠。主站缺少语言段的商品路径会被拒绝。
+- `itemId` 与 `item_id` 分别校验前后端输入。后端要求 ID 为 ASCII 数字。
+- 仅用 ID 构建 `https://booth.pm/en/items/<id>.json`，保持英文分类名。
+- 客户端使用 HTTPS、系统代理和 15 秒超时。商品请求携带 `adult=confirmed`，不提供账户登录能力。
+- 官方 `url` 去除首尾空格，缺失时回退至 `https://booth.pm/zh-cn/items/<id>`。
+- `shop.name` 映射作者。`tags[].name` 去空、去重并保序，也容忍字符串元素。
+- 首图来自 `images[0].original`。预览仅回传 `has_cover`，不传下载地址。
+- `Pending` 用商品 ID 找到独立的互斥槽，保存共享 Product。
+- 普通命中复用缓存，`fresh=true` 强制请求。不同商品不共用单个网络锁。
+- 缓存没有磁盘持久化或定时失效。当前库的分类匹配在生成预览时重新计算。
+
+### 前端转换
+| 状态 | 携带内容 | 进入条件 |
+| --- | --- | --- |
+| `idle` | 无 | 刚打开或输入变成另一 ID |
+| `loading` | id, promise | 有效链接失焦或直接提交 |
+| `ready` | id, preview | 当前请求成功 |
+| `error` | id, message | 当前请求失败，可再次触发 |
+
+`publish` 同步更新 ref 和 React 状态，避免下次渲染前再次发请求。`requests` 按 ID 共享飞行中的 Promise，完成后移除。每次请求取得序号，切换 ID 或卸载使旧序号失效。成功和失败都比较序号，旧响应不能覆盖新输入或报出过时错误。
+
+- 失焦后立即点导入，提交逻辑等待同一 Promise，并使用实际返回的数据。
+- 拉取中选择分类，显式 `chosen` 优先，空字符串也代表明确选择根目录。
+- 拉取中切手动，用户改动覆盖异步默认值，显式清空也要保留。
+- 本地封面路径优先，`null` 表示主动清除，`undefined` 才允许自动带入首图。
+- 修改链接校验时同时维护预览、批量筛选和后端解析。
+
+## 三种创建方式
+| 模式 | 数据来源 | 本体处理 | 默认分类 |
+| --- | --- | --- | --- |
+| Booth 导入 | 缓存的商品与本地版本 | 复制选择列表 | 匹配已有一级分类或待建分类 |
+| 手动新建 | 用户表单，可带入预览和首图 | 复制选择列表 | 当前分类或已选推荐 |
+| 原地纳管 | 上述任一表单加 existing | 移动库内原件 | 原件当前父分类 |
+
+`CreateAssetModal` 的 Booth / 手动切换控制元数据来源，纳管也可使用 Booth 预览。两个命令最终经过 `Pending::create`，返回最终资源键和来源回收失败列表。成功后关闭弹窗、清除搜索、恢复全部成人筛选并打开新详情。
+
+### 分类决策
+- `3D Props` 原样保留，`3D Models (Other)` 和空分类映射为 `Other`。
+- `3D Environments / World` 映射为 `Environments & World`。
+- 其他分类去掉可选前缀 `3D `，斜杠分段以 ` & ` 连接，再清洗目录名。
+- 自动匹配仅查看一级真实分类，忽略大小写并保留已有拼写。
+- 点击节点即时选择。虚分类用内存路径表示，关闭浮层后已选路径仍生效。
+- 未选中的临时分支随浮层关闭丢弃。保存前不会为虚分类建立目录。
+- 详情编辑时 `original` 指向磁盘上的原分类，改选后原分类淡化。
+- 侧栏隐藏空分类和分类搜索只影响侧栏。选择器仍收到完整分类列表。
+
+### 版本源与本体列表
+1. 外部浏览和拖入统一进入 `sources`。文件名按钮选择版本源，叉号单独移除。
+2. 纳管目录通过 `get_unregistered_items` 列出直属普通文件和子目录，不提供删除。
+3. 纳管散文件用自身名称。缺标记目录也能进入纳管流程。
+4. 未指定版本源时自动识别。指定后只传该项给检测函数，刷新预览及手动默认值。
+5. 重新点选会撤销前一次手填版本覆盖，之后仍可手动修改。
+6. 删除当前版本源时恢复自动识别，过期检测结果不能覆盖新选择。
+7. Booth 提交校验 `version_source` 属于选择列表或纳管候选，再重新检测。
+8. 名称用于版本判断。不会为此解包、读取商品 HTML 或搜索任意深层目录。
+
+## 文件系统提交
+`atomic_write` 在目标旁创建临时文件，写入、`sync_all` 后用 `persist` 替换目标。这只保护单个文件。目录、描述文件、封面、INI 与索引之间依靠操作顺序和失败补偿。
+
+### 外部新建与 place_asset
+1. `create_asset` 清洗资源名，在库根创建同卷暂存目录。
+2. `copy_entry` 按原文件名递归复制本体，拒绝重名、嵌套链接和目录自复制。
+3. 写入新标记和可选封面。新标记用 `persist_noclobber` 防止覆盖已有文件。
+4. `place_asset` 克隆旧树。移动已纳管资源时先从副本移除旧键。
+5. 逐段验证目标分类。已有节点必须是可访问分类，缺失段必须可安全创建。
+6. 拒绝已忽略路径、资源内部路径、目标树重名和磁盘同名占用。
+7. 自上而下创建缺失目录，记录本次创建数量。
+8. 需要时重命名来源至目标，交换内存树，只有新建或纳管才同步文件夹封面。
+9. 原子保存索引。成功后返回最终相对路径，外部导入解除暂存目录的自动清理。
+10. 提交失败时换回旧树，尝试把目标移回来源，并倒序删除本次新增的空目录。
+
+目录已被占用、出现同名文件或外部程序写入子项时，撤回可能失败。不能用递归删除解决此类冲突。保留报错路径，先核实哪一处持有完整原件。
+
+### adopt_existing
+- `pending` 复核父分类、末段、忽略状态、文件类型、重解析点和标记冲突。
+- 若传入 `existing_is_dir`，必须与实际类型相符。纳管拒绝额外来源和删除源选项。
+- 同一路径保留现有目录。不同路径按清洗后的名称移动，禁止目标落入自身。
+- 文件夹在原目录写入管理文件，再交给 `place_asset` 完成改名或搬移。
+- 散文件先用同卷 rename 移入独立包装目录，保留原文件名，再将目录提交至最终位置。
+- 包装目录使用 `keep` 脱离自动析构，避免清理临时目录时误删唯一原件。
+- 对缺标记资源先移除旧索引占位，改名时同步更新忽略前缀。
+- Windows 下记录原 INI 字节、属性和目录属性。记录预计新增的封面，避免清掉原有文件。
+- 失败时恢复索引占位和忽略集合，散文件移回原位，清理新标记及新增封面，恢复 Shell 设置。
+- 回滚结束后只删除空包装目录。强制结束进程可能绕过补偿，处理前先备份残留。
+
+### 外部来源回收
+`delete_sources` 默认关闭。每次新建可覆盖设置初值，纳管界面不显示此项。`Pending::create` 是手动与 Booth 创建共用的回收入口。
+
+| 阶段 | 防护 |
+| --- | --- |
+| 复制前 | 检查绝对路径、来源重解析点、规范路径及其与库根的包含关系 |
+| 暂存 | 已记录来源路径、修改时间和长度，复制失败直接返回 |
+| 提交后 | 再核对路径、重解析点、修改时间和长度，匹配才交给 `trash::delete` |
+| 回收失败 | 已提交的资源保留，失败路径与原因放入 `source_delete_failures` |
+
+库内来源及包含资源库的上级目录不能作为回收目标。目录的长度和修改时间无法覆盖所有后代变化。来源持续被写入时应关闭自动回收。收到创建成功和回收警告时，不要重复导入。先检查返回的资源路径和剩余源文件。
+
+## 编辑和同步
+### 详情草稿
+- `ReadInfo` 展示原名、备注、标签、时间、分类路径和本体。链图标复制，网址文字打开。
+- `EditInfo` 用最新详情叠加本地 overrides，未修改字段可跟随批量刷新。
+- 标签输入保留打字中的分隔符，差异判断按数组长度、顺序和每个元素严格比较。
+- 单击本体调用 `detect_version`。只有最新请求的非空结果可以更新草稿。
+- 未识别时提示并保留版本号，手动输入会使之前的请求失效。
+- 分类、封面和字段分别判断变化。还原原值取消高亮，取消编辑丢弃草稿。
+- 无变化直接退出。只有分类变化时仅调用 `move_asset`。
+- 两类均变化时先 `update_asset` 再 `move_asset`。移动失败不会撤销已保存的字段。
+
+### 两条同步路径
+| 行为 | 详情重新同步 | 卡片批量同步 |
+| --- | --- | --- |
+| 请求 | `fetch_booth_preview` 强制刷新 | 按资源逐条 `sync_booth_asset` |
+| 生效时机 | 仅写入草稿，确认保存后更新 | 确认整批后，每项独立写回 |
+| 有远端首图 | 标记待保存，可还原 | 下载后比较字节和扩展名 |
+| 无远端首图 | 不自动清除已有本地封面 | 保留本地封面 |
+| 失败 | 保留草稿并显示错误 | 记录失败，继续下一项 |
+
+同步的六个字段为 `name`、`url`、`author`、`published_at`、`is_adult`、`tags`。本地 `version`、`alias`、`description`、`created_at` 和分类由用户控制。
+详情待用首图绑定商品 ID，改成另一商品链接后旧首图不再生效。保存时校验提交链接和缓存 ID 一致，禁止 Booth 首图与本地换图或清除同时提交。
+
+### 可见范围和批处理
+1. `AssetGrid` 先按直接父路径或包含子分类的路径前缀筛选。
+2. 应用 R-18 三态条件以及名称、备注、目录名、简介、URL、作者、版本、标签子串匹配。
+3. 按名称、发布时间或入库时间排序。无法解析的发布时间双向置后。
+4. 由 `visible` 筛出有效 Booth 链接，冻结可见总数与本次列表，包括滚动区外的匹配卡片。
+5. `BoothSyncModal` 显示确认信息，确认后顺序处理，相邻请求之间间隔 650 毫秒。
+6. Rust 从磁盘读 URL，刷新商品后重读本地详情，核对商品 ID 未被外部改变。
+7. 有首图时下载到临时文件，校验格式。现有封面主干须为 `_cover`，扩展名及文件字节均一致才算相同。
+8. 无远端首图时视为无需更新图片。六字段也相同则返回 `unchanged`，跳过资源写回。
+9. 否则只构造发生变化的字段，并按需附上下载文件，成功后返回 `updated`。
+10. 完成后重新扫描并刷新已打开详情，展示更新、跳过和失败数量与失败明细。
+
+无变化仍可能发生网络访问、临时文件写入与最终的骨架刷新。图片比较会读取两个文件的完整内容。评估大图内存时应考虑两份字节缓冲。单项失败不会回滚此前已成功的项目。视图刷新失败也不代表提交失败。
+
+## 桌面边界
+### 两种拖放
+- Windows 主窗口保持 `dragDropEnabled: true`，用 `getCurrentWebview().onDragDropEvent` 接收真实来源路径。
+- `enter` 含路径，`over` 只有位置，`drop` 提供最终列表，`leave` 清除高亮。
+- 监听注册是异步的。组件提前卸载时也要在注册完成后释放监听。
+- 空闲主窗口接收后打开创建弹窗。已打开的创建弹窗合并路径，触发版本识别。
+- 原地纳管、忙碌状态、编辑和其他弹窗不接收快捷导入。
+- 去重仅规范化比较键的斜杠、末尾分隔符与大小写，提交仍用原始路径。
+- 原生浏览分别选择文件和文件夹。混合来源可多次添加或一次拖入。
+- WebView2 原生拖放可能截获 HTML5 拖放。内部卡片使用 Pointer Events，禁用封面图片原生拖动。
+- 主鼠标左键按下捕获指针，位移超过 6 像素才拖动。快捷按钮与卡片主体分离。
+- 指针捕获期间通过 `elementsFromPoint` 找到 `data-drop-category`，幽灵标签不参与命中。
+- `""` 表示根目录，`undefined` 表示未命中。原分类不接受投放，折叠分支悬停约 500 毫秒展开。
+- 松手重新命中后弹窗确认。Esc、失焦、丢失捕获、指针取消和卸载均需清理事件。
+- 侧栏名称另有 450 毫秒长按改名，输入法组字期间不要把回车当成提交。
+
+### Windows 文件夹图片
+Windows 专用逻辑位于 `folder_cover.rs`。示例内容实际使用 CRLF 换行。
+
+```ini
+[ViewState]
+Mode=
+Vid=
+FolderType=Generic
+Logo=.\_cover.png
+```
+- Logo 只使用相对文件名，移动资源无需修改 INI。非 ASCII 名称使用带 BOM 的 UTF-16LE。
+- 覆盖前验证 INI 为普通文件并解除隐藏、系统和只读属性。新内容使用原子替换。
+- 写入后为 INI 设置隐藏与系统属性，为目录添加只读属性，再调用 `SHChangeNotify` 通知 Shell。
+- 无有效封面时移除 INI、清除目录只读标志。既有自定义 INI 设置不会自动合并。
+- `snapshot` 为纳管回滚保存原内容和属性。`prepare_removal` 在回收前解除属性，回收失败尝试恢复。
+- 移动资源保留 INI 与标记原样。仅浏览扫描不会主动为旧资源补建 INI。
+- 封面更新先准备临时图片，标记提交后发布图片。图片发布失败时尝试恢复标记。
+- 旧的异扩展名托管封面通过回收站处理。若后续回收或 Shell 更新失败，前面的写入可能已完成。
+
+### 路径与权限
+- 使用 `canonicalize` 解析真实根目录。普通路径便于展示，长路径与 UNC 可能保留 `\\?\` 前缀。
+- 不要对 Windows 扩展路径做全局斜杠替换。展示用 `dunce::simplified`，磁盘操作使用 Path。
+- `component` 拦截空段、尾点、尾空格、分隔符、冒号和空字符。库内路径逐层解析。
+- `clean` 清洗控制字符和非法文件名字符，拒绝空名、过长组件、标记名及系统杂项，处理设备保留名。
+- 库内路径不能穿过资源标记或目录联接。Windows 按重解析点属性拦截，扫描和打开本体分别校验。
+- 外部来源复制前会规范化路径。复制递归和可选回收另有链接检查，不要假定所有入口的解引用行为相同。
+- 纳管同父目录纯 ASCII 大小写改名会比较规范路径，排除独立同名对象和链接后才重命名。
+- 改名同步更新树键及忽略前缀。此例外不应扩大为允许覆盖任意重名目标。
+- 分类删除以磁盘实际为空为准，隐藏文件也会阻止删除。资源删除走系统回收站，不降级为永久删除。
+- Asset Protocol 初始 scope 为空。扫描和详情按解析出的有效图片调用 `allow_file`。
+- `Cover` 使用 `convertFileSrc` 和刷新版本参数显示图片，图片加载失败显示占位图。
+- 不要把整个库加入授权。当前命令未在切库时显式撤销旧授权，应按进程内可能保留授权评估。
+- 主窗口权限为 `core:default` 与 `dialog:allow-open`。修改网络或图片加载方式时同时检查 CSP。
+- 图片文件头校验覆盖 JPEG、PNG、WebP、GIF 和 BMP，只验证签名，不做完整解码。
+- 打开本体会启动系统关联程序。路径检查不代表文件内容可信。
+
+## 显示与识别算法
+### titleFormat.ts
+卡片先判断 `preferAlias` 与去空白后的备注。命中时直接显示备注，不做净化。否则根据 `cleanTitle` 选择净化结果或原名。详情标题、排序和磁盘始终使用原名。
+
+1. 记 `original = raw.trim()`。去掉 Han、Hiragana、Katakana、Hangul 及长音符等，得到 `stripped`。
+2. 去除成对装饰包裹的 SALE、NEW、FREE、OFF 和百分比 OFF，忽略大小写。
+3. 将装饰符、扩展象形符、肤色修饰、区域指示符、ZWJ 与变体选择符替换为空格。
+4. 遍历字符，左括号入栈，记录括号与输出偏移。只有匹配栈顶的右括号才出栈。
+5. 清理括号内两端的斜杠、竖线、中点、连字符、逗号等残余分隔符。
+6. 丢弃空括号与纯促销括号，保留有效内容、原括号样式和有意义的内侧空格。
+7. 只把栈外字符写入 `body`。完整括号块在正文中留一个间隔，避免两边字母误拼。
+8. 折叠连续空白并去除首尾空格。`body` 匹配 `/\p{Script=Latin}{2,}/u` 时采用净化结果。
+9. 若没有移除任何中日韩文字，允许净化结果仅在括号内含连续拉丁字母。其他情况回退 `original`。
+
+括号表覆盖 `「」『』【】（）()[]〔〕《》〈〉〖〗｛｝{}`。不做机器翻译。例如 `【青空/Sky】Raincoat` 得到 `【Sky】Raincoat`，而 `【VRChat】雨衣` 保留原样。改动正则时留意重音字母、全角连接符和版本后缀，不能仅以非空判断净化成功。
+
+### version.rs
+从候选路径提取末段，跳过没有可用名称的路径。目录保留原名。文件只剥离已知扩展名，避免把纯数字版本最后一段误当成扩展名。优先包为 `unitypackage zip 7z rar`。目录与优先包同级，稳定排序保持组内输入顺序。
+其他可剥离后缀包括 `fbx blend vrm obj png jpg jpeg webp psd pdf txt json gz tar exe dll mp4 wav mp3`。目录判断调用 `Path::is_dir`，仅传文件名时上下文可能不同于传入实际路径。
+
+下列三行依次为噪声、显式前缀、末尾数字正则。噪声先替换为空格并 trim。
+
+```regex
+(?i)unity\s*20\d\d\.\d+(?:\.\d+[a-z0-9]*)?|sdk\s*\d+(?:\.\d+)*|20\d{2}[-_.]\d{1,2}[-_.]\d{1,2}|\b(?:2k|4k|8k|1024|2048|4096)\b
+(?i)(?:^|[\s_\-(\[【「])(?:ver\.?|version|v)[_\-\s]*(\d+(?:\.\d+){0,3}[a-z]?)
+[\s_\-](\d+\.\d+(?:\.\d+)?)$
+```
+- 第一轮遍历所有候选，返回首个显式前缀的捕获组 1，可含一至四段数字和末尾字母。
+- 第一轮全部未命中才进入第二轮，要求末尾两至三段数字且主版本小于 100。
+- 两轮都失败返回空字符串。保持捕获文本，不做浮点转换。
+- 例如 `Coat_1.02.zip` 与 `Hair_Ver_2.0a.7z` 同时出现时，显式前缀 `2.0a` 优先。
+- 标准导入、纳管和详情重识别都复用这两个阶段。详情遇空结果保留原草稿版本。
+
+## 开发与发布
+### 环境与启动
+准备 Windows 11、支持项目锁文件的 pnpm、兼容 Vite 7 的 Node.js、Rust stable MSVC 工具链、Visual Studio C++ 桌面开发工具、Windows SDK 和 WebView2 Runtime。先在仓库根安装锁定依赖，再启动桌面开发窗口。
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm tauri dev
+```
+Tauri 启动前运行 `pnpm dev`，开发服务使用固定端口 1420。只运行 Vite 可以查看部分前端，原生 IPC、文件对话框和拖放需要桌面宿主。改变窗口、原生拖放或权限配置后重新启动桌面应用。迁移检出目录后重新安装依赖，避免旧目录联接和命令脚本继续引用原位置。
+
+### 最小检查
+```powershell
+pnpm exec tsc --noEmit
+pnpm build
+Push-Location src-tauri
+try {
+    cargo check
+    cargo test
+} finally {
+    Pop-Location
+}
+```
+逐项确认退出码。Vite 构建与 TypeScript 类型检查分别运行。Rust 用例使用临时库和模拟商品数据，不需要真实商品、个人资源库或登录信息。
+
+| Rust 用例 | 覆盖重点 |
+| --- | --- |
+| `booth_links_categories_and_local_versions` | 主站与店铺链接、错误域名、分类特例、两级版本规则及干扰过滤 |
+| `preview_cache_virtual_import_and_manual_cover` | 缓存复用、指定第二个版本源、虚分类、索引锁定回滚、字段顺序、首图与 INI 属性 |
+| `legacy_fields_and_move_preserve_metadata` | 旧字段与注释、同步差异、封面字节变化和跳过、移动失败恢复、时间及清除封面 |
+| `scan_stops_at_assets_and_keeps_decisions` | 停止递归、散文件、忽略清空、纳管冲突与回滚、子目录候选和大小写改名 |
+
+Windows 专用断言依赖本机文件属性与共享模式。上述测试不验证真实网络、界面手势或资源管理器的缩略图显示。
+
+### 绿色打包与数据目录
+```powershell
+pnpm tauri build
+```
+`beforeBuildCommand` 先生成 `dist/`，再由 Tauri 编译并嵌入前端。`bundle.active=false` 关闭安装包生成。默认目标为 `src-tauri/target/release/asset-manager.exe`。
+运行机器仍需满足 WebView2 等运行条件。不要把整个编译缓存当作发行包。
+
+| 场景 | 配置和索引位置 |
+| --- | --- |
+| 启用 debug assertions | 仓库根 `.dev-data/`，由编译时 manifest 目录的父目录定位 |
+| 发布程序目录可写 | 可执行文件同级 `data/` |
+| 发布目录不可写 | `%LOCALAPPDATA%` 下的 `AssetManager` 目录 |
+
+可写性通过创建目录并尝试建立临时文件探测。开发态目录不可写会报错。迁移时复制实际生效的数据目录。库路径改变后重新选库，资源本体需要另行迁移。WebView2 配置和偏好沿用系统存储，复制可执行文件及 data 不能保证复制界面偏好。
+发布源码保留两个锁文件，排除本地库、运行配置、签名材料、依赖和生成目录。
+
+## 排障索引
+| 现象 | 首先检查 |
+| --- | --- |
+| 资源突然消失 | 库根、忽略集合、上级标记、缺失标记和未确认的外层文件夹 |
+| 目录能看到但不能删除 | 磁盘隐藏文件、未注册条目、文件占用与目录权限 |
+| 封面空白 | 空字符串禁用、扩展名、实际图片、协议授权、CSP 与刷新版本 |
+| 应用有图但文件夹无图 | 相对 Logo、INI 属性、目录只读标志及 Shell 缓存 |
+| 商品资料过期 | 请求是否强制刷新、商品 ID、代理、HTTP 状态与响应结构 |
+| 版本不符合预期 | 显式版本源、候选顺序、目录判断和噪声屏蔽 |
+| 保存后仍显示原分类 | 是否仅改了名称、移动是否失败、索引是否被占用 |
+| 个别偏好未迁移 | 当前 WebView 存储环境与首屏配色白名单 |
