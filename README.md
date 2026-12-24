@@ -1,0 +1,129 @@
+# AssetManager
+
+基于 Windows 原生文件树的轻量本地文件资产管理器，采用 **Tauri 2 (Rust) + React + TypeScript + TOML** 构建。
+
+> **核心理念**：不使用专有数据库作为主存储，**文件系统即唯一真源（Filesystem as Single Source of Truth）**。即使完全不打开本软件，你的全部资源在 Windows 资源管理器中依然目录清晰、封面直观、文本可读、开箱即用。
+
+---
+
+## 核心特性
+
+### 1. 纯文件系统架构与绿色便携
+- **一资源一文件夹，不受资源类型约束**：每个资源目录内最多仅平铺 2 个管理文件——描述文件 `_meta.toml` 与封面缩略图 `_cover.<ext>`，其余任意文件、多文件或任意层级子文件夹一律视为资源本体。
+- **分类即存储路径**：左侧多级树状目录直接映射磁盘文件夹层级，采用「遇 `_meta.toml` 即停」规则，资源内部子文件夹绝不会被误判为子分类。移动分类 = 真实移动物理目录，且绝不改写 `_meta.toml`。
+- **极简树骨架索引（零内容缓存）**：仅保存目录树骨架与忽略列表用于结构差异比对，启动时由 Rust 并发实读最新 `_meta.toml`，彻底杜绝缓存与文件不同步的脏数据问题。
+- **绿色便携（Portable）**：发布版默认在可执行文件同级 `data/` 目录保存 `config.toml` 与 `tree_index.json`（不污染资源库目录；若程序目录只读则自动回退至 `%LOCALAPPDATA%\AssetManager\`；WebView2 运行缓存保留在系统盘默认位置）。
+- **Windows 原生文件夹封面**：有封面时自动维护带相对路径 `Logo=.\_cover.<ext>` 的隐藏系统文件 `desktop.ini`，让 Windows 资源管理器大图标直接显示纯净封面，跨分类移动或拷贝硬盘均持续生效。
+
+### 2. Booth 商品一键导入与同步
+- **失焦预拉取与一键入库**：粘贴 Booth 商品链接（支持 `https://booth.pm/<zh-cn|ja|en>/items/<id>` 与 `https://<shop>.booth.pm/items/<id>`）后自动拉取商品 JSON（走 Windows 系统代理），自动填入名称、规范链接、作者、发布时间、R-18 标记、标签，并在提交时下载首张原图作为封面。
+- **按需精简分类与虚分类**：内置 Booth `3D Models` 12 项精简分类映射（如 `3D Characters → Characters`、`3D Props → 3D Props`、`3D Environments / World → Environments & World`、`3D Models (Other) → Other`）；通过「虚分类」机制在确认提交前不提前落盘，提交时按需递归创建并支持失败自动回滚。
+- **本地文件名正则提版本**：自动屏蔽 Unity / SDK / 日期 / 分辨率干扰，从导入的本体文件名提取版本号；支持多文件点选切换版本源，详情编辑态也可点击任意本体文件重新识别版本。
+- **单条重同步与所见即所得批量同步**：详情编辑态支持重新拉取 Booth 最新信息与封面（所有变更项实时高亮，点击保存才落盘）；卡片视图支持对当前可见 Booth 资源一键批量同步（弹窗二次确认，内容与封面字节无变化自动跳过写盘）。
+
+### 3. 高效浏览、拖放与日常整理
+- **双通道 Drag & Drop**：
+  - 支持从 Windows 资源管理器直接混拖单个或多个文件/文件夹至新建弹窗或主窗口入库（可选「导入后删除源资源（移入回收站）」，默认值可在设置中配置）；
+  - 支持将资源卡片直接拖曳到左侧分类树更改分类（悬停折叠分类自动展开，松手二次确认）。
+- **未注册项发现与一键纳管**：自动发现外部拖入分类目录的未注册文件夹与散文件；纳管界面与导入统一，文件夹按名称原地重命名、散文件自动新建资源目录移入，同时支持「忽略全部」与在设置中「清除忽略列表」。
+- **检索、筛选与卡片标题优化**：
+  - 全局搜索覆盖名称、目录名、作者、版本、标签、备注名（`alias`）、简介与链接；支持按入库时间 / 发布时间 / 名称排序及 R-18 三态筛选；
+  - 可选开启「卡片优先显示备注名」与「卡片标题净化」（仅前端展示层自动剔除 Booth 促销标记、装饰符号与辅助日韩文字，并带括号外正文回退保护，不改动原文件）。
+- **轻量桌面细节**：卡片悬停左上/右上分置打开资源管理器与打开主链接按钮；卡片与侧栏均支持右键菜单与剪贴板复制；侧栏支持分类搜索、隐藏空分类与长按名称原地重命名；详情只读态默认清爽浏览，本体列表按文件类型展示专属图标（`.unitypackage`、图片、压缩包、文档、文件夹），双击以系统默认程序打开。
+- **外观自定义**：支持 **跟随系统 / 浅色 / 暗色** 三态主题、**5 套双模式配色**（森绿 / 青蓝绿 / 静蓝 / 暮紫 / 暖琥珀）与树状横竖指示线开关。
+
+---
+
+## 目录与元数据规范
+
+### 典型资源库目录树
+
+```text
+MyLibrary/
+├── Characters/                        # 分类目录（普通文件夹，无多余文件）
+│   └── ExampleAvatar/                 # 资源目录（含 _meta.toml 即停止分类递归）
+│       ├── _cover.jpg                 # 封面缩略图（兼容 png / webp / jpg）
+│       ├── _meta.toml                 # 资源元数据（UTF-8，手写注释回写保留）
+│       ├── Avatar_v1.02.unitypackage  # 资源本体文件
+│       └── Textures/                  # 资源本体子文件夹（随资源整体移动）
+└── Clothing/
+    └── CyberJacket/
+        ├── _cover.png
+        ├── _meta.toml
+        └── CyberJacket_v1.1.zip
+```
+
+### `_meta.toml` 示例（严格 12 键顺序）
+
+写入采用 Rust `toml_edit` 定点无损回写，保留用户手写的 `# 注释` 与末尾可选 `[[extra_urls]]`：
+
+```toml
+name = "Example 3D Model"
+url = "https://example.booth.pm/items/123456"
+author = "Example Studio"
+published_at = "2026-01-15T12:00:00.000+09:00"
+version = "1.02"
+cover = "_cover.jpg"
+is_adult = false
+created_at = "2026-02-01T20:30:00.000+08:00"
+tags = ["3DModel", "VRChat"]
+alias = "示例素体"
+description = """
+多行简介，脱离软件用记事本直接打开同样清晰易读。
+"""
+schema_version = 1
+```
+
+> 所有字段均对人工手写宽容缺省；删除资源默认移入 Windows 回收站，删除分类仅允许删除空分类。
+
+---
+
+## 技术栈
+
+- **桌面容器与后端**：[Tauri 2](https://v2.tauri.app/) (Rust) — `toml_edit`、`reqwest`、`rayon`、`regex`、`trash`、`open`、`chrono`
+- **前端**：React 19 + TypeScript + Vite 7 + Tailwind CSS v4 + Lucide Icons
+
+---
+
+## 开发与绿色打包（Windows 11）
+
+### 环境要求
+- Windows 10 / 11（自带或已安装 WebView2 Runtime）
+- Node.js 20+ 与 `pnpm`
+- Rust 工具链（`rustc` / `cargo`）与 Visual Studio C++ 生成工具
+
+### 安装依赖与启动开发模式
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm tauri dev
+```
+
+*(开发模式下便携数据写入项目目录 `.dev-data/`，已被 `.gitignore` 忽略。)*
+
+### 类型检查与测试
+
+```powershell
+# 前端检查与构建
+npx tsc --noEmit
+pnpm build
+
+# Rust 编译检查与磁盘单元测试
+cd src-tauri
+cargo check
+cargo test
+```
+
+### 构建绿色便携发布版
+
+```powershell
+pnpm tauri build
+```
+
+配置已关闭安装包生成，构建产物为单文件可执行程序：
+
+```text
+src-tauri\target\release\asset-manager.exe
+```
+
+将 `asset-manager.exe` 复制到任意独立可写目录（请勿直接放入资源库内部）双击即可运行；迁移时将 `asset-manager.exe` 与其同级自动生成的 `data\` 目录一并复制即可。

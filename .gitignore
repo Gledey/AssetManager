@@ -1,0 +1,38 @@
+# Dependencies and generated output
+node_modules/
+.pnpm-store/
+/dist/
+/src-tauri/target/
+/src-tauri/gen/
+*.tsbuildinfo
+*.log
+
+# Local libraries, portable settings and indexes
+/.dev-data/
+/data/
+/test_library/
+/config.toml
+/tree_index.json
+
+# Local configuration and signing material
+.env
+.env.*
+!.env.example
+*.local
+*.key
+*.pem
+*.pfx
+*.p12
+*.jks
+
+# Editor and OS files
+.vscode/
+.idea/
+.vs/
+*.user
+*.suo
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
