@@ -10,7 +10,9 @@ export interface Candidate extends Product {
 export function normalize(input: string) {
   return input.normalize("NFKC").toLowerCase()
     .replace(/\.(?:unitypackage|zip|7z|rar|fbx|prefab|unity|vrm|txt|md|url|png|jpg)$/u, "")
-    .replace(/【[^】]*(?:対応|セール|割引)[^】]*】/gu, " ")
+    .replace(/[【〖\[(][^】〗\])]*(?:対応|セール|割引|無料|vrchat|vrc想定|試作品)[^】〗\])]*[】〗\])]/gu, " ")
+    .replace(/無料ダウンロード可|(?:vrchat|vrc)(?:向け|想定|用)?|オリジナル3d(?:モデル|アバター)/gu, " ")
+    .replace(/[_\s-]\d+\.\d+(?:\.\d+)?$/u, "")
     .replace(/(?:^|[^\p{L}\p{N}])(?:v(?:er(?:sion)?)?\.?[\s_-]*\d+(?:\.\d+)*|20\d{2}[-_.]?\d{2}[-_.]?\d{2}|[248]k|unity(?:\s*20\d\d(?:\.\d+)*)?|sdk\d*|vrchat|vrc|readme|booth)(?![\p{L}\p{N}])/gu, " ")
     .replace(/[^\p{L}\p{N}]/gu, "");
 }
@@ -42,16 +44,18 @@ export function rank(products: Product[], clues: Clues, learned: [string, string
       score = 100;
       reason = "本机确认过的名称";
     } else if (keys.length) {
-      for (const raw of [product.title, ...product.aliases]) {
+      const fragments = product.title.match(/[a-zA-Z][a-zA-Z0-9 _-]{4,}/g) ?? [];
+      for (const raw of [product.title, ...product.aliases, ...fragments]) {
         const name = normalize(raw);
         if (!distinctive(name)) continue;
+        const fragment = raw !== product.title && !product.aliases.includes(raw);
         for (const key of keys) {
-          const value = key === name ? 90 :
-            key.includes(name) && name.length >= 5 ? 76 :
-            name.includes(key) && key.length >= 5 && key.length >= name.length * 0.55 ? 64 : 0;
+          const value = key === name ? (fragment ? 74 : key.length <= 3 ? 80 : 90) :
+            key.includes(name) && (name.length >= 5 || /[^\x00-\x7f]{3}/.test(name)) ? 76 :
+            name.includes(key) && (key.length >= 5 || /[^\x00-\x7f]{3}/.test(key)) ? 64 : 0;
           if (value > score) {
             score = value;
-            reason = (raw === product.title ? "商品名" : "别名") + (value === 90 ? "一致" : "部分相符");
+            reason = (fragment || raw === product.title ? "商品名" : "别名") + (key === name && !fragment ? "一致" : "部分相符");
           }
         }
       }
