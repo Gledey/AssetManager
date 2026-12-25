@@ -241,6 +241,8 @@ fn main() {
             detect_version,
             booth_clues,
             catalog_fetch::fetch_catalog_part,
+            catalog_fetch::catalog_has_token,
+            catalog_fetch::save_catalog_token,
             get_library_root,
             set_library_root,
             scan_library,

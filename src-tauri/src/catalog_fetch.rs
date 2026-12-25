@@ -18,21 +18,102 @@ fn address(value: &str) -> Option<Url> {
     .then_some(url)
 }
 
+#[cfg(windows)]
+mod vault {
+    use windows_sys::Win32::Security::Credentials::*;
+    pub fn read(key: &str) -> Result<Option<String>, String> {
+        let name: Vec<_> = key.encode_utf16().chain([0]).collect();
+        let mut ptr = std::ptr::null_mut();
+        // Windows owns the returned buffer until CredFree. Copy before releasing it.
+        unsafe {
+            if CredReadW(name.as_ptr(), CRED_TYPE_GENERIC, 0, &mut ptr) == 0 {
+                return if std::io::Error::last_os_error().raw_os_error() == Some(1168) {
+                    Ok(None)
+                } else {
+                    Err("无法读取系统凭据".into())
+                };
+            }
+            let n = (*ptr).CredentialBlobSize as usize;
+            let data = if n == 0 {
+                Vec::new()
+            } else {
+                std::slice::from_raw_parts((*ptr).CredentialBlob, n).to_vec()
+            };
+            CredFree(ptr.cast());
+            String::from_utf8(data)
+                .map(Some)
+                .map_err(|_| "无效的目录凭据".into())
+        }
+    }
+    pub fn save(key: &str, token: String) -> Result<(), String> {
+        let mut name: Vec<_> = key.encode_utf16().chain([0]).collect();
+        let mut data = token.into_bytes();
+        let ok = if data.is_empty() {
+            unsafe { CredDeleteW(name.as_ptr(), CRED_TYPE_GENERIC, 0) != 0 }
+        } else {
+            let credential = CREDENTIALW {
+                Type: CRED_TYPE_GENERIC,
+                TargetName: name.as_mut_ptr(),
+                Persist: CRED_PERSIST_LOCAL_MACHINE,
+                CredentialBlobSize: data.len() as u32,
+                CredentialBlob: data.as_mut_ptr(),
+                ..Default::default()
+            };
+            unsafe { CredWriteW(&credential, 0) != 0 }
+        };
+        ok.then_some(()).ok_or_else(|| "无法修改系统凭据".into())
+    }
+}
+#[cfg(not(windows))]
+mod vault {
+    pub fn read(_: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    pub fn save(_: &str, _: String) -> Result<(), String> {
+        Err("保存 Token 需要 Windows 凭据管理器".into())
+    }
+}
+fn scope(url: &Url) -> String {
+    format!("AssetManager:catalog:{}", url.join("./").unwrap())
+}
 #[tauri::command]
-pub async fn fetch_catalog_part(url: String) -> Result<tauri::ipc::Response, String> {
+pub fn catalog_has_token(url: String) -> Result<bool, String> {
+    Ok(vault::read(&scope(&address(&url).ok_or("无效的目录地址")?))?.is_some())
+}
+#[tauri::command]
+pub fn save_catalog_token(url: String, token: String) -> Result<(), String> {
+    vault::save(&scope(&address(&url).ok_or("无效的目录地址")?), token)
+}
+#[tauri::command]
+pub async fn fetch_catalog_part(
+    url: String,
+    token: Option<String>,
+) -> Result<tauri::ipc::Response, String> {
     let address = address(&url).ok_or("无效的 HTTPS 目录地址")?;
     tauri::async_runtime::spawn_blocking(move || {
-        let response = Client::builder()
-            .redirect(Policy::none())
-            .timeout(Duration::from_secs(15))
-            .build()
-            .and_then(|client| {
-                client
-                    .get(address)
-                    .header("Cache-Control", "no-cache")
-                    .send()
+        static CLIENT: std::sync::OnceLock<Result<Client, reqwest::Error>> =
+            std::sync::OnceLock::new();
+        let client = CLIENT
+            .get_or_init(|| {
+                Client::builder()
+                    .redirect(Policy::none())
+                    .timeout(Duration::from_secs(15))
+                    .build()
             })
-            .map_err(|_| "无法连接商品目录")?;
+            .as_ref()
+            .map_err(|_| "无法初始化网络")?;
+        let token = match token {
+            Some(value) => Some(value),
+            None => vault::read(&scope(&address))?,
+        };
+        let mut request = client.get(address).header("Cache-Control", "no-cache");
+        if let Some(value) = token {
+            request = request.bearer_auth(value);
+        }
+        let response = request.send().map_err(|_| "无法连接商品目录")?;
+        if matches!(response.status().as_u16(), 401 | 403) {
+            return Err("目录拒绝访问，请在设置中检查 Token".into());
+        }
         if !response.status().is_success() {
             return Err(format!("商品目录返回 {}", response.status()));
         }
@@ -62,4 +143,15 @@ fn only_https_catalog_requests() {
     ] {
         assert!(address(url).is_none());
     }
+}
+#[test]
+fn scoped_to_catalog_directory() {
+    let key = |x: &str| scope(&address(x).unwrap());
+    let m = key("https://example.org/a/manifest.json");
+    assert_eq!(
+        m,
+        key(&format!("https://example.org/a/{}.json", "a".repeat(64)))
+    );
+    assert_ne!(m, key("https://example.org/b/manifest.json"));
+    assert_ne!(m, key("https://elsewhere.org/a/manifest.json"));
 }
