@@ -25,8 +25,8 @@ export function validateProducts(rows: unknown, seen = new Set<string>()): asser
 
 export async function updateCatalog(source: string, previous: Catalog, request = fetch): Promise<Catalog> {
   const url = new URL(source);
-  if (url.origin !== "https://raw.githubusercontent.com" || !url.pathname.endsWith("/manifest.json")
-      || url.username || url.password || url.search || url.hash) throw Error("请填写 GitHub Raw 清单地址");
+  if (url.protocol !== "https:" || !url.pathname.endsWith("/manifest.json")
+      || url.username || url.password || url.search || url.hash) throw Error("请填写 HTTPS 商品清单地址");
   async function read(address: URL) {
     const res = await request(address, { cache: "no-store", credentials: "omit", redirect: "error",
       referrerPolicy: "no-referrer", signal: AbortSignal.timeout(15000) });

@@ -2,6 +2,7 @@
 
 mod booth;
 mod booth_clues;
+mod catalog_fetch;
 #[cfg(windows)]
 mod folder_cover;
 mod index_store;
@@ -239,6 +240,7 @@ fn main() {
             import_booth,
             detect_version,
             booth_clues,
+            catalog_fetch::fetch_catalog_part,
             get_library_root,
             set_library_root,
             scan_library,

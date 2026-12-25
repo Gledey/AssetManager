@@ -1,6 +1,7 @@
+import { invoke } from "@tauri-apps/api/core";
 import { updateCatalog, type Catalog } from "./boothCatalog";
 
-interface Snapshot { source: string; parts: Catalog }
+interface Snapshot { source: string; parts: Catalog; checked?: number }
 
 function snapshot(write?: Snapshot): Promise<Snapshot> {
   return new Promise((resolve, reject) => {
@@ -22,8 +23,38 @@ function snapshot(write?: Snapshot): Promise<Snapshot> {
 
 export const loadCatalog = () => snapshot();
 
-export async function syncCatalog(source: string) {
-  const current = await loadCatalog();
-  const parts = await updateCatalog(source, current.parts);
-  return snapshot({ source, parts });
+const preference = "booth-auto-update-source";
+export function automaticSource() {
+  return localStorage.getItem(preference) || "";
+}
+export function setAutomaticSource(source: string) {
+  localStorage.setItem(preference, source);
+}
+
+let queue: Promise<unknown> = Promise.resolve();
+export function syncCatalog(source: string, automatic = false) {
+  const task = queue.then(async () => {
+    const current = await loadCatalog();
+    if (automatic && (automaticSource() !== source || source !== current.source ||
+      Date.now() - (current.checked ?? 0) < 86400000)) return current;
+    const parts = await updateCatalog(source, current.parts, async address => {
+      const bytes = await invoke<ArrayBuffer>("fetch_catalog_part", { url: String(address) });
+      return new Response(bytes);
+    });
+    if (automatic && automaticSource() !== source) return current;
+    return snapshot({ source, parts, checked: Date.now() });
+  });
+  queue = task.catch(() => undefined);
+  return task;
+}
+
+export function monitorCatalog() {
+  const check = async () => {
+    const source = automaticSource();
+    if (source) await syncCatalog(source, true);
+  };
+  const run = () => { void check().catch(() => { /* Keep the previous snapshot and retry next hour. */ }); };
+  run();
+  const timer = window.setInterval(run, 3600000);
+  return () => window.clearInterval(timer);
 }
