@@ -97,7 +97,7 @@ pub async fn fetch_catalog_part(
             .get_or_init(|| {
                 Client::builder()
                     .redirect(Policy::none())
-                    .timeout(Duration::from_secs(15))
+                    .timeout(Duration::from_secs(45))
                     .build()
             })
             .as_ref()
@@ -110,7 +110,13 @@ pub async fn fetch_catalog_part(
         if let Some(value) = token {
             request = request.bearer_auth(value);
         }
-        let response = request.send().map_err(|_| "无法连接商品目录")?;
+        let response = request.send().map_err(|error| {
+            if error.is_timeout() {
+                "商品目录连接超时，请检查网络并重试"
+            } else {
+                "无法连接商品目录"
+            }
+        })?;
         if matches!(response.status().as_u16(), 401 | 403) {
             return Err("目录拒绝访问，请在设置中检查 Token".into());
         }
@@ -154,4 +160,15 @@ fn scoped_to_catalog_directory() {
     );
     assert_ne!(m, key("https://example.org/b/manifest.json"));
     assert_ne!(m, key("https://elsewhere.org/a/manifest.json"));
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires a configured Windows catalog credential and a live HTTPS endpoint"]
+fn authenticated_catalog_smoke_test() {
+    let url = std::env::var("ASSET_CATALOG_TEST_URL").expect("set ASSET_CATALOG_TEST_URL");
+    assert!(catalog_has_token(url.clone()).unwrap());
+    tauri::async_runtime::block_on(fetch_catalog_part(url, None))
+        .map(|_| ())
+        .unwrap();
 }

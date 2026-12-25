@@ -59,6 +59,11 @@ export function BatchImport({ paths, assets, learned, category, back, done }: Pr
   const completed = rows.filter(row => row.result);
   const pending = rows.filter(row => !row.result && selected(row));
   const known = new Set([...assets.map(a => itemId(a.url)), ...completed.map(selected)]);
+  const counts = new Map<string, number>();
+  for (const row of pending) {
+    const id = selected(row);
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
   function patch(path: string, changes: Partial<Row>) {
     setRows(old => old.map(row => row.path === path ? { ...row, ...changes } : row));
   }
@@ -107,7 +112,7 @@ export function BatchImport({ paths, assets, learned, category, back, done }: Pr
           <strong className="truncate" title={row.path}>{leaf(row.path)}</strong>
           {row.result ? <small className="break-all">已导入 · {row.result}</small> : <>
             <select aria-label={leaf(row.path)} value={row.choice} onChange={e => patch(row.path, { choice: e.target.value, error: undefined })}>
-              <option value="">{row.matches.length ? "跳过 · 请选择商品" : "跳过 · 未找到匹配"}</option>
+              <option value="">{row.matches.length ? `跳过 · 候选 ${row.matches[0].title} #${row.matches[0].id}` : "跳过 · 未找到匹配"}</option>
               {row.matches.map(p => <option key={p.id} value={p.id}>
                 {p.confident && "推荐 · "}{p.title} · {p.shop} #{p.id} · {p.reason}
               </option>)}
@@ -116,7 +121,7 @@ export function BatchImport({ paths, assets, learned, category, back, done }: Pr
             {row.choice === "manual" && <input placeholder="https://booth.pm/ja/items/…" value={row.link ?? ""}
               onChange={e => patch(row.path, { link: e.target.value, error: undefined })} />}
             {row.choice && !selected(row) && <small>链接无效，本项将跳过</small>}
-            {selected(row) && (known.has(selected(row)) || pending.filter(r => selected(r) === selected(row)).length > 1)
+            {selected(row) && (known.has(selected(row)) || (counts.get(selected(row)) ?? 0) > 1)
               && <small>库内或本批次已有同一商品，继续将另存版本。</small>}
             {row.error && <small role="alert" className="break-all">{row.error}</small>}
           </>}
