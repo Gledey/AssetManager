@@ -1,0 +1,25 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import rows from "./fixtures/booth.json" with { type: "json" };
+import { normalize, rank } from "../src/boothMatch.ts";
+
+const find = (...names) => rank(rows, { names, ids: [] });
+test("NFKC, noise, aliases, version vs product number", () => {
+  assert.equal(normalize("Ｓnow_Dress_ver1.2_4K_20261225.zip"), "snowdress");
+  assert.equal(find("SnowDress.unitypackage")[0].id, rows[2].id);
+  assert.equal(find("Cyber Jacket 2.zip")[0].confident, true);
+  assert.equal(find("星リボン")[0].id, rows[0].id);
+});
+test("uncertain results, shop evidence and no noisy suggestions", () => {
+  assert.equal(find("StarRibbon").length, 2);
+  assert.equal(find("StarRibbon").some(row => row.confident), false);
+  assert.equal(find("SunWorks", "StarRibbon")[0].id, rows[1].id);
+  assert.deepEqual(find("Moe", "Dress_v1.0", "20261225", "readme.txt", "other"), []);
+});
+test("explicit ids, ambiguity, deduplication, correction and top three limit", () => {
+  const direct = rank(rows, {names: [], ids: ["1", "1", "2", "3", "4", "bad"]});
+  assert.equal(direct.length, 3);
+  assert.ok(direct.every(row => !row.confident));
+  const learned = rank(rows, {names:["SnowDress"], ids:[]}, [["snowdress", "42"]]);
+  assert.equal(learned[0].id, "42");
+});
