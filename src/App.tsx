@@ -299,6 +299,7 @@ export default function App() {
           <footer><button className="primary" onClick={() => setWarning("")}>知道了</button></footer>
         </Modal>}
         {popup?.kind === "asset" && <CreateAssetModal deleteSourceDefault={deleteSourceDefault}
+          assets={scan.assets} libraryRoot={scan.library_root}
           existingIsDir={popup.existing ? scan.untracked_dirs.find(d => d.rel_path === popup.existing)?.is_dir ?? true : undefined}
           existing={popup.existing} paths={paths}
           sources={popup.sources} dragging={destination === "create" && dropCount !== null}
