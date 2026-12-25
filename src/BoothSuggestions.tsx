@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, leaf, type Asset } from "./api";
 import { itemId } from "./useBoothPreview";
-import { automaticSource, loadCatalog, setAutomaticSource, syncCatalog } from "./catalogStore";
+import { loadCatalog } from "./catalogStore";
 import type { Candidate, Clues } from "./boothMatch";
 import type { Product } from "./boothCatalog";
 
@@ -10,42 +10,38 @@ interface Props {
   sources: string[];
   existing?: string;
   url: string;
+  auto: boolean;
   select: (url: string) => void;
   learned: [string, string][];
 }
 
-export function BoothSuggestions({ assets, sources, existing, url, select, learned }: Props) {
+export function mergeProducts(assets: Asset[], catalog: Product[]) {
+  const rows = new Map(catalog.map(p => [p.id, p]));
+  for (const asset of assets) {
+    const id = itemId(asset.url);
+    if (!id) continue;
+    const row = rows.get(id) ?? { id, title: asset.name, shop: asset.author, aliases: [] };
+    rows.set(id, { ...row, aliases: [...new Set([...row.aliases, asset.alias, asset.name].filter(Boolean))] });
+  }
+  return [...rows.values()];
+}
+
+export function BoothSuggestions({ auto, assets, sources, existing, url, select, learned }: Props) {
   const [query, setQuery] = useState("");
   const [clues, setClues] = useState<Clues>();
   const [results, setResults] = useState<Candidate[]>();
-  const [source, setSource] = useState("");
-  const [activeSource, setActiveSource] = useState("");
-  const [automatic, setAutomatic] = useState(false);
-  const [catalog, setCatalog] = useState<Product[]>([]);
+  const [catalog, setCatalog] = useState<Product[]>();
   const [notice, setNotice] = useState("");
-  const [updating, setUpdating] = useState(false);
   const selected = itemId(url);
   const duplicate = useMemo(() => selected && assets.find(a => itemId(a.url) === selected), [selected, assets]);
-  const products = useMemo(() => {
-    const rows = new Map(catalog.map(p => [p.id, p]));
-    for (const asset of assets) {
-      const id = itemId(asset.url);
-      if (!id) continue;
-      const row = rows.get(id) ?? { id, title: asset.name, shop: asset.author, aliases: [] };
-      rows.set(id, { ...row, aliases: [...new Set([...row.aliases, asset.alias, asset.name].filter(Boolean))] });
-    }
-    return [...rows.values()];
-  }, [assets, catalog]);
+  const products = useMemo(() => mergeProducts(assets, catalog ?? []), [assets, catalog]);
 
   useEffect(() => {
     let current = true;
     loadCatalog().then(saved => {
       if (!current) return;
-      setSource(old => old || saved.source);
       setCatalog(Object.values(saved.parts).flat());
-      setActiveSource(saved.source);
-      setAutomatic(Boolean(saved.source && automaticSource() === saved.source));
-    }).catch(() => { if (current) setNotice("目录缓存不可用，仍可检索当前库"); });
+    }).catch(() => { if (current) { setCatalog([]); setNotice("目录缓存不可用，仍可检索当前库"); } });
     return () => { current = false; };
   }, []);
 
@@ -61,37 +57,28 @@ export function BoothSuggestions({ assets, sources, existing, url, select, learn
 
   useEffect(() => {
     setResults(undefined);
-    if (!clues || url.trim()) return;
+    if (!catalog || !clues || url.trim()) return;
     let worker: Worker | undefined;
     const timer = setTimeout(() => {
       try {
         worker = new Worker(new URL("./boothWorker.ts", import.meta.url), { type: "module" });
-        worker.onmessage = e => { setResults(e.data); worker?.terminate(); };
+        worker.onmessage = e => {
+          setResults(e.data);
+          if (auto && !query.trim() && sources.length <= 1 && e.data[0]?.confident)
+            select("https://booth.pm/ja/items/" + e.data[0].id);
+          worker?.terminate();
+        };
         worker.onerror = () => { setResults([]); worker?.terminate(); };
         const text = query.trim();
         worker.postMessage({ products, learned, clues: text ? { names: [text], ids: [] } : clues });
       } catch { setResults([]); worker?.terminate(); }
     }, 180);
     return () => { clearTimeout(timer); worker?.terminate(); };
-  }, [products, query, clues, learned, url]);
-
-  async function sync() {
-    setUpdating(true);
-    setNotice("");
-    try {
-      const saved = await syncCatalog(source.trim());
-      const rows = Object.values(saved.parts).flat();
-      setCatalog(rows);
-      setActiveSource(saved.source);
-      setAutomatic(automaticSource() === saved.source);
-      setNotice("已更新 " + rows.length + " 项");
-    } catch (error) { setNotice("未更换目录 · " + String(error)); }
-    finally { setUpdating(false); }
-  }
+  }, [products, query, clues, learned, url, catalog, auto]);
 
   if (url.trim()) return duplicate
     ? <p className="note break-all">库中已有该商品 · {duplicate.rel_path}，仍可另存版本。</p> : null;
-  if (!sources.length && !existing) return null;
+
   return <section className="field" aria-label="本地商品识别">
     <div className="flex items-center justify-between">
       <strong>本地商品识别</strong><small>{products.length} 件可检索</small>
@@ -107,27 +94,8 @@ export function BoothSuggestions({ assets, sources, existing, url, select, learn
             <span className="block truncate" title={p.title}>{p.title}</span>
             <small className="block truncate">{p.shop && p.shop + " #" + p.id + " · "}{p.confident && "优先推荐 · "}{p.reason}</small>
           </span><span className="text-link">预览</span>
-        </button>) : <small>未找到候选，可修改关键词、更新目录或直接填写链接。</small>}
+        </button>) : <small>{products.length ? "未找到候选，可更换关键词或切换到手填链接。" : "请先到设置中同步商品数据库，也可切换到手填链接。"}</small>}
     </div>
-    <details>
-      <summary className="cursor-pointer">扩展商品目录 · 已缓存 {catalog.length} 件</summary>
-      <div className="flex gap-2 my-2">
-        <input aria-label="商品目录清单地址" placeholder="https://example.org/catalog/manifest.json"
-          disabled={updating} value={source} onChange={e => setSource(e.target.value)}
-          onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }} />
-        <button className="outline-btn" type="button" disabled={updating || !source.trim()} onClick={sync}>
-          {updating ? "更新中…" : "更新目录"}</button>
-      </div>
-      {activeSource && <label className="delete-sources">
-        <input type="checkbox" disabled={updating || activeSource !== source.trim()} checked={automatic && activeSource === source.trim()}
-          onChange={e => {
-            try {
-              setAutomaticSource(e.target.checked ? activeSource : "");
-              setAutomatic(e.target.checked);
-            } catch { setNotice("无法保存自动更新设置"); }
-          }} />每天自动检查此目录（仅在应用运行时）
-      </label>}
-      <small role="status" className="break-all">{notice || "仅使用可信发布者的目录。素材名称和路径保留在本机。"}</small>
-    </details>
+    {notice && <small>{notice}</small>}
   </section>;
 }
