@@ -1,3 +1,5 @@
+import { invoke } from "@tauri-apps/api/core";
+import { BatchImport } from "./BatchImport";
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FilePlus, FolderOpen, ImagePlus, Upload, X } from "lucide-react";
@@ -28,6 +30,7 @@ const recommended = (preview: BoothPreview) => preview.existing_category ?? prev
 
 export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir, deleteSourceDefault, paths, initial, sources, dragging, changeSources, close, done }: Props) {
   const alias = useBoothAlias(libraryRoot, leaf(existing ?? (sources.length === 1 ? sources[0] : "")));
+  const [batch, setBatch] = useState<string[]>();
   const [mode, setMode] = useState("数据库识别");
   const database = mode === "数据库识别";
   const booth = mode !== "本地录入";
@@ -132,6 +135,8 @@ export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir,
   const failure = error || (booth && state.status === "error" ? state.message : "");
   const summary = preview && [preview.name, preview.author, preview.tags.length ? preview.tags.length + " 个标签" : ""]
     .filter(Boolean).join(" · ");
+  if (batch) return <BatchImport paths={batch} assets={assets} learned={alias.learned} category={chosen}
+    back={() => setBatch(undefined)} done={done} />;
   return <Modal title={existing ? "原地纳管资源" : booth ? "Booth 导入" : "新建资源"} close={close} busy={busy}>
     <form onSubmit={e => { e.preventDefault(); submit(e.currentTarget); }}>
       <fieldset data-source-form={existing ? undefined : ""} disabled={busy} className="space-y-4">
@@ -191,6 +196,12 @@ export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir,
               <button className="text-link" type="button" onClick={() => add(true)}><FolderOpen />浏览文件夹</button>
             </div>
           </div>}
+          {!existing && database && sources.length > 0 && <button className="outline-btn mt-2" type="button" onClick={() => attempt(async () => {
+            if (sources.length > 500) throw Error("请每批选择不超过 500 项");
+            const paths = sources.length === 1
+              ? await invoke<string[]>("split_booth_folder", { root: sources[0] }) : sources;
+            setBatch(paths);
+          })}>{sources.length === 1 ? "按文件夹第一层拆分识别" : "分别识别这 " + sources.length + " 项"}</button>}
           {!existing && <label className="delete-sources"><input type="checkbox" checked={deleteSources}
             onChange={e => setDeleteSources(e.target.checked)} />导入后删除源资源（移入回收站）</label>}
           <div className="max-h-36 overflow-auto">

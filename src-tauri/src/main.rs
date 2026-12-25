@@ -240,6 +240,7 @@ fn main() {
             import_booth,
             detect_version,
             booth_clues,
+            booth_clues::split_booth_folder,
             catalog_fetch::fetch_catalog_part,
             catalog_fetch::catalog_has_token,
             catalog_fetch::save_catalog_token,
