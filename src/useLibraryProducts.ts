@@ -50,5 +50,5 @@ export function useLibraryProducts(scan: Scan) {
     return () => { current = false; worker.terminate(); };
   }, [scan,learned]);
   const plan=useMemo(()=>libraryPlan(dirs,matches??[],new Set(scan.assets.map(a=>itemId(a.url)).filter(Boolean))),[scan,dirs,matches]);
-  return {source,evidence, skip:()=>{skip.current=true; setNotice("已跳过核验");}, groups:plan, notice, loading:dirs.length > 0 && !matches};
+  return {source,evidence,learned, skip:()=>{skip.current=true; setNotice("已跳过核验");}, groups:plan, notice, loading:dirs.length > 0 && !matches};
 }

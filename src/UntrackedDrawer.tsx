@@ -8,6 +8,7 @@ import { api, type Scan, type Run } from "./api";
 import { File } from "lucide-react";
 import { Modal } from "./shared";
 
+import {Feedback} from "./Feedback";
 import {NameLookup} from "./NameLookup";
 import {rerank} from "./nameSearch";
 import type {Candidate} from "./boothMatch";
@@ -22,7 +23,7 @@ interface Props {
   busy: boolean;
 }
 export function UntrackedDrawer({scan, close, create, run, refresh, busy, report}: Props) {
-  const {groups:original, notice, loading, source, evidence, skip} = useLibraryProducts(scan);
+  const {groups:original, notice, loading, source, evidence, learned, skip} = useLibraryProducts(scan);
   const [included,setIncluded] = useState(new Set<string>());
   const [excluded,setExcluded] = useState(new Set<string>());
   const [confirm,setConfirm] = useState(false);
@@ -39,8 +40,8 @@ export function UntrackedDrawer({scan, close, create, run, refresh, busy, report
   const [remote,setRemote]=useState(new Map<string,Candidate[]>());
   const groups=original.map(group=>{
     const candidates=remote.get(group.key);
-    const g=candidates?.length ? {...group,candidates,match:candidates[0],
-      existing:scan.assets.some(a=>itemId(a.url)===candidates[0].id)} : group;
+    const g=candidates ? {...group,candidates,match:candidates[0],ready:false,
+      existing:scan.assets.some(a=>itemId(a.url)===candidates[0]?.id)} : group;
     const choice=overrides.get(g.key);
     if (!choice) return g;
     const manual=choice.startsWith("url:");
@@ -125,7 +126,7 @@ export function UntrackedDrawer({scan, close, create, run, refresh, busy, report
             for(const g of pending){
               if(included.has(g.key)||overrides.has(g.key)||g.existing)continue;
               const path=g.entries[0].rel_path;
-              const matches=rerank(path,g.candidates,data,evidence.current.get(path));
+              const matches=rerank(path,g.candidates,data,evidence.current.get(path),learned);
               if(matches!==g.candidates)next.set(g.key,matches);
             }
             setRemote(next);
@@ -172,6 +173,11 @@ export function UntrackedDrawer({scan, close, create, run, refresh, busy, report
           {overrides.get(g.key)?.startsWith("url:") && <input placeholder="填写链接后勾选此组" value={overrides.get(g.key)!.slice(4)}
             onChange={e=>choose(g.key,"url:"+e.target.value)} />}
         </div>}
+        {!confirm && !loading && !g.entries[0].folder_id && <Feedback root={scan.library_root} path={g.entries[0].rel_path}
+          id={g.match?.id} busy={busy} reject={()=>{
+            setRemote(new Map(remote).set(g.key,g.candidates.filter(c=>c.id!==g.match?.id)));
+            choose(g.key,"");
+          }}/>}
         {g.entries.map(d => <details key={d.rel_path}>
           <summary className="muted break-all cursor-pointer">{d.rel_path}</summary>
           {!confirm && <div className="flex gap-2 flex-wrap my-2">

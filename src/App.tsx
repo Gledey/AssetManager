@@ -1,4 +1,5 @@
 import { itemId } from "./useBoothPreview";
+import {FeedbackSettings} from "./Feedback";
 import { CatalogSettings } from "./CatalogSettings";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { monitorCatalog } from "./catalogStore";
@@ -269,6 +270,7 @@ export default function App() {
             </div>
           </section>
           <CatalogSettings />
+          <FeedbackSettings root={scan.library_root}/>
           <section className="part">
             <h3>主题模式</h3>
             <div className="theme-modes" role="group" aria-label="主题模式">

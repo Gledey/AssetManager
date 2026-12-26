@@ -11,6 +11,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { fileClues, groupCandidates, productSets, type FileMatch } from "./productSets";
 import { resolveFolderIds } from "./resolveFolderIds";
 
+import {Feedback} from "./Feedback";
 import {NameLookup} from "./NameLookup";
 import {rerank} from "./nameSearch";
 
@@ -25,6 +26,7 @@ interface Row {
   error?: string;
 }
 interface Props {
+  libraryRoot:string;
   paths: string[];
   root?: string;
   assets: Asset[];
@@ -42,7 +44,7 @@ function productLabel(p: Candidate) {
   return p.title === "BOOTH #" + p.id ? p.title : [p.title, p.shop, "#" + p.id].filter(Boolean).join(" · ");
 }
 
-export function BatchImport({ paths, root, assets, learned, category, back, done }: Props) {
+export function BatchImport({ libraryRoot, paths, root, assets, learned, category, back, done }: Props) {
   const [rows, setRows] = useState<Row[]>([]);
   const [message, setMessage] = useState("正在读取本机线索…");
   const [lookup, setLookup] = useState("");
@@ -151,10 +153,10 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
         if(busy)return;
         setRows(old=>old.map(row=>{
           if(row.result || row.choice || row.edited || known.has(row.matches[0]?.id)) return row;
-          const matches=rerank(row.path,row.matches,data,evidence.current.get(row.path));
+          const matches=rerank(row.path,row.matches,data,evidence.current.get(row.path),learned);
           if(matches===row.matches)return row;
           const top=matches[0];
-          const files=row.files.map(f=>({...f,matches:rerank(f.path,f.matches,data,evidence.current.get(f.path))}));
+          const files=row.files.map(f=>({...f,matches:rerank(f.path,f.matches,data,evidence.current.get(f.path),learned)}));
           return {...row,files,matches,choice:top?.confident&&!known.has(top.id)?top.id:""};
         }));
       }}/>
@@ -225,6 +227,13 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
             {row.choice && !selected(row) && <small>链接无效，本项将跳过</small>}
             {selected(row) && known.has(selected(row))
               && <small>库中已有同一商品。同分类将跳过，请返回单件更换分类或本地录入改名。</small>}
+            <Feedback root={libraryRoot} path={row.path} busy={busy}
+              id={selected(row)||(!row.choice?row.matches[0]?.id:undefined)}
+              reject={()=>{
+                const id=selected(row)||row.matches[0]?.id;
+                patch(row.path,{choice:"",edited:true,matches:row.matches.filter(m=>m.id!==id),
+                  files:row.files.map(f=>({...f,matches:f.matches.filter(m=>m.id!==id)}))});
+              }}/>
             {row.error && <small role="alert" className="break-all">{row.error}</small>}
           </>}
         </div>;})}
