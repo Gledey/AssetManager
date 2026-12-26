@@ -27,9 +27,10 @@ export interface Detail extends Asset {
 }
 export interface Scan {
   library_root: string;
+  product_roots: Record<string,string>;
   tree: Tree;
   assets: Asset[];
-  untracked_dirs: { rel_path: string; is_dir: boolean; has_direct_files: boolean }[];
+  untracked_dirs: { rel_path: string; is_dir: boolean; has_direct_files: boolean; folder_id?: string | null }[];
   missing_toml_dirs: string[];
   ignored_count: number;
 }
@@ -60,6 +61,8 @@ export interface BoothPreview {
 }
 
 export const api = {
+  clues: (sources: string[], existing?: string) =>
+    invoke<import("./boothMatch").Clues>("booth_clues", { sources, existing }),
   version: (sources: string[], existing?: string) => invoke<string>("detect_version", { sources, existing }),
   preview: (url: string, fresh = false) => invoke<BoothPreview>("fetch_booth_preview", { url, fresh }),
   booth: (item_id: string, sources: string[], category: string, version_source?: string, extra?: {

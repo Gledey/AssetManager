@@ -16,6 +16,7 @@
 - **Windows 原生文件夹封面**：有封面时自动维护带相对路径 `Logo=.\_cover.<ext>` 的隐藏系统文件 `desktop.ini`，让 Windows 资源管理器大图标直接显示纯净封面，跨分类移动或拷贝硬盘均持续生效。
 
 ### 2. Booth 商品一键导入与同步
+- **数据库识别**支持在「设置 → BOOTH 商品数据库」同步[兼容索引](docs/BOOTH_INDEX.md)。高置信匹配自动预览，其他候选可手选。保留手填链接、本地录入和[文件夹批量导入](docs/BOOTH_BATCH.md)。
 - **失焦预拉取与一键入库**：粘贴 Booth 商品链接（支持 `https://booth.pm/<zh-cn|ja|en>/items/<id>` 与 `https://<shop>.booth.pm/items/<id>`）后自动拉取商品 JSON（走 Windows 系统代理），自动填入名称、规范链接、作者、发布时间、R-18 标记、标签，并在提交时下载首张原图作为封面。
 - **按需精简分类与虚分类**：内置 Booth `3D Models` 12 项精简分类映射（如 `3D Characters → Characters`、`3D Props → 3D Props`、`3D Environments / World → Environments & World`、`3D Models (Other) → Other`）；通过「虚分类」机制在确认提交前不提前落盘，提交时按需递归创建并支持失败自动回滚。
 - **本地文件名正则提版本**：自动屏蔽 Unity / SDK / 日期 / 分辨率干扰，从导入的本体文件名提取版本号；支持多文件点选切换版本源，详情编辑态也可点击任意本体文件重新识别版本。
