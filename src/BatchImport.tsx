@@ -8,7 +8,7 @@ import type { Candidate, Clues } from "./boothMatch";
 import { addParentClue } from "./folderClues";
 import { groupVersions } from "./versionGroups";
 import { invoke } from "@tauri-apps/api/core";
-import { fileClues, productSets, type FileMatch } from "./productSets";
+import { fileClues, groupCandidates, productSets, type FileMatch } from "./productSets";
 import { resolveFolderIds } from "./resolveFolderIds";
 
 interface Row {
@@ -59,7 +59,8 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
       const existing = new Set(assets.map(a => itemId(a.url)));
       const sets = productSets(paths.map((path, i) => ({path, version: versions[i], matches: data[i]})));
       setRows(sets.map(files => {
-        const {path, matches} = files[0];
+        const {path} = files[0];
+        const matches=groupCandidates(files);
         const top = matches[0];
         return {path, files, matches, choice: top?.confident && !existing.has(top.id) ? top.id : ""};
       }));

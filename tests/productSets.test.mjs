@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { productSets, fileClues } from "../src/productSets.ts";
+import { groupCandidates, productSets, fileClues } from "../src/productSets.ts";
 import { prepareMatcher } from "../src/boothMatch.ts";
 
 test("different avatar editions with one shared title are reviewed once, not auto-approved", () => {
@@ -51,4 +51,27 @@ test("unknown sibling sets stay local and conflicting IDs stay separate", () => 
   const match = prepareMatcher([]);
   const linked = files.slice(0,2).map((f,i)=>({...f,matches:match({names:[], ids:[String(i+1)]})}));
   assert.equal(productSets(linked).length,2);
+});
+
+test("group archive, folder and companion files despite noisy weak candidates",()=>{
+  const row=(path,id,score)=>({path,matches:id?[{id,score,confident:score>=85}]:[],version:""});
+  const zip=row("a/StarCoat_Shinano.zip","11",42);
+  const folder=row("a/StarCoat_for_Shinano_v1.0","22",105);
+  const texture=row("a/StarCoat_Tex_Ver.1.zip");
+  const sets=productSets([zip,folder,texture,row("b/StarCoat.zip")]);
+  assert.equal(sets.length,2);
+  assert.equal(sets[0].length,3);
+  assert.deepEqual(groupCandidates(sets[0]).map(m=>m.id),["22","11"]);
+  assert.equal(zip.matches[0].id,"11");
+  assert.equal(productSets([zip,folder,row("a/StarCoat.zip","33",105)]).length,3);
+  assert.equal(productSets([folder,row("a/StarCoat.zip","33",82)]).length,2);
+  assert.equal(productSets([folder,row("a/StarCoat.zip","33",78)]).length,2);
+  assert.equal(productSets([row("a/StarCoat2025.zip"),row("a/StarCoat2026.zip")]).length,2);
+});
+
+test("archive names can suggest but never auto approve a match alone",()=>{
+  const match=prepareMatcher([{id:"12345",title:"StarCoat",aliases:[],shop:"shop"}]);
+  const result=match({names:["download.zip"],ids:[],archive_names:["StarCoat.prefab"]});
+  assert.equal(result[0].id,"12345");
+  assert.equal(result[0].confident,false);
 });
