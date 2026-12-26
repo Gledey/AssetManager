@@ -161,7 +161,7 @@ export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir,
   const failure = error || (booth && state.status === "error" ? state.message : "");
   const summary = preview && [preview.name, preview.author, preview.tags.length ? preview.tags.length + " 个标签" : ""]
     .filter(Boolean).join(" · ");
-  if (batch) return <BatchImport paths={batch} root={sources.length === 1 ? sources[0] : undefined} assets={assets} learned={alias.learned} category={chosen}
+  if (batch) return <BatchImport libraryRoot={libraryRoot} paths={batch} root={sources.length === 1 ? sources[0] : undefined} assets={assets} learned={alias.learned} category={chosen}
     back={() => { setSingle(true); setBatch(undefined); setAuto(false); }} done={done} />;
   return <Modal title={existing ? "原地纳管资源" : booth ? "Booth 导入" : "新建资源"} close={close} busy={busy}>
     <form onSubmit={e => { e.preventDefault(); submit(e.currentTarget); }}>

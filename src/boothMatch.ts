@@ -66,7 +66,9 @@ export function prepareMatcher(products: Product[]) {
   const index = [...rows.values()].map(product => {
     const fragments = product.title.match(/[a-zA-Z][a-zA-Z0-9 _-]{4,}/g) ?? [];
     // A separated English subtitle is stronger than an arbitrary Latin fragment.
-    const subtitle=product.title.normalize("NFKC").match(/[」』][\s‐‑–—-]+([a-zA-Z][a-zA-Z0-9 _-]{6,})(?=【|$)/u)?.[1];
+    const title=product.title.normalize("NFKC");
+    const subtitle=title.match(/[」』][\s‐‑–—-]+([a-zA-Z][a-zA-Z0-9 _-]{6,})(?=【|$)/u)?.[1]
+      ?? title.match(/[ぁ-ヿ一-龯]\s+[-‐–—]([a-zA-Z][a-zA-Z0-9 _]{6,})[-‐–—]\s*$/u)?.[1];
     const aliases=subtitle && !avatars.has(normalize(subtitle)) ? [...product.aliases,subtitle] : product.aliases;
     const labels = [product.title, ...aliases, ...fragments].map((raw, i) => ({
       name: normalize(raw), fragment: i > aliases.length, alias: i > 0 && i <= aliases.length,
@@ -130,6 +132,9 @@ export function prepareMatcher(products: Product[]) {
     const keys=[...new Set(rawKeys.filter(k=>!core || !avatars.has(k)))];
     if(core && !keys.includes(core)) keys.push(core);
     const archiveKeys=new Set((clues.archive_names??[]).map(coreName).filter(Boolean));
+    const numberedPackage=clues.primary?.match(/^(.+)[_-]\d{1,2}_\d{1,2}_\d{1,3}\.(?:zip|rar|7z)$/i);
+    const outer=numberedPackage && coreName(numberedPackage[1]);
+    if (outer && archiveKeys.has(outer) && !keys.includes(outer)) keys.push(outer);
     const variants = alternates(keys);
     const partial = new Map<string, Set<string>>();
     for (const key of [...keys, ...variants]) {
@@ -147,13 +152,14 @@ export function prepareMatcher(products: Product[]) {
     const readme = new Set((clues.readme_ids ?? []).filter(id=>/^[1-9]\d{0,18}$/.test(id)));
     const direct = new Set(clues.ids.filter(id => /^[1-9]\d{0,18}$/.test(id)));
     for (const id of linked) direct.add(id);
+    const rejected=new Set(learned.filter(([key])=>core && key==="reject:"+core).map(([,id])=>id));
     const known = new Map<string, string>();
     for (const [key, id] of learned) {
-      if (rawKeys.includes(key) && /^[1-9]\d{0,18}$/.test(id)) known.set(id, key);
+      if ((rawKeys.includes(key) || (core && key==="core:"+core)) && !rejected.has(id) && /^[1-9]\d{0,18}$/.test(id)) known.set(id, key);
     }
     const results: Candidate[] = [];
     for (const id of new Set([...known.keys(), ...direct, ...readme])) {
-      if (!rows.has(id)) results.push({ id, title: "BOOTH #" + id, aliases: [], shop: "",
+      if (!rows.has(id) && !rejected.has(id)) results.push({ id, title: "BOOTH #" + id, aliases: [], shop: "",
         score: known.has(id) ? 115 : direct.has(id) ? 105 : 61, reason: known.has(id) ? "本机确认过的名称" : direct.has(id) ? "商品链接或 ID" : "说明文档链接", confident: false });
     }
     const shortlist = new Set<number>();
@@ -169,13 +175,14 @@ export function prepareMatcher(products: Product[]) {
     }
     for (const i of shortlist) {
       const {product, labels, shop, variants: forms} = index[i];
+      if(rejected.has(product.id)) continue;
       if(dependencies.has(product.id) && !known.has(product.id) && !direct.has(product.id)) continue;
       let score = 0;
       let reason = "";
       let titleContained = false;
       if (known.has(product.id)) {
         score = 115;
-        reason = "本机确认过的名称";
+        reason = known.get(product.id)?.startsWith("core:") ? "本机确认过的商品别名" : "本机确认过的名称";
       } else if (direct.has(product.id)) {
         score = 105;
         reason = linked.has(product.id) ? "说明文档明确标注的商品链接" : "素材中的商品链接或 ID";
@@ -225,7 +232,7 @@ export function prepareMatcher(products: Product[]) {
     }
     results.sort((a, b) => b.score - a.score);
     const best = results[0];
-    const conflictingTitle=best && linked.has(best.id) && results.some(r=>r.id!==best.id && r.score>=90);
+    const conflictingTitle=best && (linked.has(best.id) || known.get(best.id)?.startsWith("core:")) && results.some(r=>r.id!==best.id && r.score>=90);
     if (!conflictingTitle && best && best.score >= 85 && best.score - (results[1]?.score ?? 0) >= 9 &&
         ![...direct, ...known.keys(), ...numbers].some(id => id !== best.id)) best.confident = true;
     return results.slice(0, 3);
