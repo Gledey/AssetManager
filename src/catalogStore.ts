@@ -32,16 +32,17 @@ export function setAutomaticSource(source: string) {
 }
 
 let queue: Promise<unknown> = Promise.resolve();
-export function syncCatalog(source: string, automatic = false) {
+export function syncCatalog(source: string, automatic = false, token = "") {
   const task = queue.then(async () => {
     const current = await loadCatalog();
     if (automatic && (automaticSource() !== source || source !== current.source ||
       Date.now() - (current.checked ?? 0) < 86400000)) return current;
     const parts = await updateCatalog(source, current.parts, async address => {
-      const bytes = await invoke<ArrayBuffer>("fetch_catalog_part", { url: String(address) });
+      const bytes = await invoke<ArrayBuffer>("fetch_catalog_part", { url: String(address), token: token || null });
       return new Response(bytes);
     });
     if (automatic && automaticSource() !== source) return current;
+    if (token) await invoke('save_catalog_token', { url: source, token });
     return snapshot({ source, parts, checked: Date.now() });
   });
   queue = task.catch(() => undefined);

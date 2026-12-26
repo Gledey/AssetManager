@@ -1,3 +1,4 @@
+import { CatalogSettings } from "./CatalogSettings";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { monitorCatalog } from "./catalogStore";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -252,6 +253,7 @@ export default function App() {
               })}>清除忽略列表</button>
             </div>
           </section>
+          <CatalogSettings />
           <section className="part">
             <h3>主题模式</h3>
             <div className="theme-modes" role="group" aria-label="主题模式">

@@ -1,3 +1,5 @@
+import { invoke } from "@tauri-apps/api/core";
+import { BatchImport } from "./BatchImport";
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FilePlus, FolderOpen, ImagePlus, Upload, X } from "lucide-react";
@@ -5,7 +7,7 @@ import { api, chooseCover, leaf, parent, type BoothPreview, type Fields } from "
 import { FieldInputs, fields, Modal } from "./shared";
 import { CategoryTreePicker } from "./CategoryTreePicker";
 import { mergeSources } from "./useFileDrop";
-import { useBoothPreview } from "./useBoothPreview";
+import { itemId, useBoothPreview } from "./useBoothPreview";
 import { BoothSuggestions } from "./BoothSuggestions";
 import { useBoothAlias } from "./useBoothAlias";
 
@@ -28,7 +30,11 @@ const recommended = (preview: BoothPreview) => preview.existing_category ?? prev
 
 export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir, deleteSourceDefault, paths, initial, sources, dragging, changeSources, close, done }: Props) {
   const alias = useBoothAlias(libraryRoot, leaf(existing ?? (sources.length === 1 ? sources[0] : "")));
-  const [booth, setBooth] = useState(true);
+  const [batch, setBatch] = useState<string[]>();
+  const [mode, setMode] = useState("数据库识别");
+  const database = mode === "数据库识别";
+  const booth = mode !== "本地录入";
+  const [auto, setAuto] = useState(true);
   const lookup = useBoothPreview();
   const { preview, state } = lookup;
   const loading = state.status === "loading";
@@ -98,8 +104,13 @@ export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir,
     if (selected) changeSources(current => mergeSources(current, selected));
   });
 
+  useEffect(() => {
+    if (database) { lookup.change(""); setAuto(true); setError(""); }
+  }, [sources, existing, database]);
+
+  const ready = database ? !!preview : booth ? !!itemId(lookup.url) : !loading && !detecting;
   function submit(form: HTMLFormElement) {
-    if (!booth && (loading || detecting)) return;
+    if (!ready) return;
     const input = booth ? undefined : {
       ...fields(form), category_rel_path: target, sources, cover_path: cover ?? undefined,
       booth_item_id: boothCover ? preview.item_id : undefined,
@@ -121,21 +132,37 @@ export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir,
     });
   }
 
-  const failure = error || (state.status === "error" ? state.message : "");
+  const failure = error || (booth && state.status === "error" ? state.message : "");
   const summary = preview && [preview.name, preview.author, preview.tags.length ? preview.tags.length + " 个标签" : ""]
     .filter(Boolean).join(" · ");
+  if (batch) return <BatchImport paths={batch} assets={assets} learned={alias.learned} category={chosen}
+    back={() => setBatch(undefined)} done={done} />;
   return <Modal title={existing ? "原地纳管资源" : booth ? "Booth 导入" : "新建资源"} close={close} busy={busy}>
     <form onSubmit={e => { e.preventDefault(); submit(e.currentTarget); }}>
       <fieldset data-source-form={existing ? undefined : ""} disabled={busy} className="space-y-4">
         {existing && <p className="note break-all">待纳管{existingIsDir ? "文件夹" : "散文件"}：{existing}</p>}
-        {booth && <label className="field">Booth 商品链接
+        <div className="theme-modes" role="group" aria-label="导入方式">
+          {["数据库识别", "手填链接", "本地录入"].map(value =>
+            <button type="button" key={value} aria-pressed={mode === value} onClick={() => {
+              if (mode === value) return;
+              if (value !== "本地录入" || !preview) lookup.change("");
+              setMode(value); setError("");
+            }}>{value}</button>)}
+        </div>
+        {database && lookup.url && <div className="field">
+          <strong className="break-all">{summary || (loading ? "正在读取商品…" : "无法读取商品")} · #{itemId(lookup.url)}</strong>
+          <button className="text-link" type="button" onClick={() => {
+            setAuto(false); lookup.change(""); setError("");
+          }}>重新选择</button>
+        </div>}
+        {mode === "手填链接" && <label className="field">Booth 商品链接
           <input autoFocus value={lookup.url} onChange={e => { setError(""); lookup.change(e.target.value); }}
             onBlur={lookup.blur} placeholder="https://booth.pm/zh-cn/items/…" />
           <small className="preview-line" aria-live="polite" title={summary}>
             {loading ? "正在读取 Booth 商品…" : summary || "离开输入框后自动匹配商品与分类"}
           </small>
         </label>}
-        {booth && <BoothSuggestions assets={assets} sources={sources} existing={existing} url={lookup.url}
+        {database && <BoothSuggestions auto={auto} assets={assets} sources={sources} existing={existing} url={lookup.url}
           learned={alias.learned} select={url => {
             setError("");
             lookup.change(url);
@@ -169,6 +196,12 @@ export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir,
               <button className="text-link" type="button" onClick={() => add(true)}><FolderOpen />浏览文件夹</button>
             </div>
           </div>}
+          {!existing && database && sources.length > 0 && <button className="outline-btn mt-2" type="button" onClick={() => attempt(async () => {
+            if (sources.length > 500) throw Error("请每批选择不超过 500 项");
+            const paths = sources.length === 1
+              ? await invoke<string[]>("split_booth_folder", { root: sources[0] }) : sources;
+            setBatch(paths);
+          })}>{sources.length === 1 ? "按文件夹第一层拆分识别" : "分别识别这 " + sources.length + " 项"}</button>}
           {!existing && <label className="delete-sources"><input type="checkbox" checked={deleteSources}
             onChange={e => setDeleteSources(e.target.checked)} />导入后删除源资源（移入回收站）</label>}
           <div className="max-h-36 overflow-auto">
@@ -200,11 +233,8 @@ export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir,
       </fieldset>
       {failure && <p role="alert" className="import-error">{failure}</p>}
       <footer>
-        <button type="button" disabled={busy} className="text-link mr-auto" onClick={() => {
-          setBooth(!booth); setError("");
-        }}>{booth ? "手动输入" : "Booth 导入"}</button>
         <button type="button" disabled={busy} className="outline-btn" onClick={close}>取消</button>
-        <button className="primary" disabled={busy || (!booth && (loading || detecting))}>
+        <button className="primary" disabled={busy || !ready}>
           {busy ? "处理中…" : existing ? "写入并纳管" : booth ? "导入" : "创建资源"}
         </button>
       </footer>
