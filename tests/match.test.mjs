@@ -4,6 +4,11 @@ import rows from "./fixtures/booth.json" with { type: "json" };
 import { normalize, rank } from "../src/boothMatch.ts";
 
 const find = (...names) => rank(rows, { names, ids: [] });
+test("short names are insufficient to prioritize a product without other evidence", () => {
+  const catalog = [{ ...rows[0], title: "〖無料・VRChat向け〗ピアス" }];
+  const result = rank(catalog, { names: ["ピアス.zip"], ids: [] });
+  assert.equal(result[0].confident, false);
+});
 test("NFKC, noise, aliases, version vs product number", () => {
   assert.equal(normalize("Ｓnow_Dress_ver1.2_4K_20261225.zip"), "snowdress");
   assert.equal(find("SnowDress.unitypackage")[0].id, rows[2].id);

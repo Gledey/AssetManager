@@ -6,8 +6,12 @@ import { FieldInputs, fields, Modal } from "./shared";
 import { CategoryTreePicker } from "./CategoryTreePicker";
 import { mergeSources } from "./useFileDrop";
 import { useBoothPreview } from "./useBoothPreview";
+import { BoothSuggestions } from "./BoothSuggestions";
+import { useBoothAlias } from "./useBoothAlias";
 
 interface Props {
+  assets: import("./api").Asset[];
+  libraryRoot: string;
   existing?: string;
   existingIsDir?: boolean;
   deleteSourceDefault: boolean;
@@ -22,7 +26,8 @@ interface Props {
 
 const recommended = (preview: BoothPreview) => preview.existing_category ?? preview.suggested_category;
 
-export function CreateAssetModal({ existing, existingIsDir, deleteSourceDefault, paths, initial, sources, dragging, changeSources, close, done }: Props) {
+export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir, deleteSourceDefault, paths, initial, sources, dragging, changeSources, close, done }: Props) {
+  const alias = useBoothAlias(libraryRoot, leaf(existing ?? (sources.length === 1 ? sources[0] : "")));
   const [booth, setBooth] = useState(true);
   const lookup = useBoothPreview();
   const { preview, state } = lookup;
@@ -109,6 +114,7 @@ export function CreateAssetModal({ existing, existingIsDir, deleteSourceDefault,
         const item = await lookup.load();
         const category = chosen ?? (existing ? parent(existing) : recommended(item));
         result = await api.booth(item.item_id, sources, category, versionSource, options);
+        alias.confirm(item.item_id);
       }
       const { rel_path: rel, source_delete_failures: failures } = result;
       await done(parent(rel), rel, failures.length ? "以下源文件未能移入回收站：" + failures.join("；") : undefined);
@@ -129,6 +135,19 @@ export function CreateAssetModal({ existing, existingIsDir, deleteSourceDefault,
             {loading ? "正在读取 Booth 商品…" : summary || "离开输入框后自动匹配商品与分类"}
           </small>
         </label>}
+        {booth && <BoothSuggestions assets={assets} sources={sources} existing={existing} url={lookup.url}
+          learned={alias.learned} select={url => {
+            setError("");
+            lookup.change(url);
+            void lookup.load(url).catch(() => { /* preview error is visible in the form */ });
+          }} />}
+        {booth && alias.available && preview && <label className="delete-sources">
+          <input type="checkbox" checked={alias.remember} onChange={e => alias.setRemember(e.target.checked)} />
+          导入成功后在本机记住此素材名称{alias.previous && "（替换原关联）"}
+        </label>}
+        {booth && alias.previous && <button className="text-link" type="button" onClick={alias.forget}>
+          忘记此名称与 #{alias.previous} 的关联
+        </button>}
         <fieldset disabled={booth} hidden={booth}>
           {loading && <p className="muted mb-3" role="status">正在同步 Booth 信息…</p>}
           <FieldInputs asset={defaults} edit={patch => setEdits(previous => ({ ...previous, ...patch }))} />

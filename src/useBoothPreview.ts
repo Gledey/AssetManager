@@ -42,8 +42,8 @@ export function useBoothPreview() {
     }
   }
 
-  function load(): Promise<BoothPreview> {
-    const id = itemId(url);
+  function load(input = url): Promise<BoothPreview> {
+    const id = itemId(input);
     if (!id) return Promise.reject(new Error("请输入有效的 Booth 商品链接"));
     const old = current.current;
     if (old.status === "ready" && old.id === id) return Promise.resolve(old.preview);
@@ -51,7 +51,7 @@ export function useBoothPreview() {
     const ticket = ++seq.current;
     let promise = requests.current.get(id);
     if (!promise) {
-      promise = api.preview(url);
+      promise = api.preview(input);
       requests.current.set(id, promise);
     }
     publish({ status: "loading", id, promise });
