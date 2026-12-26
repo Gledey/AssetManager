@@ -1,7 +1,7 @@
 import type { Product } from "./boothCatalog";
 import { readings } from "./boothReadings.ts";
 
-export interface Clues { names: string[]; ids: string[] }
+export interface Clues { names: string[]; ids: string[]; folder_id?: string }
 export interface Candidate extends Product {
   reason: string;
   score: number;
@@ -71,6 +71,13 @@ export function prepareMatcher(products: Product[]) {
     }
   }
   return (clues: Clues, learned: [string, string][] = []) => {
+    const id = clues.folder_id;
+    if (id && /^[1-9]\d{4,8}$/.test(id)) {
+      const item = rows.get(id);
+      return [{ ...(item ?? {id, title: "BOOTH #" + id, shop: "", aliases: []}),
+        reason: item ? "文件夹商品编号一致" : "文件夹编号待核验",
+        confident: !!item, score: item ? 120 : 82 }];
+    }
     const keys = [...new Set(clues.names.map(normalize).filter(distinctive))];
     const variants = alternates(keys);
     const partial = new Map<string, Set<string>>();
