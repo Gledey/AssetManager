@@ -20,7 +20,7 @@ export function normalize(input: string) {
 
 export function distinctive(key: string) {
   return key.length >= (/[^\x00-\x7f]/.test(key) ? 2 : 4)
-    && /\p{L}/u.test(key) && !/^(?:model\d*|dress|avatar|texture[s]?|sample|prefab|material[s]?|衣服|説明書)$/.test(key);
+    && /\p{L}/u.test(key) && !/^(?:model\d*|dress|avatar|textures?|sample|prefab|materials?|base|main|patch|update|extras?|manual|docs?|readme|本体|差分|说明书|补丁|贴图|テクスチャ|衣服|説明書)$/.test(key);
 }
 
 function alternates(keys: string[]) {
@@ -47,6 +47,21 @@ export function prepareMatcher(products: Product[]) {
     return { product, labels, shop: normalize(product.shop), variants: alternates(labels.map(l => l.name)) };
   });
   const owners = new Map<string, string>();
+  // A substring match needs a shared trigram. Keep shorter exact keys separately.
+  const postings = new Map<string, Set<number>>();
+  function grams(key: string) {
+    if (key.length < 3) return [key];
+    return Array.from({ length: key.length - 2 }, (_, i) => key.slice(i, i + 3));
+  }
+  index.forEach(({ labels, variants }, i) => {
+    for (const name of [...labels.map(l => l.name), ...variants]) {
+      for (const part of grams(name)) {
+        if (!postings.has(part)) postings.set(part, new Set());
+        postings.get(part)!.add(i);
+      }
+    }
+  });
+  const positions = new Map(index.map((row, i) => [row.product.id, i]));
   for (const {product, labels, variants} of index) {
     for (const name of [...labels.map(l => l.name), ...variants]) {
       for (const part of chunks(name)) {
@@ -79,7 +94,16 @@ export function prepareMatcher(products: Product[]) {
       if (!rows.has(id)) results.push({ id, title: "BOOTH #" + id, aliases: [], shop: "",
         score: direct.has(id) ? 110 : 100, reason: direct.has(id) ? "商品链接或 ID" : "本机确认过的名称", confident: false });
     }
-    for (const {product, labels, shop, variants: forms} of index) {
+    const shortlist = new Set<number>();
+    for (const key of [...keys, ...variants]) {
+      for (const g of grams(key)) for (const i of postings.get(g) ?? []) shortlist.add(i);
+    }
+    for (const id of [...direct, ...known.keys(), ...numbers]) {
+      const i = positions.get(id);
+      if (i !== undefined) shortlist.add(i);
+    }
+    for (const i of shortlist) {
+      const {product, labels, shop, variants: forms} = index[i];
       let score = 0;
       let reason = "";
       if (direct.has(product.id)) {

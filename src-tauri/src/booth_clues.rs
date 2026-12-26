@@ -173,6 +173,7 @@ fn visit(
     }
     let mut children = Vec::new();
     let mut boundary = false;
+    let mut packages = 0;
     for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
         *budget = budget.checked_sub(1).ok_or("超过两万条，请选择更小范围")?;
         let path = entry.map_err(|e| e.to_string())?.path();
@@ -187,6 +188,9 @@ fn visit(
             .to_string_lossy()
             .to_ascii_lowercase();
         let lower = name.to_lowercase();
+        if meta.is_file() && matches!(ext.as_str(), "zip" | "7z" | "rar" | "unitypackage") {
+            packages += 1;
+        }
         boundary |= if meta.is_dir() {
             matches!(
                 lower.as_str(),
@@ -204,13 +208,25 @@ fn visit(
             || (meta.is_file()
                 && matches!(
                     ext.as_str(),
-                    "zip" | "7z" | "rar" | "unitypackage" | "fbx" | "vrm" | "blend"
+                    "zip"
+                        | "7z"
+                        | "rar"
+                        | "unitypackage"
+                        | "fbx"
+                        | "vrm"
+                        | "blend"
+                        | "psd"
+                        | "pdf"
+                        | "png"
+                        | "jpg"
+                        | "jpeg"
                 ))
         {
             children.push((path, meta.is_dir()));
         }
     }
-    if !top && (boundary || children.is_empty()) {
+    // A bulk download directory can also contain a README or Unity packages.
+    if !top && ((boundary && packages < 20) || children.is_empty()) {
         items.push(root.to_owned());
     } else {
         for (path, dir) in children {
@@ -219,12 +235,30 @@ fn visit(
             } else {
                 items.push(path);
             }
-            if items.len() > 500 {
-                return Err("超过 500 项，请分批选择子项".into());
+            if items.len() > 10000 {
+                return Err("超过 10000 项，请分批选择子项".into());
             }
         }
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn batch_clues(paths: Vec<String>) -> Result<Vec<(Clues, String)>, String> {
+    if paths.len() > 128 {
+        return Err("每次读取最多 128 项".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        paths
+            .into_iter()
+            .map(|path| {
+                let version = crate::version::detect(std::slice::from_ref(&path));
+                (collect(vec![path.into()]), version)
+            })
+            .collect()
+    })
+    .await
+    .map_err(|_| "读取商品线索失败".into())
 }
 
 #[tauri::command]
@@ -245,6 +279,17 @@ pub async fn split_booth_folder(
     })
     .await
     .map_err(|_| "无法列出子项")?
+}
+
+#[test]
+fn large_package_folder_is_not_one_product() {
+    let dir = tempfile::tempdir().unwrap();
+    for n in 0..21 {
+        fs::write(dir.path().join(format!("Product{n}.unitypackage")), "").unwrap();
+    }
+    let mut items = Vec::new();
+    visit(dir.path(), 3, false, &mut items, &mut 20000).unwrap();
+    assert_eq!(items.len(), 21);
 }
 
 #[test]
@@ -292,7 +337,7 @@ fn nested_shops_keep_products_intact() {
     assert!(split_dir(root, 6).is_err());
     assert!(split_dir(root, 0).is_err());
     assert!(visit(root, 5, true, &mut vec![], &mut 1).is_err());
-    let mut full = vec![root.to_owned(); 500];
+    let mut full = vec![root.to_owned(); 10000];
     assert!(visit(root, 1, true, &mut full, &mut 20000).is_err());
     let mut protected = Vec::new();
     visit(&root.join("shop/B"), 3, false, &mut protected, &mut 20000).unwrap();

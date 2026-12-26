@@ -241,6 +241,7 @@ fn main() {
             detect_version,
             booth_clues,
             booth_clues::split_booth_folder,
+            booth_clues::batch_clues,
             catalog_fetch::fetch_catalog_part,
             catalog_fetch::catalog_has_token,
             catalog_fetch::save_catalog_token,
