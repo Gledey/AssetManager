@@ -21,6 +21,23 @@ static ID: LazyLock<Regex> = LazyLock::new(|| {
 pub struct Clues {
     names: Vec<String>,
     ids: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder_id: Option<String>,
+}
+
+fn folder_id(path: &Path) -> Option<String> {
+    static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\s*(?:【|\[)?([1-9][0-9]{4,8})(?:$|[\s_【\[（(】\]－-])").unwrap()
+    });
+    let name = path.file_name()?.to_str()?;
+    let id = PREFIX.captures(name)?.get(1)?.as_str();
+    if id.len() == 8
+        && id.starts_with("20")
+        && chrono::NaiveDate::parse_from_str(id, "%Y%m%d").is_ok()
+    {
+        return None;
+    }
+    Some(id.to_owned())
 }
 
 impl Clues {
@@ -64,6 +81,7 @@ impl Clues {
 
 pub fn collect(paths: Vec<PathBuf>) -> Clues {
     let mut clues = Clues::default();
+    let single = paths.len() == 1;
     let mut remaining = 8;
     for path in paths.into_iter().take(64) {
         if !path.is_absolute() {
@@ -77,6 +95,13 @@ pub fn collect(paths: Vec<PathBuf>) -> Clues {
         }
         clues.add(&path, &mut remaining);
         if meta.is_dir() {
+            if let Some(id) = folder_id(&path) {
+                if single {
+                    clues.folder_id = Some(id.clone());
+                }
+                clues.ids.push(id);
+                continue;
+            }
             let mut dirs = std::collections::VecDeque::from([(path, 1)]);
             let mut budget = 512;
             while let Some((dir, depth)) = dirs.pop_front() {
@@ -170,6 +195,10 @@ fn visit(
             .is_ok_and(|m| m.is_dir() && !link(&m))
     {
         return Err("请先选择一个普通文件夹".into());
+    }
+    if folder_id(root).is_some() {
+        items.push(root.to_owned());
+        return Ok(());
     }
     let mut children = Vec::new();
     let mut boundary = false;
@@ -279,6 +308,41 @@ pub async fn split_booth_folder(
     })
     .await
     .map_err(|_| "无法列出子项")?
+}
+
+#[test]
+fn numbered_directories_are_atomic() {
+    let tmp = tempfile::tempdir().unwrap();
+    let product = tmp.path().join("2607042 音源集");
+    fs::create_dir_all(product.join("versions")).unwrap();
+    fs::write(
+        product.join("README.txt"),
+        "https://booth.pm/ja/items/9876543",
+    )
+    .unwrap();
+    for n in 0..22 {
+        fs::write(product.join(format!("{n}.zip")), "").unwrap();
+    }
+    for d in 1..=5 {
+        assert_eq!(split_dir(tmp.path(), d).unwrap(), vec![product.clone()]);
+        assert_eq!(split_dir(&product, d).unwrap(), vec![product.clone()]);
+    }
+    let c = collect(vec![product]);
+    assert_eq!(c.folder_id.as_deref(), Some("2607042"));
+    assert_eq!(c.ids, ["2607042"]);
+    for s in [
+        "20261225 Holiday",
+        "1234",
+        "1234567890 test",
+        "test 1234567",
+        "1200000abc",
+    ] {
+        assert!(folder_id(Path::new(s)).is_none());
+    }
+    assert_eq!(
+        folder_id(Path::new("[1234567] test")).as_deref(),
+        Some("1234567")
+    );
 }
 
 #[test]

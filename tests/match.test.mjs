@@ -18,6 +18,13 @@ test("phonetics, translated terms and numeric hints only assist review", () => {
 });
 
 const find = (...names) => rank(rows, { names, ids: [] });
+test("folder ID overrides conflicting names, learned associations and embedded links", () => {
+  const clue = {folder_id: rows[0].id, names:["SnowDress"], ids:[rows[2].id]};
+  const [top] = rank(rows, clue, [["snowdress", rows[2].id]]);
+  assert.equal(top.id, rows[0].id);
+  assert.equal(top.confident, true);
+  assert.equal(rank([], clue)[0].confident, false);
+});
 test("short names are insufficient to prioritize a product without other evidence", () => {
   const catalog = [{ ...rows[0], title: "〖無料・VRChat向け〗ピアス" }];
   const result = rank(catalog, { names: ["ピアス.zip"], ids: [] });
