@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, leaf, type Asset } from "./api";
 import { itemId } from "./useBoothPreview";
-import { loadCatalog, syncCatalog } from "./catalogStore";
+import { automaticSource, loadCatalog, setAutomaticSource, syncCatalog } from "./catalogStore";
 import type { Candidate, Clues } from "./boothMatch";
 import type { Product } from "./boothCatalog";
 
@@ -19,6 +19,8 @@ export function BoothSuggestions({ assets, sources, existing, url, select, learn
   const [clues, setClues] = useState<Clues>();
   const [results, setResults] = useState<Candidate[]>();
   const [source, setSource] = useState("");
+  const [activeSource, setActiveSource] = useState("");
+  const [automatic, setAutomatic] = useState(false);
   const [catalog, setCatalog] = useState<Product[]>([]);
   const [notice, setNotice] = useState("");
   const [updating, setUpdating] = useState(false);
@@ -41,6 +43,8 @@ export function BoothSuggestions({ assets, sources, existing, url, select, learn
       if (!current) return;
       setSource(old => old || saved.source);
       setCatalog(Object.values(saved.parts).flat());
+      setActiveSource(saved.source);
+      setAutomatic(Boolean(saved.source && automaticSource() === saved.source));
     }).catch(() => { if (current) setNotice("目录缓存不可用，仍可检索当前库"); });
     return () => { current = false; };
   }, []);
@@ -78,6 +82,8 @@ export function BoothSuggestions({ assets, sources, existing, url, select, learn
       const saved = await syncCatalog(source.trim());
       const rows = Object.values(saved.parts).flat();
       setCatalog(rows);
+      setActiveSource(saved.source);
+      setAutomatic(automaticSource() === saved.source);
       setNotice("已更新 " + rows.length + " 项");
     } catch (error) { setNotice("未更换目录 · " + String(error)); }
     finally { setUpdating(false); }
@@ -106,12 +112,21 @@ export function BoothSuggestions({ assets, sources, existing, url, select, learn
     <details>
       <summary className="cursor-pointer">扩展商品目录 · 已缓存 {catalog.length} 件</summary>
       <div className="flex gap-2 my-2">
-        <input aria-label="商品目录清单地址" placeholder="https://raw.githubusercontent.com/…/manifest.json"
+        <input aria-label="商品目录清单地址" placeholder="https://example.org/catalog/manifest.json"
           disabled={updating} value={source} onChange={e => setSource(e.target.value)}
           onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }} />
         <button className="outline-btn" type="button" disabled={updating || !source.trim()} onClick={sync}>
           {updating ? "更新中…" : "更新目录"}</button>
       </div>
+      {activeSource && <label className="delete-sources">
+        <input type="checkbox" disabled={updating || activeSource !== source.trim()} checked={automatic && activeSource === source.trim()}
+          onChange={e => {
+            try {
+              setAutomaticSource(e.target.checked ? activeSource : "");
+              setAutomatic(e.target.checked);
+            } catch { setNotice("无法保存自动更新设置"); }
+          }} />每天自动检查此目录（仅在应用运行时）
+      </label>}
       <small role="status" className="break-all">{notice || "仅使用可信发布者的目录。素材名称和路径保留在本机。"}</small>
     </details>
   </section>;

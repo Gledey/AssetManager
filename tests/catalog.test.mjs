@@ -6,6 +6,15 @@ import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
 import { updateCatalog, validateProducts } from "../src/boothCatalog.ts";
 
+test("self-hosted HTTPS catalogs reject credentials, query strings and plaintext", async () => {
+  const ok = "https://catalog.example.org/catalog/manifest.json";
+  const empty = async () => Response.json({version: 1, parts: []});
+  assert.deepEqual(await updateCatalog(ok, {}, empty), {});
+  for (const source of [ok.replace("https:", "http:"), ok.replace("catalog.", "admin@catalog."), ok + "?token=123"]) {
+    await assert.rejects(updateCatalog(source, {}, empty), /HTTPS/);
+  }
+});
+
 test("generate, sync, reuse, reject corruption, retain offline snapshot and remove delisted items", async t => {
   const dir = await mkdtemp(join(tmpdir(), "booth-test-"));
   t.after(() => rm(dir, { recursive: true }));

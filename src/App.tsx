@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { monitorCatalog } from "./catalogStore";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ArrowDown, ArrowUp, FolderOpen, FolderInput, Layers, Monitor, Moon, Plus, RefreshCw, Search, Settings, Sun, X } from "lucide-react";
 import { api, categories, parent, type Asset, type Detail, type Scan } from "./api";
@@ -49,6 +50,7 @@ function ThemeButton({ mode, change }: { mode: Theme; change: (next: Theme) => v
 }
 
 export default function App() {
+  useEffect(monitorCatalog, []);
   const [theme, setTheme] = useState<Theme>(() => {
     const stored = localStorage.getItem("theme");
     return stored === "light" || stored === "dark" ? stored : "system";
