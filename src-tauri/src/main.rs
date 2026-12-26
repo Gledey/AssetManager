@@ -10,6 +10,7 @@ mod index_store;
 mod library;
 mod metadata;
 mod scanner;
+mod tasks;
 #[cfg(test)]
 mod tests;
 mod version;
@@ -246,7 +247,36 @@ fn stop_adoption(control: State<'_, BatchControl>) {
 }
 
 #[tauri::command]
+async fn list_tasks(app: AppHandle, root: String) -> Reply<Vec<serde_json::Value>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run(app.state(), |s| {
+            ensure!(s.library()?.index.library_root == root, "资源库已切换");
+            tasks::list(s, &root)
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn undo_task(app: AppHandle, root: String, id: String) -> Reply<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let control = app.state::<BatchControl>();
+        let _guard = control
+            .running
+            .try_lock()
+            .map_err(|_| "已有批量任务正在运行".to_owned())?;
+        run(app.state(), |s| {
+            let mut lib = s.library()?;
+            ensure!(lib.index.library_root == root, "资源库已切换");
+            tasks::Task::undo(s, &mut lib, &id)
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
 async fn adopt_products(
+    resume: Option<String>,
     app: AppHandle,
     root: String,
     rows: Vec<adoption::Row>,
@@ -261,17 +291,17 @@ async fn adopt_products(
             .try_lock()
             .map_err(|_| "已有批量任务正在运行".to_owned())?;
         control.stop.store(false, Ordering::Release);
-        let (mut lib, scan) = run(app.state(), |s| {
+        let (mut lib, scan, mut job) = run(app.state(), |s| {
             let mut lib = s.library()?;
             ensure!(lib.index.library_root == root, "资源库已切换，请刷新");
             let scan = lib.scan()?;
-            Ok((lib, scan))
+            Ok((lib, scan, tasks::Task::start(s, &root, rows, resume)?))
         })?;
         let lib_root = lib.root.clone();
-        adoption::apply(
+        let outcome = adoption::apply(
             &mut lib,
             &root,
-            rows,
+            job.pending(),
             |id| match details
                 .get(id)
                 .and_then(|d| catalog_fetch::detail(&source, id, d))
@@ -297,11 +327,13 @@ async fn adopt_products(
                     .map_err(|_| anyhow::anyhow!("资源库状态异常"))?;
                 let mut current = store.library()?;
                 ensure!(current.root == lib_root, "资源库已切换");
-                adoption::write_row(&mut current, &root, row, fields)
+                job.commit(&mut current, row, fields)
             },
             scan,
         )
-        .map_err(|e| format!("{e:#}"))
+        .map_err(|e| format!("{e:#}"))?;
+        job.finish(&outcome).map_err(|e| format!("{e:#}"))?;
+        Ok(outcome)
     })
     .await
     .map_err(|e| format!("批量纳管中断，请刷新后检查：{e}"))?
@@ -314,6 +346,8 @@ fn main() {
         .manage(booth::Pending::default())
         .manage(Mutex::new(Store::resolve().expect("无法初始化数据目录")))
         .invoke_handler(tauri::generate_handler![
+            list_tasks,
+            undo_task,
             stop_adoption,
             adopt_products,
             fetch_booth_preview,

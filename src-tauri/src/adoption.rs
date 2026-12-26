@@ -7,7 +7,7 @@ use crate::{
 use anyhow::{ensure, Context, Result};
 use std::{collections::HashSet, fs, path::Path};
 
-#[derive(serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Row {
     pub path: String,
     pub id: String,
@@ -89,19 +89,29 @@ pub struct Outcome {
     pub cancelled: usize,
 }
 
-pub fn write_row(
+#[cfg(test)]
+pub fn write_row(lib: &mut Library, root: &str, row: &Row, fields: UpdateAssetInput) -> Result<()> {
+    write_recorded(lib, root, row, fields).map(|_| ())
+}
+pub fn write_recorded(
     lib: &mut Library,
     root: &str,
     row: &Row,
     mut fields: UpdateAssetInput,
-) -> Result<()> {
+) -> Result<Option<String>> {
     ensure!(root == lib.index.library_root, "资源库已切换");
     let dir = validate(lib, row)?;
     if metadata::has_local_cover(&dir) {
         fields.cover_path = None;
     }
     fields.version = Some(version::existing(lib, &row.path)?);
-    metadata::write(&dir, &fields, true)
+    let cover = fields
+        .cover_path
+        .as_deref()
+        .and_then(|p| metadata::image_ext(Path::new(p)))
+        .map(|ext| format!("_cover.{ext}"));
+    metadata::write(&dir, &fields, true)?;
+    Ok(cover)
 }
 
 pub fn apply(
