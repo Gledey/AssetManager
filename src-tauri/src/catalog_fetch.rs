@@ -147,7 +147,11 @@ pub async fn fetch_catalog_part(
             Some(value) => Some(value),
             None => vault::read(&scope(&address))?,
         };
+        let manifest = address.path().ends_with("/manifest.json");
         let mut request = client.get(address).header("Cache-Control", "no-cache");
+        if manifest {
+            request = request.header("Accept", "application/vnd.assetmanager.catalog.v2+json");
+        }
         if let Some(value) = token {
             request = request.bearer_auth(value);
         }

@@ -18,7 +18,10 @@ export function CatalogSettings() {
     setActive(data.source);
     setSource(data.source || defaultSource);
     const count = Object.values(data.parts).flat().length;
-    setInfo("已缓存 " + count + " 件" + (data.checked ? " · " + new Date(data.checked).toLocaleString() : ""));
+    const t = data.transfer;
+    const summary = t ? " · v" + t.version + " · 下载 " + t.downloaded + " 层（" +
+      (t.bytes / 1024).toFixed(1) + " KiB） · 复用 " + t.reused + " 层" : "";
+    setInfo("已缓存 " + count + " 件" + summary + (data.checked ? " · " + new Date(data.checked).toLocaleString() : ""));
   }
   useEffect(() => {
     loadCatalog().then(show).catch(() => setStatus("无法读取缓存")).finally(() => setBusy(false));
