@@ -88,3 +88,11 @@ test("labeled product page outranks incidental README links but conflicts requir
   assert.equal(match({...c,product_ids:[]})[0].confident,false);
   assert.equal(match({...c,folder_id:"123456"})[0].id,"123456");
 });
+
+test("sale suffix cannot break a tie across shops",()=>{
+  const match=prepareMatcher(["「輝夜」(Kaguya) Face Tracking Addon","輝夜/Kaguya - Face Tracking Add-on (20% Off)"]
+    .map((title,i)=>({title,shop:"shop"+i,aliases:[],id:String(i+1)})));
+  const hits=match({names:["輝夜／Kaguya - Face Tracking Add-on"],ids:[]});
+  assert.equal(hits[0].score,hits[1].score);
+  assert.ok(hits.every(h=>!h.confident));
+});

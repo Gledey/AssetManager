@@ -29,11 +29,11 @@ fn name_hint(c: &mut Clues, path: &str) {
 // Unity exports a gzip tar with <guid>/pathname and <guid>/asset in either order.
 // Stop at 16 MiB of expanded data even for multi-gigabyte packages.
 fn unity(file: File, c: &mut Clues) -> std::io::Result<()> {
-    use std::collections::HashMap;
+    use std::collections::BTreeMap;
     let mut input =
         BufReader::new(flate2::read::GzDecoder::new(file.take(16 << 20)).take(16 << 20));
-    let mut names = HashMap::new();
-    let mut assets = HashMap::new();
+    let mut names = BTreeMap::new();
+    let mut assets = BTreeMap::new();
     let mut budget = 512 * 1024;
     for _ in 0..1024 {
         let mut header = [0u8; 512];

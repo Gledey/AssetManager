@@ -20,6 +20,8 @@ static ID: LazyLock<Regex> = LazyLock::new(|| {
 #[derive(Default, serde::Serialize)]
 pub struct Clues {
     names: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    primary: Option<String>,
     ids: Vec<String>,
     readme_ids: Vec<String>,
     pub(crate) product_ids: Vec<String>,
@@ -63,7 +65,7 @@ impl Clues {
         });
         static OWN: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(
-            r"(?i)本商品|商品ページ|販売ページ|購入ページ|本商品のurl|本商品链接|商品链接|购买页面|product (?:page|link)|purchase (?:page|link)").unwrap()
+            r"(?i)本商品(?:の?url|链接|[：:]|\s*$)|商品ページ|販売ページ|購入ページ|商品链接|购买页面|product (?:page|link)|purchase (?:page|link)").unwrap()
         });
         let mut left = 12;
         let mut heading = "";
@@ -159,6 +161,9 @@ pub fn collect(paths: Vec<PathBuf>) -> Clues {
         if link(&meta) {
             continue;
         }
+        if single {
+            clues.primary = path.file_name().and_then(|s| s.to_str()).map(str::to_owned);
+        }
         clues.add(&path, &mut remaining);
         if meta.is_dir() {
             if let Some(id) = folder_id(&path) {
@@ -198,7 +203,9 @@ pub fn collect(paths: Vec<PathBuf>) -> Clues {
         }
     }
     let mut seen = std::collections::HashSet::new();
-    clues.ids.retain(|id| seen.insert(id.clone()));
+    clues
+        .ids
+        .retain(|id| !clues.dependency_ids.contains(id) && seen.insert(id.clone()));
     clues
         .product_ids
         .retain(|id| !clues.dependency_ids.contains(id) && seen.insert(id.clone()));

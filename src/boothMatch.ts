@@ -11,6 +11,7 @@ export interface Candidate extends Product {
 
 export function normalize(input: string) {
   return input.normalize("NFKC").toLowerCase()
+    .replace(/[【(\[]\s*\d{1,3}\s*%\s*off\s*[】)\]]/gu, " ")
     .replace(/\.(?:unitypackage|zip|7z|rar|fbx|prefab|unity|vrm|txt|md|url|png|jpg)$/u, "")
     .replace(/[【〖\[(][^】〗\])]*(?:対応|セール|割引|無料|vrchat|vrc想定|試作品)[^】〗\])]*[】〗\])]/gu, " ")
     .replace(/無料ダウンロード可|(?:vrchat|vrc)(?:向け|想定|用)?|オリジナル3d(?:モデル|アバター)/gu, " ")
@@ -163,7 +164,9 @@ export function prepareMatcher(products: Product[]) {
     for (const key of [...keys, ...variants]) {
       for (const g of grams(key)) for (const i of postings.get(g) ?? []) shortlist.add(i);
     }
-    for(const key of archiveKeys) for(const i of postings.get(key.slice(0,3))??[]) shortlist.add(i);
+    for (const key of archiveKeys) {
+      for (const i of postings.get(key.slice(0,3))??[]) shortlist.add(i);
+    }
     for (const i of shortlist) {
       const {product, labels, shop, variants: forms} = index[i];
       if(dependencies.has(product.id) && !known.has(product.id) && !direct.has(product.id)) continue;
