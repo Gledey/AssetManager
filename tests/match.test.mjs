@@ -1,7 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import rows from "./fixtures/booth.json" with { type: "json" };
-import { normalize, rank } from "../src/boothMatch.ts";
+import { normalize, rank, prepareMatcher } from "../src/boothMatch.ts";
+
+test("phonetics, translated terms and numeric hints only assist review", () => {
+  const match = prepareMatcher(["ミズキ", "サンタドレス", "きょうか", "Shining Jewel"].map((title, i) =>
+    ({title, id: String(7000000 + i), shop: "", aliases: []})));
+  for (const [index, name] of ["Mizuki.zip", "SantaDress_v2.zip", "kyouka", "moon_jewel_v3"].entries()) {
+    const [hit] = match({names:[name], ids:[]});
+    assert.equal(hit.id, String(7000000 + index));
+    assert.equal(hit.confident, false);
+  }
+  assert.equal(match({names:["7000001.zip"], ids:[]})[0].confident, false);
+  assert.equal(match({names:["Shining Jewel"], ids:["7000002"]}, [["shiningjewel","7000003"]])[0].confident, false);
+  assert.equal(match({names:["other"], ids:["999"]})[0].id, "999");
+  assert.deepEqual(match({names:[], ids:[]}), []);
+});
 
 const find = (...names) => rank(rows, { names, ids: [] });
 test("short names are insufficient to prioritize a product without other evidence", () => {
