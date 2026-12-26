@@ -1,7 +1,7 @@
 import type { Product } from "./boothCatalog";
 import { readings } from "./boothReadings.ts";
 
-export interface Clues { names: string[]; ids: string[]; folder_id?: string; readme_ids?: string[]; query?: string }
+export interface Clues { primary?: string; names: string[]; ids: string[]; folder_id?: string; readme_ids?: string[]; query?: string }
 export interface Candidate extends Product {
   reason: string;
   titleContained?: boolean;
@@ -24,6 +24,28 @@ export function distinctive(key: string) {
     && /\p{L}/u.test(key) && !/^(?:model\d*|dress|avatar|textures?|sample|prefab|materials?|base|main|patch|update|extras?|manual|docs?|readme|本体|差分|说明书|补丁|贴图|テクスチャ|衣服|説明書)$/.test(key);
 }
 
+// Only strip whole suffix tokens. A bare avatar name can itself be a product.
+const avatars = new Set([
+  "shinano","しなの","manuka","マヌカ","moe","萌","maya","舞夜","kikyo","桔梗",
+  "selestia","セレスティア","airi","愛莉","milltina","ミルティナ","chocolat","ショコラ",
+  "rurune","ルルネ","kaguya","かぐや","mizuki","瑞希","karin","カリン","lime","ライム",
+  "sio","しお","komano","狛乃","inaba","イナバ","minase","水瀬"
+]);
+export function coreName(input:string) {
+  const stem=input.normalize("NFKC").toLowerCase()
+    .replace(/\.(?:zip|7z|rar|unitypackage|vrm|fbx|psd|blend|prefab|unity)$/u,"");
+  let text=stem;
+  for(let pass=0;pass<12;pass++){
+    const trimmed=text.replace(/[ _.-]+(?:v(?:er(?:sion)?)?\.?[ _-]*\d+(?:[._]\d+)*|\d+\.\d+\.\d+|full(?:[ _-]?(?:set|pack))?|tex(?:tures?)?|psd|fbx|materials?|patch|update|差分|テクスチャ)$/u,"");
+    if(trimmed!==text){text=trimmed;continue;}
+    const suffix=text.match(/[ _.-]+(?:for[ _.-]+)?([^ _.-]+)$/u);
+    if(!suffix || !avatars.has(suffix[1])) break;
+    text=text.slice(0,suffix.index);
+  }
+  const key=normalize(text);
+  return distinctive(key) && !avatars.has(key) && !/^(?:fullset|full|sailor|shirt|costume|outfit|hair|body|unitypackage|original|common|package|folder|download|default|accessories)$/.test(key) ? key : "";
+}
+
 function alternates(keys: string[]) {
   return new Set(keys.flatMap(readings).filter(distinctive));
 }
@@ -42,8 +64,11 @@ export function prepareMatcher(products: Product[]) {
   const rows = new Map(products.map(p => [p.id, p]));
   const index = [...rows.values()].map(product => {
     const fragments = product.title.match(/[a-zA-Z][a-zA-Z0-9 _-]{4,}/g) ?? [];
-    const labels = [product.title, ...product.aliases, ...fragments].map((raw, i) => ({
-      name: normalize(raw), fragment: i > product.aliases.length, alias: i > 0 && i <= product.aliases.length,
+    // A separated English subtitle is stronger than an arbitrary Latin fragment.
+    const subtitle=product.title.normalize("NFKC").match(/[」』][\s‐‑–—-]+([a-zA-Z][a-zA-Z0-9 _-]{6,})(?=【|$)/u)?.[1];
+    const aliases=subtitle && !avatars.has(normalize(subtitle)) ? [...product.aliases,subtitle] : product.aliases;
+    const labels = [product.title, ...aliases, ...fragments].map((raw, i) => ({
+      name: normalize(raw), fragment: i > aliases.length, alias: i > 0 && i <= aliases.length,
     })).filter(label => distinctive(label.name));
     return { product, labels, shop: normalize(product.shop), variants: alternates(labels.map(l => l.name)) };
   });
@@ -99,7 +124,10 @@ export function prepareMatcher(products: Product[]) {
         reason: item ? "文件夹商品编号一致" : "文件夹编号待核验",
         confident: !!item, score: item ? 120 : 82 }];
     }
-    const keys = [...new Set(clues.names.map(normalize).filter(distinctive))];
+    const core=clues.primary ? coreName(clues.primary) : "";
+    const rawKeys=clues.names.map(normalize).filter(distinctive);
+    const keys=[...new Set(rawKeys.filter(k=>!core || !avatars.has(k)))];
+    if(core && !keys.includes(core)) keys.push(core);
     const variants = alternates(keys);
     const partial = new Map<string, Set<string>>();
     for (const key of [...keys, ...variants]) {
@@ -116,7 +144,7 @@ export function prepareMatcher(products: Product[]) {
     const direct = new Set(clues.ids.filter(id => /^[1-9]\d{0,18}$/.test(id)));
     const known = new Map<string, string>();
     for (const [key, id] of learned) {
-      if (keys.includes(key) && /^[1-9]\d{0,18}$/.test(id)) known.set(id, key);
+      if (rawKeys.includes(key) && /^[1-9]\d{0,18}$/.test(id)) known.set(id, key);
     }
     const results: Candidate[] = [];
     for (const id of new Set([...known.keys(), ...direct, ...readme])) {
@@ -158,10 +186,11 @@ export function prepareMatcher(products: Product[]) {
             const value = key === name ? (fragment ? 74 : key.length <= 3 ? 80 : 90) :
               key.includes(name) && name.length >= key.length * 0.55 && (name.length >= 5 || /[^\x00-\x7f]{2}/.test(name)) ? 64 :
               name.includes(key) && (key.length >= name.length * 0.55 || /[^\x00-\x7f]{2}/.test(key)) ? 60 : 0;
+            if (core && avatars.has(name)) continue;
             if (value > score) {
               score = value;
               titleContained = !fragment && !alias && key !== name && key.includes(name);
-              reason = (alias ? "别名" : "商品名") + (key === name && !fragment ? "一致" : "部分相符");
+              reason = core===key && key===name && !rawKeys.includes(key) ? "商品核心名称一致" : (alias ? "别名" : "商品名") + (key === name && !fragment ? "一致" : "部分相符");
             }
           }
         }
