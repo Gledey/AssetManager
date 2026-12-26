@@ -99,7 +99,7 @@ impl Library {
         Ok((target, rel))
     }
 
-    fn pending(&mut self, rel: &str) -> Result<PathBuf> {
+    pub(crate) fn pending(&mut self, rel: &str) -> Result<PathBuf> {
         ensure!(!rel.is_empty(), "不能操作根目录");
         let (parent, name) = split(rel);
         ensure!(
