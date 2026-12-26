@@ -16,7 +16,7 @@ interface Props {
   busy: boolean;
 }
 export function UntrackedDrawer({scan, close, create, run, refresh, busy, report}: Props) {
-  const {groups, notice, loading} = useLibraryProducts(scan);
+  const {groups, notice, loading, official} = useLibraryProducts(scan);
   const [included,setIncluded] = useState(new Set<string>());
   const [excluded,setExcluded] = useState(new Set<string>());
   const [confirm,setConfirm] = useState(false);
@@ -33,7 +33,9 @@ export function UntrackedDrawer({scan, close, create, run, refresh, busy, report
     setStep([0,0,""]);
     let failures: string[];
     try {
-      failures = await invoke<string[]>("adopt_products", {root:scan.library_root,rows,progress});
+      const details = official ? Object.fromEntries(chosen.flatMap(({match}) =>
+        match?.detail ? [[match.id,match.detail]] : [])) : {};
+      failures = await invoke<string[]>("adopt_products", {root:scan.library_root,rows,progress,details});
     } catch (error) {
       close();
       await refresh();
@@ -55,7 +57,7 @@ export function UntrackedDrawer({scan, close, create, run, refresh, busy, report
         <progress className="w-full" max={step[1]} value={step[0]-1} />
         <p className="break-all">{chosen.find(g => g.match?.id === step[2])?.match?.title}</p>
       </> : <p>正在重新检查 {rows.length} 个目录…</p>}
-      <p className="muted">逐件下载商品信息和封面，请保持应用运行。已有本地封面会保留。</p>
+      <p className="muted">按需加载商品详情，从 BOOTH 下载封面，请保持应用运行。已有本地封面会保留。</p>
     </section>
   </Modal>;
   return <Modal title="新发现" close={close} busy={busy}>
@@ -72,7 +74,7 @@ export function UntrackedDrawer({scan, close, create, run, refresh, busy, report
       {notice && <p className="muted break-all">{notice}</p>}
       {loading ? <p role="status">正在匹配商品目录…</p> : <>
         <p>已选 {chosen.length} 组 · {rows.length} 个目录　待核对 {pending.filter(g => !included.has(g.key)).length} 组</p>
-        <p className="muted">确认后联网同步 BOOTH 商品名、店铺、链接、发布时间、年龄限制、标签和首图。在原目录新增 _meta.toml 和缺少的封面，保留本地版本和已有封面。下载失败的目录留待重试。</p>
+        <p className="muted">确认后按需读取详情，缺失或过期时直接访问 BOOTH。同步商品名、店铺、链接、发布时间、年龄限制、标签和首图。在原目录新增 _meta.toml 和缺少的封面，保留本地版本和已有封面。下载失败的目录留待重试。</p>
         <div className="flex flex-wrap gap-2 my-3">
           {confirm ? <>
             <button className="primary" disabled={busy || !rows.length} onClick={commit}>确认纳管并同步 {rows.length} 个目录</button>

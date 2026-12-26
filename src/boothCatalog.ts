@@ -1,4 +1,15 @@
+export const layerMedia = "application/vnd.assetmanager.products.v1+json";
+export const catalogMedia = "application/vnd.assetmanager.catalog.v2+json";
+export interface Descriptor { digest: string; size: number }
+export interface Transfer { version: number; downloaded: number; reused: number; bytes: number }
+
+function descriptor(d: Descriptor, max: number) {
+  return d && typeof d.digest === "string" && /^sha256:[a-f0-9]{64}$/.test(d.digest)
+    && Number.isSafeInteger(d.size) && d.size > 0 && d.size <= max;
+}
+
 export interface Product {
+  detail?: Descriptor;
   id: string;
   title: string;
   shop: string;
@@ -10,25 +21,26 @@ function label(value: unknown) {
   return typeof value === "string" && value.trim() && value.length <= 512;
 }
 
-export function validateProducts(rows: unknown, seen = new Set<string>()): asserts rows is Product[] {
+export function validateProducts(rows: unknown, seen = new Set<string>(), layered = false): asserts rows is Product[] {
   if (!Array.isArray(rows)) throw Error("商品目录应为数组");
   for (const row of rows) {
     if (!row || typeof row.id !== "string" || !/^[1-9]\d{0,18}$/.test(row.id)
       || seen.has(row.id) || !label(row.title) || !label(row.shop)
       || !Array.isArray(row.aliases) || row.aliases.length > 64 || !row.aliases.every(label)
-      || Object.keys(row).some(key => !["id", "title", "shop", "aliases"].includes(key))) {
+      || ("detail" in row && (!layered || !descriptor(row.detail, 128 * 1024)))
+      || Object.keys(row).some(key => !["id", "title", "shop", "aliases", "detail"].includes(key))) {
       throw Error("商品字段无效或 ID 重复");
     }
     seen.add(row.id);
   }
 }
 
-export async function updateCatalog(source: string, previous: Catalog, request = fetch): Promise<Catalog> {
+export async function updateCatalog(source: string, previous: Catalog, request = fetch, report?: (stats: Transfer) => void): Promise<Catalog> {
   const url = new URL(source);
   if (url.protocol !== "https:" || !url.pathname.endsWith("/manifest.json")
       || url.username || url.password || url.search || url.hash) throw Error("请填写 HTTPS 商品清单地址");
   async function read(address: URL) {
-    const res = await request(address, { cache: "no-store", credentials: "omit", redirect: "error",
+    const res = await request(address, { headers: address === url ? {Accept:catalogMedia} : {}, cache: "no-store", credentials: "omit", redirect: "error",
       referrerPolicy: "no-referrer", signal: AbortSignal.timeout(15000) });
     if (!res.ok) throw Error("目录请求失败 " + res.status);
     const reader = res.body?.getReader();
@@ -49,21 +61,43 @@ export async function updateCatalog(source: string, previous: Catalog, request =
   }
   const decode = (bytes: ArrayBuffer) => JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   const manifest = decode(await read(url));
-  if (manifest?.version !== 1 || !Array.isArray(manifest.parts) || manifest.parts.length > 64
-    || new Set(manifest.parts).size !== manifest.parts.length) throw Error("目录清单格式错误");
+  const layered = manifest?.version === 2;
+  const parts = layered ? manifest.layers : manifest?.parts;
+  if (!Array.isArray(parts) || parts.length > (layered ? 4096 : 64)
+    || (layered ? manifest.mediaType !== catalogMedia || !Number.isSafeInteger(manifest.count)
+      || manifest.count < 0 : manifest?.version !== 1)) throw Error("目录清单格式错误");
   const next: Catalog = {};
   const seen = new Set<string>();
-  for (const hash of manifest.parts) {
-    if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash)) throw Error("分片名称错误");
-    let rows = previous[hash];
+  const stats = {version:manifest.version, downloaded:0, reused:0, bytes:0};
+  let total = 0;
+  const checksum = async (bytes: ArrayBuffer) => {
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    return Array.from(digest, n => n.toString(16).padStart(2, "0")).join("");
+  };
+  for (const part of parts) {
+    if (layered && (!descriptor(part, 4 * 1024 * 1024) || part.mediaType !== layerMedia
+      || !Number.isSafeInteger(part.count) || part.count < 1)) throw Error("目录层描述错误");
+    const hash = layered ? part.digest.slice(7) : part;
+    if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash) || hash in next) throw Error("分片名称错误");
+    if (layered && (total += part.size) > 256 * 1024 * 1024) throw Error("目录总量过大");
+    let rows: Product[] | undefined = previous[hash];
+    if (rows && layered) {
+      // Server layers are compact UTF-8 JSON. Re-check cached data before reusing it.
+      const encoded = new TextEncoder().encode(JSON.stringify(rows));
+      if (encoded.length !== part.size || await checksum(encoded.buffer) !== hash) rows = undefined;
+    }
     if (!rows) {
       const bytes = await read(new URL(hash + ".json", url));
-      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-      if (Array.from(digest, n => n.toString(16).padStart(2, "0")).join("") !== hash) throw Error("目录校验失败");
+      if ((layered && bytes.byteLength !== part.size) || await checksum(bytes) !== hash) throw Error("目录校验失败");
       rows = decode(bytes);
-    }
-    validateProducts(rows, seen);
+      stats.downloaded++;
+      stats.bytes += bytes.byteLength;
+    } else stats.reused++;
+    validateProducts(rows, seen, layered);
+    if (layered && part.count !== rows.length) throw Error("目录层条数错误");
     next[hash] = rows;
   }
+  if (layered && seen.size !== manifest.count) throw Error("目录总条数错误");
+  report?.(stats);
   return next;
 }

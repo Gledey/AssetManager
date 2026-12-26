@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import { updateCatalog, type Catalog } from "./boothCatalog";
+import { updateCatalog, type Catalog, type Transfer } from "./boothCatalog";
 
-interface Snapshot { source: string; parts: Catalog; checked?: number }
+interface Snapshot { source: string; parts: Catalog; checked?: number; transfer?: Transfer }
 
 function snapshot(write?: Snapshot): Promise<Snapshot> {
   return new Promise((resolve, reject) => {
@@ -37,13 +37,14 @@ export function syncCatalog(source: string, automatic = false, token = "") {
     const current = await loadCatalog();
     if (automatic && (automaticSource() !== source || source !== current.source ||
       Date.now() - (current.checked ?? 0) < 86400000)) return current;
-    const parts = await updateCatalog(source, current.parts, async address => {
+    let transfer: Transfer | undefined;
+    const parts = await updateCatalog(source, source === current.source ? current.parts : {}, async address => {
       const bytes = await invoke<ArrayBuffer>("fetch_catalog_part", { url: String(address), token: token || null });
       return new Response(bytes);
-    });
+    }, stats => { transfer = stats; });
     if (automatic && automaticSource() !== source) return current;
     if (token) await invoke('save_catalog_token', { url: source, token });
-    return snapshot({ source, parts, checked: Date.now() });
+    return snapshot({ source, parts, transfer, checked: Date.now() });
   });
   queue = task.catch(() => undefined);
   return task;
