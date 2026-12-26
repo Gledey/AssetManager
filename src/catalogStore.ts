@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { updateCatalog, type Catalog, type Transfer } from "./boothCatalog";
+import { updateCatalog, type Catalog, type Transfer } from "./boothCatalog.ts";
 
 interface Snapshot { source: string; parts: Catalog; checked?: number; transfer?: Transfer }
 
@@ -8,15 +8,21 @@ function snapshot(write?: Snapshot): Promise<Snapshot> {
     const open = indexedDB.open("booth-catalog", 1);
     open.onupgradeneeded = () => open.result.createObjectStore("catalog");
     open.onerror = () => reject(open.error);
-    open.onblocked = () => reject(Error("目录缓存被占用"));
+    let blocked = false;
+    open.onblocked = () => { blocked=true; reject(Error("目录缓存被占用")); };
     open.onsuccess = () => {
       const db = open.result;
-      const tx = db.transaction("catalog", write ? "readwrite" : "readonly");
-      const store = tx.objectStore("catalog");
-      const request = write ? store.put(write, "active") : store.get("active");
-      tx.oncomplete = () => resolve(write ?? request.result ?? { source: "", parts: {} });
-      tx.onabort = () => reject(tx.error);
-      db.close();
+      if (blocked) {db.close();return;}
+      try {
+        const tx = db.transaction("catalog", write ? "readwrite" : "readonly");
+        const store = tx.objectStore("catalog");
+        const request = write ? store.put(write, "active") : store.get("active");
+        tx.oncomplete = () => {
+          db.close();
+          resolve(write ?? request.result ?? { source: "", parts: {} });
+        };
+        tx.onerror = tx.onabort = () => { db.close(); reject(tx.error ?? Error("目录缓存事务失败")); };
+      } catch (e) {db.close();reject(e);}
     };
   });
 }
@@ -32,6 +38,22 @@ export function setAutomaticSource(source: string) {
 }
 
 let queue: Promise<unknown> = Promise.resolve();
+export function clearCatalog() {
+  const task=queue.then(async () => {
+    const result=await snapshot({source:"",parts:{}});
+    setAutomaticSource("");
+    localStorage.removeItem("booth-resolver");
+    localStorage.removeItem("booth-resolved-cache");
+    return result;
+  });
+  queue=task.catch(()=>undefined);
+  return task;
+}
+
+export function resolverSource(data?: Snapshot | null) {
+  return data?.transfer?.resolve && localStorage.getItem("booth-resolver") === data.source ? data.source : "";
+}
+
 export function syncCatalog(source: string, automatic = false, token = "") {
   const task = queue.then(async () => {
     const current = await loadCatalog();
@@ -44,7 +66,10 @@ export function syncCatalog(source: string, automatic = false, token = "") {
     }, stats => { transfer = stats; });
     if (automatic && automaticSource() !== source) return current;
     if (token) await invoke('save_catalog_token', { url: source, token });
-    return snapshot({ source, parts, transfer, checked: Date.now() });
+    const data=await snapshot({ source, parts, transfer, checked: Date.now() });
+    localStorage.removeItem("booth-resolved-cache");
+    if (!transfer?.resolve || source!==current.source) localStorage.removeItem("booth-resolver");
+    return data;
   });
   queue = task.catch(() => undefined);
   return task;

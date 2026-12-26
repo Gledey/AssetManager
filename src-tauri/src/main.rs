@@ -250,6 +250,7 @@ async fn adopt_products(
     app: AppHandle,
     root: String,
     rows: Vec<adoption::Row>,
+    source: String,
     details: std::collections::HashMap<String, catalog_fetch::Descriptor>,
     progress: tauri::ipc::Channel<(usize, usize, String)>,
 ) -> Reply<adoption::Outcome> {
@@ -271,7 +272,10 @@ async fn adopt_products(
             &mut lib,
             &root,
             rows,
-            |id| match details.get(id).and_then(|d| catalog_fetch::detail(id, d)) {
+            |id| match details
+                .get(id)
+                .and_then(|d| catalog_fetch::detail(&source, id, d))
+            {
                 Some(product) => Ok(product),
                 None => adoption::request(|| booth::fetch(id)),
             },
