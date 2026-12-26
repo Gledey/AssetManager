@@ -60,6 +60,8 @@ export interface BoothPreview {
 }
 
 export const api = {
+  clues: (sources: string[], existing?: string) =>
+    invoke<import("./boothMatch").Clues>("booth_clues", { sources, existing }),
   version: (sources: string[], existing?: string) => invoke<string>("detect_version", { sources, existing }),
   preview: (url: string, fresh = false) => invoke<BoothPreview>("fetch_booth_preview", { url, fresh }),
   booth: (item_id: string, sources: string[], category: string, version_source?: string, extra?: {

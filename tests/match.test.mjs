@@ -1,0 +1,44 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import rows from "./fixtures/booth.json" with { type: "json" };
+import { normalize, rank, prepareMatcher } from "../src/boothMatch.ts";
+
+test("phonetics, translated terms and numeric hints only assist review", () => {
+  const match = prepareMatcher(["ミズキ", "サンタドレス", "きょうか", "Shining Jewel"].map((title, i) =>
+    ({title, id: String(7000000 + i), shop: "", aliases: []})));
+  for (const [index, name] of ["Mizuki.zip", "SantaDress_v2.zip", "kyouka", "moon_jewel_v3"].entries()) {
+    const [hit] = match({names:[name], ids:[]});
+    assert.equal(hit.id, String(7000000 + index));
+    assert.equal(hit.confident, false);
+  }
+  assert.equal(match({names:["7000001.zip"], ids:[]})[0].confident, false);
+  assert.equal(match({names:["Shining Jewel"], ids:["7000002"]}, [["shiningjewel","7000003"]])[0].confident, false);
+  assert.equal(match({names:["other"], ids:["999"]})[0].id, "999");
+  assert.deepEqual(match({names:[], ids:[]}), []);
+});
+
+const find = (...names) => rank(rows, { names, ids: [] });
+test("short names are insufficient to prioritize a product without other evidence", () => {
+  const catalog = [{ ...rows[0], title: "〖無料・VRChat向け〗ピアス" }];
+  const result = rank(catalog, { names: ["ピアス.zip"], ids: [] });
+  assert.equal(result[0].confident, false);
+});
+test("NFKC, noise, aliases, version vs product number", () => {
+  assert.equal(normalize("Ｓnow_Dress_ver1.2_4K_20261225.zip"), "snowdress");
+  assert.equal(find("SnowDress.unitypackage")[0].id, rows[2].id);
+  assert.equal(find("Cyber Jacket 2.zip")[0].confident, true);
+  assert.equal(find("星リボン")[0].id, rows[0].id);
+});
+test("uncertain results, shop evidence and no noisy suggestions", () => {
+  assert.equal(find("StarRibbon").length, 2);
+  assert.equal(find("StarRibbon").some(row => row.confident), false);
+  assert.equal(find("SunWorks", "StarRibbon")[0].id, rows[1].id);
+  assert.deepEqual(find("Moe", "Dress_v1.0", "20261225", "readme.txt", "other"), []);
+});
+test("explicit ids, ambiguity, deduplication, correction and top three limit", () => {
+  const direct = rank(rows, {names: [], ids: ["1", "1", "2", "3", "4", "bad"]});
+  assert.equal(direct.length, 3);
+  assert.ok(direct.every(row => !row.confident));
+  const learned = rank(rows, {names:["SnowDress"], ids:[]}, [["snowdress", "42"]]);
+  assert.equal(learned[0].id, "42");
+});
