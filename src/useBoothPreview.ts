@@ -1,3 +1,5 @@
+import { itemId } from "./boothProducts";
+export { itemId };
 import { useEffect, useRef, useState } from "react";
 import { api, type BoothPreview } from "./api";
 
@@ -6,18 +8,6 @@ type PreviewState =
   | { status: "loading"; id: string; promise: Promise<BoothPreview> }
   | { status: "ready"; id: string; preview: BoothPreview }
   | { status: "error"; id: string; message: string };
-
-export function itemId(input: string) {
-  try {
-    const url = new URL(input.trim());
-    if (!/^https?:$/.test(url.protocol) || !/(^|\.)booth\.pm$/.test(url.hostname)) return "";
-    const match = url.pathname.match(/^\/+(?:([a-zA-Z-]+)\/)?items\/([0-9]+)\/*$/);
-    if (!match || (url.hostname === "booth.pm" && !match[1])) return "";
-    return match[2];
-  } catch {
-    return "";
-  }
-}
 
 export function useBoothPreview() {
   const [url, setUrl] = useState("");
@@ -42,8 +32,8 @@ export function useBoothPreview() {
     }
   }
 
-  function load(): Promise<BoothPreview> {
-    const id = itemId(url);
+  function load(input = url): Promise<BoothPreview> {
+    const id = itemId(input);
     if (!id) return Promise.reject(new Error("请输入有效的 Booth 商品链接"));
     const old = current.current;
     if (old.status === "ready" && old.id === id) return Promise.resolve(old.preview);
@@ -51,7 +41,7 @@ export function useBoothPreview() {
     const ticket = ++seq.current;
     let promise = requests.current.get(id);
     if (!promise) {
-      promise = api.preview(url);
+      promise = api.preview(input);
       requests.current.set(id, promise);
     }
     publish({ status: "loading", id, promise });

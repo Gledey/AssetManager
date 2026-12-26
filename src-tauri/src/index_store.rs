@@ -12,6 +12,8 @@ use toml_edit::{value, DocumentMut};
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Tree {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub explicit: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub categories: BTreeMap<String, Tree>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
