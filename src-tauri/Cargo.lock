@@ -54,12 +54,14 @@ dependencies = [
  "anyhow",
  "chrono",
  "dunce",
+ "flate2",
  "open",
  "rayon",
  "regex",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -67,6 +69,7 @@ dependencies = [
  "toml_edit 0.23.10+spec-1.0.0",
  "trash",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
