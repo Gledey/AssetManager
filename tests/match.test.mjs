@@ -77,3 +77,14 @@ test("core name keeps product numbers and ignores avatar editions only at a boun
   assert.equal(rank([...products,{...products[0],id:"4"}],c)[0].confident,false);
   assert.equal(rank(products,{names:["SaltLine"],ids:[]})[0].confident,true);
 });
+
+test("labeled product page outranks incidental README links but conflicts require review",()=>{
+  const match=prepareMatcher(["Blanchir","Shinano","OtherCoat"].map((title,i)=>({title,id:String(i+1),shop:"",aliases:[]})));
+  const c={names:["Shinano"],ids:[],dependency_ids:["2"],product_ids:["1"],readme_ids:["3"]};
+  assert.equal(match(c)[0].id,"1");
+  assert.equal(match(c)[0].confident,true);
+  assert.equal(match({...c,product_ids:["1","3"]})[0].confident,false);
+  assert.equal(match({...c,names:["OtherCoat"]})[0].confident,false);
+  assert.equal(match({...c,product_ids:[]})[0].confident,false);
+  assert.equal(match({...c,folder_id:"123456"})[0].id,"123456");
+});

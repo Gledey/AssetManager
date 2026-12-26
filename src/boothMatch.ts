@@ -1,7 +1,7 @@
 import type { Product } from "./boothCatalog";
 import { readings } from "./boothReadings.ts";
 
-export interface Clues { primary?: string; names: string[]; ids: string[]; folder_id?: string; readme_ids?: string[]; query?: string }
+export interface Clues { primary?: string; product_ids?: string[]; dependency_ids?: string[]; names: string[]; ids: string[]; folder_id?: string; readme_ids?: string[]; query?: string }
 export interface Candidate extends Product {
   reason: string;
   titleContained?: boolean;
@@ -140,8 +140,11 @@ export function prepareMatcher(products: Product[]) {
     }
     const numbers = new Set(clues.names.flatMap(n => n.normalize("NFKC").match(/(?<!\d)[1-9]\d{5,8}(?!\d)/g) ?? [])
       .filter(id => !/^20\d{6}$|^20\d\d(?:0[1-9]|1[0-2])$|^\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/.test(id) && rows.has(id)));
+    const dependencies=new Set(clues.dependency_ids);
+    const linked=new Set((clues.product_ids??[]).filter(id=>/^[1-9]\d{0,18}$/.test(id) && !dependencies.has(id)));
     const readme = new Set((clues.readme_ids ?? []).filter(id=>/^[1-9]\d{0,18}$/.test(id)));
     const direct = new Set(clues.ids.filter(id => /^[1-9]\d{0,18}$/.test(id)));
+    for (const id of linked) direct.add(id);
     const known = new Map<string, string>();
     for (const [key, id] of learned) {
       if (rawKeys.includes(key) && /^[1-9]\d{0,18}$/.test(id)) known.set(id, key);
@@ -161,6 +164,7 @@ export function prepareMatcher(products: Product[]) {
     }
     for (const i of shortlist) {
       const {product, labels, shop, variants: forms} = index[i];
+      if(dependencies.has(product.id) && !known.has(product.id) && !direct.has(product.id)) continue;
       let score = 0;
       let reason = "";
       let titleContained = false;
@@ -169,7 +173,7 @@ export function prepareMatcher(products: Product[]) {
         reason = "本机确认过的名称";
       } else if (direct.has(product.id)) {
         score = 105;
-        reason = "素材中的商品链接或 ID";
+        reason = linked.has(product.id) ? "说明文档明确标注的商品链接" : "素材中的商品链接或 ID";
       } else if (numbers.has(product.id)) {
         score = 82;
         reason = "文件中的数字与商品编号一致";
@@ -212,7 +216,8 @@ export function prepareMatcher(products: Product[]) {
     }
     results.sort((a, b) => b.score - a.score);
     const best = results[0];
-    if (best && best.score >= 85 && best.score - (results[1]?.score ?? 0) >= 9 &&
+    const conflictingTitle=best && linked.has(best.id) && results.some(r=>r.id!==best.id && r.score>=90);
+    if (!conflictingTitle && best && best.score >= 85 && best.score - (results[1]?.score ?? 0) >= 9 &&
         ![...direct, ...known.keys(), ...numbers].some(id => id !== best.id)) best.confident = true;
     return results.slice(0, 3);
   };
