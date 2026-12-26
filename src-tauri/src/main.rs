@@ -1,12 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod adoption;
 mod booth;
+mod booth_clues;
+mod catalog_fetch;
 #[cfg(windows)]
 mod folder_cover;
 mod index_store;
 mod library;
 mod metadata;
 mod scanner;
+mod tasks;
 #[cfg(test)]
 mod tests;
 mod version;
@@ -20,6 +24,23 @@ use tauri::{AppHandle, Manager, State};
 
 type Backend<'a> = State<'a, Mutex<Store>>;
 type Reply<T> = Result<T, String>;
+
+#[tauri::command]
+async fn booth_clues(
+    app: AppHandle,
+    sources: Vec<String>,
+    existing: Option<String>,
+) -> Reply<booth_clues::Clues> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = match existing {
+            Some(rel) => vec![run(app.state(), |s| s.library()?.pending(&rel))?],
+            None => sources.into_iter().map(Into::into).collect(),
+        };
+        Ok(booth_clues::collect(paths))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 
 fn run<T>(state: Backend<'_>, f: impl FnOnce(&Store) -> Result<T>) -> Reply<T> {
     let store = state.lock().map_err(|_| "资源库状态异常，请重启")?;
@@ -44,9 +65,9 @@ fn allow_cover(app: &AppHandle, asset: &Asset) -> Result<()> {
 }
 
 #[tauri::command(async)]
-fn scan_library(state: Backend<'_>, app: AppHandle) -> Reply<ScanResult> {
+fn scan_library(state: Backend<'_>, app: AppHandle, regroup: Option<bool>) -> Reply<ScanResult> {
     run(state, |s| {
-        let result = s.library()?.scan()?;
+        let result = s.library()?.scan_with_regroup(regroup.unwrap_or(false))?;
         for asset in &result.assets {
             allow_cover(&app, asset)?
         }
@@ -213,15 +234,132 @@ async fn create_asset(app: AppHandle, input: CreateAssetInput) -> Reply<booth::C
     .map_err(|e| format!("创建任务中断：{e}"))?
 }
 
+use std::sync::atomic::{AtomicBool, Ordering};
+#[derive(Default)]
+struct BatchControl {
+    running: Mutex<()>,
+    stop: AtomicBool,
+}
+
+#[tauri::command]
+fn stop_adoption(control: State<'_, BatchControl>) {
+    control.stop.store(true, Ordering::Release);
+}
+
+#[tauri::command]
+async fn list_tasks(app: AppHandle, root: String) -> Reply<Vec<serde_json::Value>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run(app.state(), |s| {
+            ensure!(s.library()?.index.library_root == root, "资源库已切换");
+            tasks::list(s, &root)
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn undo_task(app: AppHandle, root: String, id: String) -> Reply<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let control = app.state::<BatchControl>();
+        let _guard = control
+            .running
+            .try_lock()
+            .map_err(|_| "已有批量任务正在运行".to_owned())?;
+        run(app.state(), |s| {
+            let mut lib = s.library()?;
+            ensure!(lib.index.library_root == root, "资源库已切换");
+            tasks::Task::undo(s, &mut lib, &id)
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn adopt_products(
+    resume: Option<String>,
+    app: AppHandle,
+    root: String,
+    rows: Vec<adoption::Row>,
+    source: String,
+    details: std::collections::HashMap<String, catalog_fetch::Descriptor>,
+    progress: tauri::ipc::Channel<(usize, usize, String)>,
+) -> Reply<adoption::Outcome> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let control = app.state::<BatchControl>();
+        let _running = control
+            .running
+            .try_lock()
+            .map_err(|_| "已有批量任务正在运行".to_owned())?;
+        control.stop.store(false, Ordering::Release);
+        let (mut lib, scan, mut job) = run(app.state(), |s| {
+            let mut lib = s.library()?;
+            ensure!(lib.index.library_root == root, "资源库已切换，请刷新");
+            let scan = lib.scan()?;
+            Ok((lib, scan, tasks::Task::start(s, &root, rows, resume)?))
+        })?;
+        let lib_root = lib.root.clone();
+        let outcome = adoption::apply(
+            &mut lib,
+            &root,
+            job.pending(),
+            |id| match details
+                .get(id)
+                .and_then(|d| catalog_fetch::detail(&source, id, d))
+            {
+                Some(product) => Ok(product),
+                None => adoption::request(|| booth::fetch(id)),
+            },
+            |url, dir| adoption::request(|| booth::download(url, dir)),
+            |index, total, id| {
+                if index > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(650));
+                }
+                if control.stop.load(Ordering::Acquire) {
+                    return false;
+                }
+                let _ = progress.send((index + 1, total, id.to_owned()));
+                true
+            },
+            |_, row, fields| {
+                let state = app.state::<Mutex<Store>>();
+                let store = state
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("资源库状态异常"))?;
+                let mut current = store.library()?;
+                ensure!(current.root == lib_root, "资源库已切换");
+                job.commit(&mut current, row, fields)
+            },
+            scan,
+        )
+        .map_err(|e| format!("{e:#}"))?;
+        job.finish(&outcome).map_err(|e| format!("{e:#}"))?;
+        Ok(outcome)
+    })
+    .await
+    .map_err(|e| format!("批量纳管中断，请刷新后检查：{e}"))?
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(BatchControl::default())
         .manage(booth::Pending::default())
         .manage(Mutex::new(Store::resolve().expect("无法初始化数据目录")))
         .invoke_handler(tauri::generate_handler![
+            list_tasks,
+            undo_task,
+            stop_adoption,
+            adopt_products,
             fetch_booth_preview,
             import_booth,
             detect_version,
+            booth_clues,
+            booth_clues::split_booth_folder,
+            booth_clues::batch_clues,
+            catalog_fetch::fetch_catalog_part,
+            catalog_fetch::resolve_catalog_ids,
+            catalog_fetch::catalog_has_token,
+            catalog_fetch::save_catalog_token,
             get_library_root,
             set_library_root,
             scan_library,

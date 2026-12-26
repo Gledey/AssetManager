@@ -130,9 +130,13 @@ fn list(doc: &DocumentMut, key: &str) -> Vec<String> {
         .collect()
 }
 
-fn image_ext(path: &Path) -> Option<String> {
+pub(crate) fn image_ext(path: &Path) -> Option<String> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     IMAGES.contains(&ext.as_str()).then_some(ext)
+}
+
+pub(crate) fn has_local_cover(dir: &Path) -> bool {
+    active_cover(dir, &DocumentMut::new()).is_some()
 }
 
 fn active_cover(dir: &Path, doc: &DocumentMut) -> Option<PathBuf> {
