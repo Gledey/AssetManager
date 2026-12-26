@@ -1,15 +1,14 @@
+import {readFeedback,storeFeedback} from "./recognitionFeedback";
 import { useState } from "react";
 import { distinctive, normalize } from "./boothMatch";
 
 export function useBoothAlias(root: string, name: string) {
   const key = normalize(name);
-  const storage = "booth-alias-v1:" + root;
+
   const [checked, setChecked] = useState("");
   const [learned, setLearned] = useState<[string, string][]>(() => {
     try {
-      const entries = JSON.parse(localStorage.getItem(storage) ?? "[]");
-      if (Array.isArray(entries)) return entries.filter(pair => Array.isArray(pair)
-        && typeof pair[0] === "string" && typeof pair[1] === "string");
+      return readFeedback(root);
     } catch { /* Local storage is optional. */ }
     return [];
   });
@@ -17,10 +16,10 @@ export function useBoothAlias(root: string, name: string) {
   const available = distinctive(key);
   const remember = available && checked === key;
   function save(id?: string) {
-    const next = learned.filter(([s]) => s !== key);
-    if (id) next.push([key, id]);
     try {
-      localStorage.setItem(storage, JSON.stringify(next));
+      const next = readFeedback(root).filter(([s]) => s !== key);
+      if (id) next.push([key, id]);
+      storeFeedback(root,next);
       setLearned(next);
     } catch { /* A storage error must never cause a second import. */ }
   }

@@ -48,14 +48,16 @@ export async function searchNames(names:string[], send:(names:string[])=>Promise
 }
 
 // Preserve local ambiguity and actual file clues. Network results are candidates only.
-export function rerank(path:string, old:Candidate[], data:Map<string,Product[]>, clues?:Clues) {
+export function rerank(path:string, old:Candidate[], data:Map<string,Product[]>, clues?:Clues, learned:[string,string][] = []) {
   const rows=data.get(keyword(path));
   if(!rows?.length || old.some(c=>c.score>=82) || clues?.folder_id) return old;
   const leaf=path.split(/[\\/]/).at(-1)!;
   const merged=new Map([...rows,...old].map(r=>[r.id,r]));
-  const ranked=prepareMatcher([...merged.values()])(clues??{names:[leaf],primary:leaf,ids:[]});
+  const core=coreName(leaf);
+  const blocked=new Set(learned.filter(([key])=>core && key==="reject:"+core).map(([,id])=>id));
+  const ranked=prepareMatcher([...merged.values()])(clues??{names:[leaf],primary:leaf,ids:[]},learned);
   const choices=new Map([...ranked,...old,...rows.map(r=>({...r,reason:"目录检索结果",score:0,confident:false}))]
-    .filter(r=>!clues?.dependency_ids?.includes(r.id)).map(r=>[r.id,r]));
+    .filter(r=>!blocked.has(r.id)&&!clues?.dependency_ids?.includes(r.id)).map(r=>[r.id,r]));
   for(const r of ranked) if(choices.has(r.id)) choices.set(r.id,r);
   return [...choices.values()].slice(0,10);
 }
