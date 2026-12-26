@@ -1,3 +1,4 @@
+import { demandEnabled, loadCatalog } from "./catalogStore";
 import { useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { useLibraryProducts } from "./useLibraryProducts";
@@ -63,7 +64,9 @@ export function UntrackedDrawer({scan, close, create, run, refresh, busy, report
     try {
       const details = source ? Object.fromEntries(chosen.flatMap(({match}) =>
         match?.detail ? [[match.id,match.detail]] : [])) : {};
-      result = await invoke<typeof result>("adopt_products", {root:scan.library_root,rows,progress,details,source});
+      const saved=await loadCatalog().catch(()=>null);
+      const demand=saved?.source===source && demandEnabled(saved);
+      result = await invoke<typeof result>("adopt_products", {root:scan.library_root,rows,progress,details,source,demand});
     } catch (error) {
       close();
       await refresh();

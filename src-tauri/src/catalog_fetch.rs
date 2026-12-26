@@ -182,6 +182,7 @@ pub async fn resolve_catalog_ids(
 
 #[tauri::command]
 pub async fn fetch_catalog_part(
+    validator: Option<String>,
     url: String,
     token: Option<String>,
 ) -> Result<tauri::ipc::Response, String> {
@@ -194,8 +195,17 @@ pub async fn fetch_catalog_part(
         };
         let manifest = address.path().ends_with("/manifest.json");
         let mut request = client.get(address).header("Cache-Control", "no-cache");
+        let conditional = manifest && validator.is_some();
         if manifest {
+            if let Some(tag) = validator {
+                if tag.len() != 64 || !tag.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err("目录摘要无效".into());
+                }
+                request = request.header("If-None-Match", format!(r#""{tag}""#));
+            }
             request = request.header("Accept", "application/vnd.assetmanager.catalog.v2+json");
+        } else {
+            request = request.header("Accept-Encoding", "gzip");
         }
         if let Some(value) = token {
             request = request.bearer_auth(value);
@@ -211,6 +221,9 @@ pub async fn fetch_catalog_part(
                 }
             }
         })?;
+        if conditional && response.status().as_u16() == 304 {
+            return Ok(tauri::ipc::Response::new(Vec::<u8>::new()));
+        }
         if matches!(response.status().as_u16(), 401 | 403) {
             return Err("目录拒绝访问，请在设置中检查 Token".into());
         }
@@ -219,10 +232,22 @@ pub async fn fetch_catalog_part(
         }
         const MAX: u64 = 4 * 1024 * 1024;
         let mut data = Vec::new();
-        response
+        let reader: Box<dyn Read> = match response
+            .headers()
+            .get("Content-Encoding")
+            .and_then(|h| h.to_str().ok())
+        {
+            Some("gzip") => Box::new(flate2::read::GzDecoder::new(response)),
+            Some("identity") | None => Box::new(response),
+            _ => return Err("不支持的目录压缩格式".into()),
+        };
+        reader
             .take(MAX + 1)
             .read_to_end(&mut data)
             .map_err(|_| "目录读取失败")?;
+        if data.is_empty() {
+            return Err("空目录响应".into());
+        }
         if data.len() as u64 > MAX {
             return Err("目录分片过大".into());
         }
@@ -266,7 +291,7 @@ fn scoped_to_catalog_directory() {
 fn authenticated_catalog_smoke_test() {
     let url = std::env::var("ASSET_CATALOG_TEST_URL").expect("set ASSET_CATALOG_TEST_URL");
     assert!(catalog_has_token(url.clone()).unwrap());
-    tauri::async_runtime::block_on(fetch_catalog_part(url, None))
+    tauri::async_runtime::block_on(fetch_catalog_part(None, url, None))
         .map(|_| ())
         .unwrap();
 }
@@ -294,6 +319,12 @@ fn decode_detail(
     now: u64,
 ) -> Option<crate::booth::Product> {
     if data.len() != desc.size || detail_digest(data) != desc.digest {
+        return None;
+    }
+    decode_payload(id, data, now)
+}
+fn decode_payload(id: &str, data: &[u8], now: u64) -> Option<crate::booth::Product> {
+    if data.len() > 131072 {
         return None;
     }
     let raw: serde_json::Value = serde_json::from_slice(data).ok()?;
@@ -325,6 +356,64 @@ fn decode_detail(
         }
     }
     Some(product)
+}
+
+pub struct Demand {
+    endpoint: Url,
+    token: String,
+    http: Client,
+}
+impl Demand {
+    pub fn connect(source: &str) -> Option<Self> {
+        let manifest = address(source)?;
+        if !manifest.path().ends_with("/manifest.json") {
+            return None;
+        }
+        let token = vault::read(&scope(&manifest)).ok()??;
+        let http = client().ok()?;
+        let res = http
+            .get(manifest.clone())
+            .bearer_auth(&token)
+            .header("Accept", "application/vnd.assetmanager.catalog.v2+json")
+            .timeout(Duration::from_secs(8))
+            .send()
+            .ok()?;
+        if !res.status().is_success() {
+            return None;
+        }
+        let json: serde_json::Value = serde_json::from_reader(res.take(4 * 1024 * 1024)).ok()?;
+        if json["version"] != 2 || json["capabilities"]["detail"] != "resolve" {
+            return None;
+        }
+        Some(Self {
+            http,
+            token,
+            endpoint: manifest.join("resolve").ok()?,
+        })
+    }
+    pub fn get(&self, id: &str) -> Option<crate::booth::Product> {
+        if !(5..=9).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let res = self
+            .http
+            .post(self.endpoint.clone())
+            .bearer_auth(&self.token)
+            .json(&serde_json::json!({"detail":id}))
+            .timeout(Duration::from_secs(9))
+            .send()
+            .ok()?;
+        if !res.status().is_success() {
+            return None;
+        }
+        let mut data = Vec::new();
+        res.take(131073).read_to_end(&mut data).ok()?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs();
+        decode_payload(id, &data, now)
+    }
 }
 
 // Only reuse credentials scoped to the selected manifest directory.
@@ -379,4 +468,32 @@ fn verify_on_demand_details() {
     let mut bad = *data;
     bad[9] = b'9';
     assert!(decode_detail("123456", &desc, &bad, 125).is_none());
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires a deployed catalog, an indexed ID and a Windows credential"]
+fn live_layer_and_demand() {
+    let source = std::env::var("ASSET_CATALOG_TEST_URL").unwrap();
+    let id = std::env::var("BOOTH_TEST_ID").unwrap();
+    let manifest = address(&source).unwrap();
+    let token = vault::read(&scope(&manifest)).unwrap().unwrap();
+    let raw = client()
+        .unwrap()
+        .get(manifest.clone())
+        .bearer_auth(token)
+        .header("Accept", "application/vnd.assetmanager.catalog.v2+json")
+        .send()
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .bytes()
+        .unwrap();
+    let tag = detail_digest(&raw)[7..].to_owned();
+    let data: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    let hash = &data["layers"][0]["digest"].as_str().unwrap()[7..];
+    let layer = manifest.join(&format!("{hash}.json")).unwrap();
+    tauri::async_runtime::block_on(fetch_catalog_part(None, layer.to_string(), None)).unwrap();
+    tauri::async_runtime::block_on(fetch_catalog_part(Some(tag), source.clone(), None)).unwrap();
+    assert!(Demand::connect(&source).unwrap().get(&id).is_some());
 }

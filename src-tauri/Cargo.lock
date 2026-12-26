@@ -54,6 +54,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "dunce",
+ "flate2",
  "open",
  "rayon",
  "regex",
