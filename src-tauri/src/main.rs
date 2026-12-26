@@ -26,17 +26,19 @@ type Reply<T> = Result<T, String>;
 
 #[tauri::command]
 async fn booth_clues(
-    state: Backend<'_>,
+    app: AppHandle,
     sources: Vec<String>,
     existing: Option<String>,
 ) -> Reply<booth_clues::Clues> {
-    let paths = match existing {
-        Some(rel) => vec![run(state, |s| s.library()?.pending(&rel))?],
-        None => sources.into_iter().map(Into::into).collect(),
-    };
-    tauri::async_runtime::spawn_blocking(move || booth_clues::collect(paths))
-        .await
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = match existing {
+            Some(rel) => vec![run(app.state(), |s| s.library()?.pending(&rel))?],
+            None => sources.into_iter().map(Into::into).collect(),
+        };
+        Ok(booth_clues::collect(paths))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn run<T>(state: Backend<'_>, f: impl FnOnce(&Store) -> Result<T>) -> Reply<T> {
@@ -231,6 +233,18 @@ async fn create_asset(app: AppHandle, input: CreateAssetInput) -> Reply<booth::C
     .map_err(|e| format!("创建任务中断：{e}"))?
 }
 
+use std::sync::atomic::{AtomicBool, Ordering};
+#[derive(Default)]
+struct BatchControl {
+    running: Mutex<()>,
+    stop: AtomicBool,
+}
+
+#[tauri::command]
+fn stop_adoption(control: State<'_, BatchControl>) {
+    control.stop.store(true, Ordering::Release);
+}
+
 #[tauri::command]
 async fn adopt_products(
     app: AppHandle,
@@ -238,27 +252,52 @@ async fn adopt_products(
     rows: Vec<adoption::Row>,
     details: std::collections::HashMap<String, catalog_fetch::Descriptor>,
     progress: tauri::ipc::Channel<(usize, usize, String)>,
-) -> Reply<Vec<String>> {
+) -> Reply<adoption::Outcome> {
     tauri::async_runtime::spawn_blocking(move || {
-        run(app.state(), |s| {
-            adoption::apply(
-                &mut s.library()?,
-                &root,
-                rows,
-                |id| match details.get(id).and_then(|d| catalog_fetch::detail(id, d)) {
-                    Some(product) => Ok(product),
-                    None => adoption::request(|| booth::fetch(id)),
-                },
-                |url, dir| adoption::request(|| booth::download(url, dir)),
-                |index, total, id| {
-                    if index > 0 {
-                        std::thread::sleep(std::time::Duration::from_millis(650));
-                    }
-                    progress.send((index + 1, total, id.to_owned()))?;
-                    Ok(())
-                },
-            )
-        })
+        let control = app.state::<BatchControl>();
+        let _running = control
+            .running
+            .try_lock()
+            .map_err(|_| "已有批量任务正在运行".to_owned())?;
+        control.stop.store(false, Ordering::Release);
+        let (mut lib, scan) = run(app.state(), |s| {
+            let mut lib = s.library()?;
+            ensure!(lib.index.library_root == root, "资源库已切换，请刷新");
+            let scan = lib.scan()?;
+            Ok((lib, scan))
+        })?;
+        let lib_root = lib.root.clone();
+        adoption::apply(
+            &mut lib,
+            &root,
+            rows,
+            |id| match details.get(id).and_then(|d| catalog_fetch::detail(id, d)) {
+                Some(product) => Ok(product),
+                None => adoption::request(|| booth::fetch(id)),
+            },
+            |url, dir| adoption::request(|| booth::download(url, dir)),
+            |index, total, id| {
+                if index > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(650));
+                }
+                if control.stop.load(Ordering::Acquire) {
+                    return false;
+                }
+                let _ = progress.send((index + 1, total, id.to_owned()));
+                true
+            },
+            |_, row, fields| {
+                let state = app.state::<Mutex<Store>>();
+                let store = state
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("资源库状态异常"))?;
+                let mut current = store.library()?;
+                ensure!(current.root == lib_root, "资源库已切换");
+                adoption::write_row(&mut current, &root, row, fields)
+            },
+            scan,
+        )
+        .map_err(|e| format!("{e:#}"))
     })
     .await
     .map_err(|e| format!("批量纳管中断，请刷新后检查：{e}"))?
@@ -267,9 +306,11 @@ async fn adopt_products(
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(BatchControl::default())
         .manage(booth::Pending::default())
         .manage(Mutex::new(Store::resolve().expect("无法初始化数据目录")))
         .invoke_handler(tauri::generate_handler![
+            stop_adoption,
             adopt_products,
             fetch_booth_preview,
             import_booth,

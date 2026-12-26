@@ -27,23 +27,26 @@ export function UntrackedDrawer({scan, close, create, run, refresh, busy, report
   const loose = scan.untracked_dirs.filter(d => !d.is_dir);
   type Progress = [number,number,string];
   const [step,setStep] = useState<Progress>();
+  const [stopping,setStopping] = useState(false);
   const commit = () => run(async () => {
     const progress = new Channel<Progress>();
     progress.onmessage = setStep;
     setStep([0,0,""]);
-    let failures: string[];
+    let result: {failures:string[];limited:number;cancelled:number};
     try {
       const details = official ? Object.fromEntries(chosen.flatMap(({match}) =>
         match?.detail ? [[match.id,match.detail]] : [])) : {};
-      failures = await invoke<string[]>("adopt_products", {root:scan.library_root,rows,progress,details});
+      result = await invoke<typeof result>("adopt_products", {root:scan.library_root,rows,progress,details});
     } catch (error) {
       close();
       await refresh();
       throw error;
     }
     close();
-    report("已原地纳管并同步 BOOTH 信息 " + (rows.length - failures.length) + " 个目录，跳过 " + failures.length + " 个。" +
-      (failures.length ? "未写入的目录可在新发现中核对后重试。 " + failures.join(" ／ ") : ""));
+    const {failures,limited,cancelled} = result;
+    report(["已纳管并同步 " + (rows.length-failures.length-limited-cancelled) + " 个目录。",
+      limited && "因限流暂停 " + limited + " 个目录。", cancelled && "已停止后续 " + cancelled + " 个目录。",
+      failures.length && "失败 " + failures.length + " 个，可在新发现中重试。", ...failures].filter(Boolean).join("\n"));
     await refresh();
   });
   const resolve = (rel: string, ignore = false) => run(async () => {
@@ -54,10 +57,14 @@ export function UntrackedDrawer({scan, close, create, run, refresh, busy, report
     <section role="status" className="space-y-3">
       {step[1] ? <>
         <p>正在同步商品 {step[0]} / {step[1]} · #{step[2]}</p>
-        <progress className="w-full" max={step[1]} value={step[0]-1} />
+        <progress className="w-full" max={step[1]} value={step[0]} />
         <p className="break-all">{chosen.find(g => g.match?.id === step[2])?.match?.title}</p>
       </> : <p>正在重新检查 {rows.length} 个目录…</p>}
       <p className="muted">按需加载商品详情，从 BOOTH 下载封面，请保持应用运行。已有本地封面会保留。</p>
+      <button className="outline-btn" disabled={stopping} onClick={async () => {
+        setStopping(true);
+        try { await invoke("stop_adoption"); } catch { setStopping(false); }
+      }}>{stopping ? "当前商品处理完后停止" : "停止后续同步"}</button>
     </section>
   </Modal>;
   return <Modal title="新发现" close={close} busy={busy}>

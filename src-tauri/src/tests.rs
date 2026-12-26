@@ -396,10 +396,32 @@ fn product_scan_keeps_legacy_records_and_explicit_categories() -> Result<()> {
     Ok(())
 }
 
+fn test_adoption(
+    lib: &mut Library,
+    root: &str,
+    rows: Vec<adoption::Row>,
+    load: impl FnMut(&str) -> Result<booth::Product>,
+    image: impl FnMut(&str, &std::path::Path) -> Result<tempfile::NamedTempFile>,
+    mut progress: impl FnMut(usize, usize, &str) -> Result<()>,
+) -> Result<Vec<String>> {
+    let scan = lib.scan()?;
+    Ok(adoption::apply(
+        lib,
+        root,
+        rows,
+        load,
+        image,
+        |i, n, id| progress(i, n, id).is_ok(),
+        |lib, row, fields| adoption::write_row(lib, root, row, fields),
+        scan,
+    )?
+    .failures)
+}
+
 #[test]
 fn adopt_in_place_rechecks_and_never_overwrites() -> Result<()> {
     let apply = |lib: &mut Library, root: &str, rows| {
-        adoption::apply(
+        test_adoption(
             lib,
             root,
             rows,
@@ -482,7 +504,7 @@ fn adoption_shares_details_and_image_and_preserves_local_cover() -> Result<()> {
         });
     }
     let mut calls = (0, 0);
-    let failures = adoption::apply(
+    let failures = test_adoption(
         &mut lib,
         &root,
         rows,
@@ -535,7 +557,7 @@ fn failed_details_or_cover_leave_directories_retryable() -> Result<()> {
         });
     }
     let mut seen = vec![];
-    let failures = adoption::apply(
+    let failures = test_adoption(
         &mut lib,
         &root,
         rows,
@@ -581,5 +603,30 @@ fn public_booth_details_and_cover_smoke() -> Result<()> {
     let cover = adoption::request(|| booth::download(product.cover().unwrap(), tmp.path()))?;
     assert!(cover.as_file().metadata()?.len() > 12);
     assert_eq!(fs::read_dir(lib.root)?.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn stop_and_rate_limit_skip_remaining_network_requests() -> Result<()> {
+    for limited in [true,false] {
+        let (_tmp,store)=fixture()?;
+        let mut lib=store.library()?;
+        let root=lib.index.library_root.clone();
+        let mut rows=vec![];
+        for id in ["1234567","1234568","1234569"] {
+            fs::create_dir(lib.root.join(id))?;
+            rows.push(adoption::Row{id:id.into(),path:id.into()});
+        }
+        let scan=lib.scan()?;
+        let mut calls=0;
+        let result=adoption::apply(&mut lib,&root,rows,|_|{
+            calls+=1;
+            Err(booth::HttpStatus(429).into())
+        },|_,_|panic!(),|_,_,_|limited,|_,_,_|panic!(),scan)?;
+        assert_eq!(calls,usize::from(limited));
+        assert_eq!(result.limited,if limited {2} else {0});
+        assert_eq!(result.cancelled,if limited {0} else {3});
+        assert_eq!(lib.scan()?.untracked_dirs.len(),3);
+    }
     Ok(())
 }

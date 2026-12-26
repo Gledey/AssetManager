@@ -458,6 +458,18 @@ pub fn fetch(id: &str) -> Result<Product> {
         .context("无法解析 Booth 商品数据，请检查链接及商品公开状态")
 }
 
+#[derive(Debug)]
+pub struct HttpStatus(pub u16);
+impl std::fmt::Display for HttpStatus {
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
+        match self.0 {
+            429 => write!(f,"BOOTH 请求过于频繁，稍后重试（HTTP 429）"),
+            code => write!(f,"BOOTH 服务暂时不可用（HTTP {code}）"),
+        }
+    }
+}
+impl std::error::Error for HttpStatus {}
+
 fn response(request: reqwest::blocking::RequestBuilder) -> Result<Response> {
     let response = request
         .send()
@@ -466,7 +478,7 @@ fn response(request: reqwest::blocking::RequestBuilder) -> Result<Response> {
         200..=299 => Ok(response),
         403 => bail!("HTTP 403，Booth 拒绝访问，请检查商品公开状态或代理"),
         404 => bail!("HTTP 404，商品或图片不存在，请核对链接"),
-        429 | 500..=599 => Err(response.error_for_status().unwrap_err().into()),
+        code @ (429 | 500..=599) => Err(HttpStatus(code).into()),
         code => bail!("Booth 请求失败，HTTP {code}"),
     }
 }
