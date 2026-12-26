@@ -7,10 +7,12 @@ import { itemId } from "./useBoothPreview";
 import type { Candidate, Clues } from "./boothMatch";
 import { addParentClue } from "./folderClues";
 import { groupVersions } from "./versionGroups";
+import { invoke } from "@tauri-apps/api/core";
+import { fileClues, productSets, type FileMatch } from "./productSets";
 
 interface Row {
   path: string;
-  version: string;
+  files: FileMatch[];
   matches: Candidate[];
   choice: string;
   link?: string;
@@ -39,6 +41,9 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
   const [rows, setRows] = useState<Row[]>([]);
   const [message, setMessage] = useState("正在读取本机线索…");
   const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState(false);
+  const [page, setPage] = useState(0);
+  const [expanded, setExpanded] = useState("");
   const [preferred, setPreferred] = useState(new Map<string, string>());
   const stop = useRef(false);
   useEffect(() => {
@@ -48,22 +53,31 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
     worker.onerror = () => setMessage("识别失败，请返回重试");
     worker.onmessage = ({ data }: MessageEvent<Candidate[][]>) => {
       if (!current) return;
-      setRows(paths.map((path, i) => ({ path, version: versions[i], matches: data[i], choice: "" })));
-      setMessage(data.some(list => list.length) ? "" : "暂无匹配，可手填链接或返回设置同步数据库。");
+      const existing = new Set(assets.map(a => itemId(a.url)));
+      const sets = productSets(paths.map((path, i) => ({path, version: versions[i], matches: data[i]})));
+      setRows(sets.map(files => {
+        const {path, matches} = files[0];
+        const top = matches[0];
+        return {path, files, matches, choice: top?.confident && !existing.has(top.id) ? top.id : ""};
+      }));
+      setMessage(data.some(list => list.length) ? "已选中高置信商品，库内已有项已跳过。可直接导入已选商品。" : "暂无匹配，可手填链接或返回设置同步数据库。");
       worker.terminate();
     };
     async function run() {
       const saved = await loadCatalog().catch(() => null);
       const products = mergeProducts(assets, saved ? Object.values(saved.parts).flat() : []);
       const groups: Clues[] = [];
-      for (const path of paths) {
+      for (let start = 0; start < paths.length; start += 128) {
         if (!current) return;
-        const [clues, version] = await Promise.all([
-          api.clues([path]).catch(() => ({ names: [leaf(path)], ids: [] })),
-          api.version([path]).catch(() => ""),
-        ]);
-        versions.push(version);
-        groups.push(addParentClue(clues, path, root));
+        const block = paths.slice(start, start + 128);
+        const info = await invoke<[Clues,string][]>("batch_clues", { paths: block });
+        if (!current) return;
+        info.forEach(([clues, version], i) => {
+          const path = block[i];
+          versions.push(version);
+          groups.push(fileClues(path, addParentClue(clues, path, root), root));
+        });
+        setMessage("已读取 " + groups.length + " / " + paths.length + " 项，正在匹配…");
       }
       if (current) worker.postMessage({ products, groups, learned });
     }
@@ -74,10 +88,16 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
   const completed = rows.filter(row => row.result);
   const pending = rows.filter(row => !row.result && selected(row));
   const known = new Set([...assets.map(a => itemId(a.url)), ...completed.map(selected)]);
-  const groups = groupVersions(pending.map(row => ({
-    id: selected(row), path: row.path, version: row.version,
-  })), preferred);
-  const conflicts = groups.some(g => g.collision);
+  const groups = groupVersions(pending.flatMap(row => row.files.map(file => ({
+    id: selected(row), path: file.path, version: file.version,
+  }))), preferred);
+  const byId = new Map(groups.map(g => [g.id, g]));
+  const unresolved = rows.filter(row => !row.result && (row.error || byId.get(selected(row))?.collision ||
+    (!selected(row) && !known.has(row.matches[0]?.id))));
+  const visible = review ? unresolved : rows;
+  const lastPage = Math.max(0, Math.ceil(visible.length / 40) - 1);
+  const currentPage = Math.min(page, lastPage);
+  const ready = groups.filter(g => !g.collision);
   const relative = (path: string) => root && path.startsWith(root)
     ? path.slice(root.length).replace(/^[\\/]+/, "") : path;
   function patch(path: string, changes: Partial<Row>) {
@@ -89,14 +109,14 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
     else back();
   }
   async function submit() {
-    if (busy || conflicts) return;
+    if (busy || !ready.length) return;
     stop.current = false;
     setBusy(true);
-    for (const group of groups) {
+    for (const group of ready) {
       if (stop.current) break;
       const { id, paths: sources, source } = group;
       const mark = (changes: Partial<Row>) => setRows(old => old.map(row =>
-        sources.includes(row.path) ? { ...row, ...changes } : row));
+        !row.result && selected(row) === id ? { ...row, ...changes } : row));
       setMessage("正在导入 #" + id + " · " + sources.length + " 项");
       try {
         const item = await api.preview("https://booth.pm/ja/items/" + id);
@@ -113,7 +133,9 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
     <div className="batch-import space-y-3">
       <p className="note">选中同一商品的多份文件会一起入库，保留全部源文件。分类按{category === undefined ? "各商品推荐" : category || "根目录"}保存。</p>
       <div className="flex flex-wrap gap-3">
-        <strong>{paths.length} 项 · 已选 {pending.length} · 成功 {completed.length} · 失败 {rows.filter(r => r.error).length}</strong>
+        <strong>{paths.length} 项 → {rows.length} 组 · 已选 {groups.length} 件 · 成功 {completed.length} 组 · 待核对 {unresolved.length} 组</strong>
+        <button type="button" className="text-link" disabled={busy} onClick={() => { setReview(!review); setPage(0); }}>
+          {review ? "显示全部" : "只看待核对"}</button>
         <button type="button" className="text-link" disabled={busy || !rows.length} onClick={() => {
           setRows(rows.map(row => {
             const top = row.matches[0];
@@ -125,21 +147,41 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
           onClick={() => setRows(rows.map(row => row.result ? row : { ...row, choice: "", error: undefined }))}>清空选择</button>
       </div>
       <small role="status" className="break-all">{message}</small>
-      <fieldset disabled={busy} className="space-y-3 max-h-[48vh] overflow-auto">
-        {groups.filter(g => g.members.length > 1).map(group => <div className="field" key={group.id}>
-          <strong>合并为一件 · #{group.id} · {group.members.length} 项</strong>
-          <label className="field">版本号取自
-            <select value={group.source.path} onChange={e => setPreferred(new Map(preferred).set(group.id, e.target.value))}>
-              {group.members.map(m => <option key={m.path} value={m.path}>
-                {m.version || "未识别版本"} · {relative(m.path)}
-              </option>)}
-            </select>
-          </label>
-          {group.collision && <small role="alert" className="warn">存在同名文件或目录，请跳过其中一项或先重命名。</small>}
-        </div>)}
-        {rows.map(row => <div className="field" key={row.path}>
+      {groups.length > ready.length && <p role="alert">有 {groups.length-ready.length} 件存在重名，导入时会跳过，可在待核对中处理。</p>}
+      {lastPage > 0 && <div className="flex gap-3">
+        <button type="button" disabled={!currentPage} onClick={() => setPage(currentPage-1)}>上一页</button>
+        <span>{currentPage+1} / {lastPage+1}</span>
+        <button type="button" disabled={currentPage===lastPage} onClick={() => setPage(currentPage+1)}>下一页</button>
+      </div>}
+      <fieldset key={String(review)+currentPage} disabled={busy} className="space-y-3 max-h-[48vh] overflow-auto">
+        {visible.slice(currentPage*40, currentPage*40+40).map(row => {
+          const group = byId.get(selected(row));
+          const many = row.files.length > 1 || (group?.members.length ?? 0) > 1;
+          return <div className="field" key={row.path}>
           <strong className="break-all" title={row.path}>{relative(row.path)}</strong>
-          {row.version && <small>本地版本 · {row.version}</small>}
+          {many && <button type="button" className="text-link" onClick={() => setExpanded(expanded === row.path ? "" : row.path)}>
+            {expanded === row.path ? "收起" : "查看"} {row.files.length} 项
+            {group?.source.version && " · 版本 " + group.source.version}
+          </button>}
+          {group?.collision && <small role="alert">存在同名项，请展开拆分并跳过其中一项。</small>}
+          {many && expanded === row.path && <>
+            {group && <label className="field">版本号取自
+              <select value={group.source.path} onChange={e => setPreferred(new Map(preferred).set(group.id, e.target.value))}>
+                {group.members.map(m => <option key={m.path} value={m.path}>
+                  {m.version || "未识别版本"} · {relative(m.path)}
+                </option>)}
+              </select>
+            </label>}
+            <div className="max-h-36 overflow-auto">{row.files.map(file =>
+              <small key={file.path} className="block break-all">{relative(file.path)}</small>)}</div>
+            {!row.result && row.files.length > 1 && <button className="text-link" type="button" onClick={() => {
+              setRows(old => old.flatMap(r => r !== row ? [r] : r.files.map(file => ({
+                path: file.path, matches: file.matches, files:[file], choice:""
+              }))));
+              setExpanded("");
+            }}>拆开此组并重新选择</button>}
+          </>}
+          {!many && row.files[0].version && <small>本地版本 · {row.files[0].version}</small>}
           {row.result ? <small className="break-all">已导入 · {row.result}</small> : <>
             <select aria-label={leaf(row.path)} value={row.choice} onChange={e => patch(row.path, { choice: e.target.value, error: undefined })}>
               <option value="">{row.matches.length ? "跳过 · 候选 " + productLabel(row.matches[0]) : "跳过 · 未找到匹配"}</option>
@@ -155,14 +197,14 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
               && <small>库中已有同一商品，导入不会覆盖已有目录，请留意名称冲突。</small>}
             {row.error && <small role="alert" className="break-all">{row.error}</small>}
           </>}
-        </div>)}
+        </div>;})}
       </fieldset>
     </div>
     <footer>
       {busy ? <button className="outline-btn" onClick={() => { stop.current = true; setMessage("当前项完成后停止"); }}>停止后续导入</button> : <>
         <button className="outline-btn" onClick={finish}>{completed.length ? "完成并刷新" : "返回单件"}</button>
-        <button className="primary" disabled={conflicts || !pending.length} onClick={submit}>
-          {conflicts ? "请先处理同名项" : "确认导入 " + groups.length + " 件商品"}</button>
+        <button className="primary" disabled={!ready.length} onClick={submit}>
+          确认导入 {ready.length} 件商品</button>
       </>}
     </footer>
   </Modal>;
