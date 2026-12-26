@@ -158,6 +158,8 @@ export default function App() {
   const paths = scan ? categories(scan.tree) : [];
   const count = scan ? discoveries(scan) : 0;
   const loose = scan?.untracked_dirs.filter(d => !d.is_dir).length ?? 0;
+  const missing=scan?.missing_toml_dirs.length ?? 0;
+  const summary=[count>loose+missing && (count-loose-missing)+" 组",loose && loose+" 散文件",missing && missing+" 缺元数据"].filter(Boolean).join(" + ");
   return <>
     <div className="workspace" data-tree-lines={treeLines} inert={busy} aria-busy={busy}>
       {!scan ? <div className="welcome">
@@ -189,7 +191,7 @@ export default function App() {
               onClick={() => setDescending(!descending)}>{descending ? <ArrowDown /> : <ArrowUp />}</button>
           </div>
           <button className="outline-btn" onClick={() => run(() => refresh(path, detail?.rel_path))}><RefreshCw className={busy ? "animate-spin" : ""} />刷新</button>
-          {count > 0 && <button className="badge" onClick={() => setPopup({kind: "discover"})}>新发现 ({count - loose} 组{loose > 0 ? " + " + loose + " 散文件" : ""})</button>}
+          {count > 0 && <button className="badge" onClick={() => setPopup({kind: "discover"})}>新发现 ({summary})</button>}
           <button className="primary" onClick={create}><Plus />新建资源</button>
           <ThemeButton mode={theme} change={setTheme} />
           <button className="icon shrink-0" title="设置" aria-label="设置" onClick={() => setPopup({kind: "settings"})}>

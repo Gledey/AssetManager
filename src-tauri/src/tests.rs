@@ -38,7 +38,7 @@ fn booth_links_categories_and_local_versions() -> Result<()> {
     ] {
         assert_eq!(booth::item_id(url)?, "42");
     }
-    assert!(booth::item_id("https://booth.pm/items/42").is_err());
+    assert_eq!(booth::item_id("https://booth.pm/items/42")?, "42");
     assert!(booth::item_id("https://notbooth.pm/items/42").is_err());
     assert_eq!(booth::category_name("3D Props")?, "3D Props");
     assert_eq!(booth::category_name("3D Models (Other)")?, "Other");

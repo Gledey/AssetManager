@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { useLibraryProducts } from "./useLibraryProducts";
+import { itemId } from "./useBoothPreview";
 import { adoptionRows } from "./libraryPlan";
 import { api, type Scan, type Run } from "./api";
 import { File } from "lucide-react";
@@ -16,15 +17,41 @@ interface Props {
   busy: boolean;
 }
 export function UntrackedDrawer({scan, close, create, run, refresh, busy, report}: Props) {
-  const {groups, notice, loading, official} = useLibraryProducts(scan);
+  const {groups:original, notice, loading, source, skip} = useLibraryProducts(scan);
   const [included,setIncluded] = useState(new Set<string>());
   const [excluded,setExcluded] = useState(new Set<string>());
   const [confirm,setConfirm] = useState(false);
   const [review,setReview] = useState(false);
+  const [page,setPage]=useState(0);
+  const [filePage,setFilePage]=useState(0);
+  const [overrides,setOverrides]=useState(new Map<string,string>());
+  function choose(key:string,value:string) {
+    setOverrides(new Map(overrides).set(key,value));
+    const next=new Set(included);
+    next.delete(key);
+    setIncluded(next);
+  }
+  const groups=original.map(g=>{
+    const choice=overrides.get(g.key);
+    if (!choice) return g;
+    const manual=choice.startsWith("url:");
+    const id=manual ? itemId(choice.slice(4)) : choice;
+    const match=g.candidates.find(c=>c.id===id && c.title!=="BOOTH #"+id) ??
+      (manual && id ? {id,title:"手填商品链接",aliases:[],shop:"",reason:"手动指定",score:0,confident:false} : undefined);
+    return {...g,match,existing:!!id && scan.assets.some(a=>itemId(a.url)===id)};
+  });
   const chosen = groups.filter(g => (g.ready && !excluded.has(g.key)) || included.has(g.key));
   const rows = adoptionRows(chosen,included);
   const pending = groups.filter(g => !g.ready);
   const loose = scan.untracked_dirs.filter(d => !d.is_dir);
+  const visible=confirm ? chosen : review ? pending : groups;
+  function pages(size:number,index:number,go:(p:number)=>void) {
+    return size>40 && <div className="flex items-center gap-3 my-2">
+      <button className="outline-btn" disabled={!index} onClick={()=>go(index-1)}>上一页</button>
+      <small>第 {index+1} / {Math.ceil(size/40)} 页</small>
+      <button className="outline-btn" disabled={(index+1)*40>=size} onClick={()=>go(index+1)}>下一页</button>
+    </div>;
+  }
   type Progress = [number,number,string];
   const [step,setStep] = useState<Progress>();
   const [stopping,setStopping] = useState(false);
@@ -34,9 +61,9 @@ export function UntrackedDrawer({scan, close, create, run, refresh, busy, report
     setStep([0,0,""]);
     let result: {failures:string[];limited:number;cancelled:number};
     try {
-      const details = official ? Object.fromEntries(chosen.flatMap(({match}) =>
+      const details = source ? Object.fromEntries(chosen.flatMap(({match}) =>
         match?.detail ? [[match.id,match.detail]] : [])) : {};
-      result = await invoke<typeof result>("adopt_products", {root:scan.library_root,rows,progress,details});
+      result = await invoke<typeof result>("adopt_products", {root:scan.library_root,rows,progress,details,source});
     } catch (error) {
       close();
       await refresh();
@@ -79,21 +106,22 @@ export function UntrackedDrawer({scan, close, create, run, refresh, busy, report
     {groups.length > 0 && <>
       <h3>商品预览 · {groups.length} 组</h3>
       {notice && <p className="muted break-all">{notice}</p>}
-      {loading ? <p role="status">正在匹配商品目录…</p> : <>
+      {loading ? <p role="status">正在匹配商品目录…{notice && <button className="text-link" onClick={skip}>跳过核验，先看本地结果</button>}</p> : <>
         <p>已选 {chosen.length} 组 · {rows.length} 个目录　待核对 {pending.filter(g => !included.has(g.key)).length} 组</p>
         <p className="muted">确认后按需读取详情，缺失或过期时直接访问 BOOTH。同步商品名、店铺、链接、发布时间、年龄限制、标签和首图。在原目录新增 _meta.toml 和缺少的封面，保留本地版本和已有封面。下载失败的目录留待重试。</p>
         <div className="flex flex-wrap gap-2 my-3">
           {confirm ? <>
             <button className="primary" disabled={busy || !rows.length} onClick={commit}>确认纳管并同步 {rows.length} 个目录</button>
-            <button className="outline-btn" disabled={busy} onClick={() => setConfirm(false)}>返回预览</button>
+            <button className="outline-btn" disabled={busy} onClick={() => {setConfirm(false);setPage(0);}}>返回预览</button>
           </> : <>
-            <button className="primary" disabled={busy || !rows.length} onClick={() => setConfirm(true)}>原地批量纳管</button>
-            <button className="outline-btn" onClick={() => {setIncluded(new Set()); setExcluded(new Set(chosen.length ? groups.map(g => g.key) : []));}}>{chosen.length ? "取消全选" : "选中高置信项"}</button>
-            <button className="outline-btn" onClick={() => setReview(!review)}>{review ? "全部商品" : "仅待核对"}</button>
+            <button className="primary" disabled={busy || !rows.length} onClick={() => {setConfirm(true);setPage(0);}}>原地批量纳管</button>
+            <button className="outline-btn" disabled={!chosen.length && !groups.some(g=>g.ready)} onClick={() => {setIncluded(new Set()); setExcluded(new Set(chosen.length ? groups.map(g => g.key) : []));}}>{chosen.length ? "取消全选" : "选中高置信项"}</button>
+            <button className="outline-btn" onClick={() => {setReview(!review);setPage(0);}}>{review ? "全部商品" : "仅待核对"}</button>
           </>}
         </div>
       </>}
-      {(confirm ? chosen : review ? pending : groups).map(g => <div key={g.key} className="py-3 border-t border-current/15">
+      {pages(visible.length,page,setPage)}
+      {visible.slice(page*40,page*40+40).map(g => <div key={g.key} className="py-3 border-t border-current/15">
         <label className="flex items-center gap-2">
           {!g.ready && g.match && g.match.title !== "BOOTH #" + g.match.id && <input type="checkbox" disabled={busy || confirm}
             checked={included.has(g.key)} onChange={() => {
@@ -111,6 +139,16 @@ export function UntrackedDrawer({scan, close, create, run, refresh, busy, report
           {g.entries.length > 1 && " · " + g.entries.length + " 个目录"}</span>
         </label>
         {!loading && <small>{g.existing ? "库内已有，勾选可追加目录" : g.ready ? g.match?.reason : "待核对 · " + (g.match?.reason || "没有候选")}</small>}
+        {!loading && !confirm && !g.ready && !g.entries[0].folder_id && <div className="field">
+          <select aria-label="更换商品候选" value={overrides.get(g.key)?.startsWith("url:")?"manual":overrides.get(g.key)??""}
+            onChange={e=>choose(g.key,e.target.value==="manual"?"url:":e.target.value)}>
+            <option value="">使用原识别结果</option>
+            {g.candidates.map(c=><option key={c.id} value={c.id}>{c.title} · {c.shop} #{c.id}</option>)}
+            <option value="manual">手填 BOOTH 链接</option>
+          </select>
+          {overrides.get(g.key)?.startsWith("url:") && <input placeholder="填写链接后勾选此组" value={overrides.get(g.key)!.slice(4)}
+            onChange={e=>choose(g.key,"url:"+e.target.value)} />}
+        </div>}
         {g.entries.map(d => <details key={d.rel_path}>
           <summary className="muted break-all cursor-pointer">{d.rel_path}</summary>
           {!confirm && <div className="flex gap-2 flex-wrap my-2">
@@ -123,7 +161,8 @@ export function UntrackedDrawer({scan, close, create, run, refresh, busy, report
     </>}
     {!confirm && loose.length > 0 && <details>
       <summary className="cursor-pointer">其他散文件 · {loose.length}（不参与原地批量纳管）</summary>
-      {loose.map(({rel_path:rel}) => <div key={rel} className="discovery">
+      {pages(loose.length,filePage,setFilePage)}
+      {loose.slice(filePage*40,filePage*40+40).map(({rel_path:rel}) => <div key={rel} className="discovery">
         <p className="break-all"><File />{rel}</p>
         <div>
           <button className="outline-btn" disabled={busy} onClick={() => create(rel)}>纳管为资源</button>

@@ -19,6 +19,7 @@ export interface ProductGroup {
   key: string;
   entries: Entry[];
   match?: Candidate;
+  candidates: Candidate[];
   existing: boolean;
   ready: boolean;
 }
@@ -37,7 +38,7 @@ export function libraryPlan(items: Entry[], matches: Candidate[][], known: Set<s
     if (group) {
       group.entries.push(item);
       group.ready &&= ready;
-    } else groups.set(key,{key,entries:[item],match,existing,ready});
+    } else groups.set(key,{key,entries:[item],match,candidates:matches[i]??[],existing,ready});
   });
   return [...groups.values()];
 }

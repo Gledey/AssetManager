@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
+import { duplicateTarget, conflictMessage } from "./boothProducts";
 import { BatchImport } from "./BatchImport";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FilePlus, FolderOpen, ImagePlus, Upload, X } from "lucide-react";
 import { api, chooseCover, leaf, parent, type BoothPreview, type Fields } from "./api";
@@ -32,12 +33,14 @@ export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir,
   const alias = useBoothAlias(libraryRoot, leaf(existing ?? (sources.length === 1 ? sources[0] : "")));
   const [batch, setBatch] = useState<string[] | undefined>(() =>
     !existing && sources.length > 1 && sources.length <= 10000 ? sources : undefined);
+  const [single,setSingle]=useState(false);
   const [probing, setProbing] = useState(false);
   const [depth, setDepth] = useState(1);
   const [mode, setMode] = useState("数据库识别");
   const database = mode === "数据库识别";
   const booth = mode !== "本地录入";
   const [auto, setAuto] = useState(true);
+  const autoSources = useRef<string[] | null>(null);
   const lookup = useBoothPreview();
   const { preview, state } = lookup;
   const loading = state.status === "loading";
@@ -108,10 +111,14 @@ export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir,
   });
 
   useEffect(() => {
-    if (database) { lookup.change(""); setAuto(true); setError(""); }
+    setError("");
+    if (autoSources.current && autoSources.current!==sources) {
+      autoSources.current=null;
+      lookup.change("");
+    }
     let active = true;
     setProbing(false);
-    if (database && !existing && sources.length > 0) {
+    if (database && !single && !lookup.url && !existing && sources.length > 0) {
       if (sources.length > 10000) setError("每批最多 10000 项，请选择更小范围");
       else if (sources.length > 1) setBatch(sources);
       else {
@@ -123,9 +130,10 @@ export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir,
       }
     }
     return () => { active = false; };
-  }, [sources, existing, database]);
+  }, [sources, existing, database, single, lookup.url]);
 
-  const ready = database ? !!preview : booth ? !!itemId(lookup.url) : !loading && !detecting;
+  const conflict = booth && preview && duplicateTarget(assets,preview.item_id,target);
+  const ready = !conflict && (database ? !!preview : booth ? !!itemId(lookup.url) : !loading && !detecting);
   function submit(form: HTMLFormElement) {
     if (!ready) return;
     const input = booth ? undefined : {
@@ -141,6 +149,7 @@ export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir,
       } else {
         const item = await lookup.load();
         const category = chosen ?? (existing ? parent(existing) : recommended(item));
+        if (duplicateTarget(assets,item.item_id,category)) throw Error(conflictMessage);
         result = await api.booth(item.item_id, sources, category, versionSource, options);
         alias.confirm(item.item_id);
       }
@@ -153,7 +162,7 @@ export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir,
   const summary = preview && [preview.name, preview.author, preview.tags.length ? preview.tags.length + " 个标签" : ""]
     .filter(Boolean).join(" · ");
   if (batch) return <BatchImport paths={batch} root={sources.length === 1 ? sources[0] : undefined} assets={assets} learned={alias.learned} category={chosen}
-    back={() => { setBatch(undefined); setAuto(false); }} done={done} />;
+    back={() => { setSingle(true); setBatch(undefined); setAuto(false); }} done={done} />;
   return <Modal title={existing ? "原地纳管资源" : booth ? "Booth 导入" : "新建资源"} close={close} busy={busy}>
     <form onSubmit={e => { e.preventDefault(); submit(e.currentTarget); }}>
       <fieldset data-source-form={existing ? undefined : ""} disabled={busy} className="space-y-4">
@@ -162,7 +171,7 @@ export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir,
           {["数据库识别", "手填链接", "本地录入"].map(value =>
             <button type="button" key={value} aria-pressed={mode === value} onClick={() => {
               if (mode === value) return;
-              if (value !== "本地录入" || !preview) lookup.change("");
+              if (value==="数据库识别" && !itemId(lookup.url)) lookup.change("");
               setMode(value); setError("");
             }}>{value}</button>)}
         </div>
@@ -173,15 +182,17 @@ export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir,
           }}>重新选择</button>
         </div>}
         {mode === "手填链接" && <label className="field">Booth 商品链接
-          <input autoFocus value={lookup.url} onChange={e => { setError(""); lookup.change(e.target.value); }}
+          <input autoFocus value={lookup.url} onChange={e => { setError(""); autoSources.current=null; lookup.change(e.target.value); }}
             onBlur={lookup.blur} placeholder="https://booth.pm/zh-cn/items/…" />
           <small className="preview-line" aria-live="polite" title={summary}>
             {loading ? "正在读取 Booth 商品…" : summary || "离开输入框后自动匹配商品与分类"}
           </small>
         </label>}
+        {conflict && <p role="alert" className="import-error">{conflictMessage}</p>}
         {probing && <small role="status">正在检查文件夹结构…</small>}
         {database && !probing && <BoothSuggestions auto={auto} assets={assets} sources={sources} existing={existing} url={lookup.url}
-          learned={alias.learned} select={url => {
+          learned={alias.learned} select={(url, automatic) => {
+            autoSources.current=automatic?sources:null;
             setError("");
             lookup.change(url);
             void lookup.load(url).catch(() => { /* preview error is visible in the form */ });

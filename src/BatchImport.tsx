@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api, leaf, parent, type Asset } from "./api";
 import { Modal } from "./shared";
-import { mergeProducts } from "./BoothSuggestions";
-import { loadCatalog } from "./catalogStore";
+import { mergeProducts, duplicateTarget, conflictMessage } from "./boothProducts";
+import { loadCatalog, resolverSource } from "./catalogStore";
 import { itemId } from "./useBoothPreview";
 import type { Candidate, Clues } from "./boothMatch";
 import { addParentClue } from "./folderClues";
@@ -53,7 +53,7 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
     let current = true;
     const versions: string[] = [];
     const worker = new Worker(new URL("./boothWorker.ts", import.meta.url), { type: "module" });
-    worker.onerror = () => setMessage("识别失败，请返回重试");
+    worker.onerror = () => {worker.terminate();if(current)setMessage("识别失败，请返回重试");};
     worker.onmessage = ({ data }: MessageEvent<Candidate[][]>) => {
       if (!current) return;
       const existing = new Set(assets.map(a => itemId(a.url)));
@@ -83,12 +83,12 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
         setMessage("已读取 " + groups.length + " / " + paths.length + " 项，正在匹配…");
       }
       if (current) {
-        const extra = await resolveFolderIds(saved?.source, groups, products,
+        const extra = await resolveFolderIds(resolverSource(saved), groups, products,
           () => current && !skip.current, setLookup);
         if (current) worker.postMessage({ products: [...products,...extra], groups, learned });
       }
     }
-    run().catch(e => { if (current) setMessage(String(e)); });
+    run().catch(e => { worker.terminate(); if (current) setMessage(String(e)); });
     return () => { current = false; worker.terminate(); };
   }, [assets, learned, paths, root]);
 
@@ -105,7 +105,7 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
   const lastPage = Math.max(0, Math.ceil(visible.length / 40) - 1);
   const currentPage = Math.min(page, lastPage);
   const ready = groups.filter(g => !g.collision);
-  const relative = (path: string) => root && path.startsWith(root)
+  const relative = (path: string) => root && path.toLowerCase().startsWith(root.toLowerCase())
     ? path.slice(root.length).replace(/^[\\/]+/, "") : path;
   function patch(path: string, changes: Partial<Row>) {
     setRows(old => old.map(row => row.path === path ? { ...row, ...changes } : row));
@@ -129,6 +129,7 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
         const item = await api.preview("https://booth.pm/ja/items/" + id);
         if (item.item_id !== id) throw Error("返回的商品编号不一致");
         const target = category ?? item.existing_category ?? item.suggested_category;
+        if (duplicateTarget(assets,id,target)) throw Error(conflictMessage);
         const result = await api.booth(id, sources, target, source.path, { delete_sources: false });
         mark({ result: result.rel_path, error: undefined });
       } catch (e) { mark({ error: String(e) }); }
@@ -174,13 +175,14 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
           </button>}
           {group?.collision && <small role="alert">存在同名项，请展开拆分并跳过其中一项。</small>}
           {many && expanded === row.path && <>
-            {group && <label className="field">版本号取自
+            {group && <label className="field">整件商品的版本号取自
               <select value={group.source.path} onChange={e => setPreferred(new Map(preferred).set(group.id, e.target.value))}>
                 {group.members.map(m => <option key={m.path} value={m.path}>
                   {m.version || "未识别版本"} · {relative(m.path)}
                 </option>)}
               </select>
             </label>}
+            <small>当前行文件（拆开仅作用于本行）</small>
             <div className="max-h-36 overflow-auto">{row.files.map(file =>
               <small key={file.path} className="block break-all">{relative(file.path)}</small>)}</div>
             {!row.result && row.files.length > 1 && <button className="text-link" type="button" onClick={() => {
@@ -188,7 +190,7 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
                 path: file.path, matches: file.matches, files:[file], choice:""
               }))));
               setExpanded("");
-            }}>拆开此组并重新选择</button>}
+            }}>拆开本行并重新选择</button>}
           </>}
           {!many && row.files[0].version && <small>本地版本 · {row.files[0].version}</small>}
           {row.result ? <small className="break-all">已导入 · {row.result}</small> : <>
@@ -203,7 +205,7 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
               onChange={e => patch(row.path, { link: e.target.value, error: undefined })} />}
             {row.choice && !selected(row) && <small>链接无效，本项将跳过</small>}
             {selected(row) && known.has(selected(row))
-              && <small>库中已有同一商品，导入不会覆盖已有目录，请留意名称冲突。</small>}
+              && <small>库中已有同一商品。同分类将跳过，请返回单件更换分类或本地录入改名。</small>}
             {row.error && <small role="alert" className="break-all">{row.error}</small>}
           </>}
         </div>;})}

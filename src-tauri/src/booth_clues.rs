@@ -208,11 +208,26 @@ fn visit(
     items: &mut Vec<PathBuf>,
     budget: &mut usize,
 ) -> Result<(), String> {
+    visit_inner(root, depth, top, items, budget, false)
+}
+
+fn visit_inner(
+    root: &Path,
+    depth: u8,
+    top: bool,
+    items: &mut Vec<PathBuf>,
+    budget: &mut usize,
+    nested: bool,
+) -> Result<(), String> {
     if !root.is_absolute()
         || !root
             .symlink_metadata()
             .is_ok_and(|m| m.is_dir() && !link(&m))
     {
+        if nested {
+            eprintln!("跳过变化或不可读的目录 {}", root.display());
+            return Ok(());
+        }
         return Err("请先选择一个普通文件夹".into());
     }
     if folder_id(root).is_some() {
@@ -224,7 +239,7 @@ fn visit(
     let mut packages = 0;
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
-        Err(e) if top => return Err(e.to_string()),
+        Err(e) if !nested => return Err(e.to_string()),
         Err(e) => {
             eprintln!("跳过不可读目录 {} {e}", root.display());
             return Ok(());
@@ -288,7 +303,7 @@ fn visit(
     } else {
         for (path, dir) in children {
             if dir && depth > 1 {
-                visit(&path, depth - 1, false, items, budget)?;
+                visit_inner(&path, depth - 1, false, items, budget, true)?;
             } else if !dir
                 || folder_id(&path).is_some()
                 || fs::read_dir(&path).is_ok_and(|mut list| list.next().is_some())
@@ -443,9 +458,11 @@ fn nested_shops_keep_products_intact() {
 
 #[test]
 fn preview_files_do_not_trigger_bulk_import() {
-    let tmp=tempfile::tempdir().unwrap();
-    for name in ["BOOTH_202601_Dress.zip","preview.png","guide.pdf"] {fs::write(tmp.path().join(name),"").unwrap();}
+    let tmp = tempfile::tempdir().unwrap();
+    for name in ["BOOTH_202601_Dress.zip", "preview.png", "guide.pdf"] {
+        fs::write(tmp.path().join(name), "").unwrap();
+    }
     fs::create_dir(tmp.path().join("empty")).unwrap();
-    assert_eq!(split_dir(tmp.path(),3).unwrap().len(),1);
+    assert_eq!(split_dir(tmp.path(), 3).unwrap().len(), 1);
     assert!(collect(vec![tmp.path().to_owned()]).ids.is_empty());
 }

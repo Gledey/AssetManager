@@ -65,22 +65,29 @@ export function prepareMatcher(products: Product[]) {
     }
   });
   const positions = new Map(index.map((row, i) => [row.product.id, i]));
-  for (const {product, labels, variants} of index) {
-    for (const name of [...labels.map(l => l.name), ...variants]) {
-      for (const part of chunks(name)) {
-        const previous = owners.get(part);
-        owners.set(part, previous === undefined || previous === product.id ? product.id : "");
-      }
+  // Resolve ownership only for queried fragments using the existing postings.
+  function owner(part:string) {
+    const cached=owners.get(part);
+    if(cached!==undefined) return cached;
+    let hit="";
+    for(const i of postings.get(part.slice(0,3)) ?? []) {
+      const entry=index[i];
+      if(!entry.labels.some(l=>l.name.includes(part)) && ![...entry.variants].some(v=>v.includes(part))) continue;
+      if(hit) {hit="";break;}
+      hit=entry.product.id;
     }
+    owners.set(part,hit);
+    return hit;
   }
   return (clues: Clues, learned: [string, string][] = []) => {
     const query = clues.query?.trim().normalize("NFKC").toLowerCase();
     if (query) {
+      const normalized=normalize(query);
       const result: Candidate[] = [];
       for (const p of rows.values()) {
         const labels=[p.title,p.shop,...p.aliases].map(s=>s.normalize("NFKC").toLowerCase());
         const score=p.id===query ? 110 : labels.includes(query) ? 90 :
-          labels.some(s=>s.includes(query) || (normalize(query) && normalize(s).includes(normalize(query)))) ? 60 : 0;
+          labels.some(s=>s.includes(query) || (normalized && normalize(s).includes(normalized))) ? 60 : 0;
         if(score) result.push({...p,score,confident:false,reason:p.id===query?"商品编号":"关键词匹配"});
       }
       return result.sort((a,b)=>b.score-a.score).slice(0,10);
@@ -97,7 +104,7 @@ export function prepareMatcher(products: Product[]) {
     const partial = new Map<string, Set<string>>();
     for (const key of [...keys, ...variants]) {
       for (const part of chunks(key)) {
-        const id = owners.get(part);
+        const id = owner(part);
         if (!id) continue;
         if (!partial.has(id)) partial.set(id, new Set());
         partial.get(id)!.add(part);
@@ -117,12 +124,12 @@ export function prepareMatcher(products: Product[]) {
         score: known.has(id) ? 115 : direct.has(id) ? 105 : 61, reason: known.has(id) ? "本机确认过的名称" : direct.has(id) ? "商品链接或 ID" : "说明文档链接", confident: false });
     }
     const shortlist = new Set<number>();
-    for (const key of [...keys, ...variants]) {
-      for (const g of grams(key)) for (const i of postings.get(g) ?? []) shortlist.add(i);
-    }
     for (const id of [...known.keys(), ...direct, ...numbers, ...readme]) {
       const i = positions.get(id);
       if (i !== undefined) shortlist.add(i);
+    }
+    for (const key of [...keys, ...variants]) {
+      for (const g of grams(key)) for (const i of postings.get(g) ?? []) shortlist.add(i);
     }
     for (const i of shortlist) {
       const {product, labels, shop, variants: forms} = index[i];

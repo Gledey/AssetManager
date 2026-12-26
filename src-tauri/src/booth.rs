@@ -27,7 +27,7 @@ pub fn item_id(input: &str) -> Result<String> {
     );
     let parts: Vec<_> = url.path().trim_matches('/').split('/').collect();
     let id = match parts.as_slice() {
-        ["items", id] if host != "booth.pm" => *id,
+        ["items", id] => *id,
         [locale, "items", id]
             if !locale.is_empty()
                 && locale.chars().all(|c| c.is_ascii_alphabetic() || c == '-') =>
