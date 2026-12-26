@@ -13,6 +13,7 @@ export function useLibraryProducts(scan: Scan) {
   const { learned } = useBoothAlias(scan.library_root, "");
   const [matches, setMatches] = useState<Candidate[][]>();
   const [source,setSource] = useState("");
+  const evidence=useRef(new Map<string,Clues>());
   const skip=useRef(false);
   const [notice, setNotice] = useState("");
   const dirs = useMemo(()=>scan.untracked_dirs.filter(d => d.is_dir),[scan]);
@@ -41,6 +42,7 @@ export function useLibraryProducts(scan: Scan) {
         info.forEach(([c],j) => { groups[block[j]] = {...c,primary:dirs[block[j]].rel_path.split("/").at(-1)}; });
       }
       if (!current) return;
+      evidence.current=new Map(dirs.map((dir,i)=>[dir.rel_path,groups[i]]));
       const extra = await resolveFolderIds(resolverSource(saved), groups, products, () => current && !skip.current, setNotice);
       if (current) worker.postMessage({products:[...products,...extra],groups,learned});
     }
@@ -48,5 +50,5 @@ export function useLibraryProducts(scan: Scan) {
     return () => { current = false; worker.terminate(); };
   }, [scan,learned]);
   const plan=useMemo(()=>libraryPlan(dirs,matches??[],new Set(scan.assets.map(a=>itemId(a.url)).filter(Boolean))),[scan,dirs,matches]);
-  return {source, skip:()=>{skip.current=true; setNotice("已跳过核验");}, groups:plan, notice, loading:dirs.length > 0 && !matches};
+  return {source,evidence, skip:()=>{skip.current=true; setNotice("已跳过核验");}, groups:plan, notice, loading:dirs.length > 0 && !matches};
 }

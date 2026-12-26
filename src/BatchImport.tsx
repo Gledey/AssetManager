@@ -11,7 +11,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { fileClues, groupCandidates, productSets, type FileMatch } from "./productSets";
 import { resolveFolderIds } from "./resolveFolderIds";
 
+import {NameLookup} from "./NameLookup";
+import {rerank} from "./nameSearch";
+
 interface Row {
+  edited?:boolean;
   path: string;
   files: FileMatch[];
   matches: Candidate[];
@@ -49,6 +53,7 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
   const [expanded, setExpanded] = useState("");
   const [preferred, setPreferred] = useState(new Map<string, string>());
   const stop = useRef(false);
+  const evidence=useRef(new Map<string,Clues>());
   useEffect(() => {
     let current = true;
     const versions: string[] = [];
@@ -79,7 +84,9 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
         info.forEach(([clues, version], i) => {
           const path = block[i];
           versions.push(version);
-          groups.push(fileClues(path, addParentClue(clues, path, root), root));
+          const c=fileClues(path,addParentClue(clues,path,root),root);
+          evidence.current.set(path,c);
+          groups.push(c);
         });
         setMessage("已读取 " + groups.length + " / " + paths.length + " 项，正在匹配…");
       }
@@ -140,6 +147,17 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
   }
   return <Modal title="批量识别商品" busy={busy} close={finish}>
     <div className="batch-import space-y-3">
+      <NameLookup paths={unresolved.filter(r=>!r.choice&&!r.edited).map(r=>r.path)} busy={busy} apply={data=>{
+        if(busy)return;
+        setRows(old=>old.map(row=>{
+          if(row.result || row.choice || row.edited || known.has(row.matches[0]?.id)) return row;
+          const matches=rerank(row.path,row.matches,data,evidence.current.get(row.path));
+          if(matches===row.matches)return row;
+          const top=matches[0];
+          const files=row.files.map(f=>({...f,matches:rerank(f.path,f.matches,data,evidence.current.get(f.path))}));
+          return {...row,files,matches,choice:top?.confident&&!known.has(top.id)?top.id:""};
+        }));
+      }}/>
       <p className="note">选中同一商品的多份文件会一起入库，保留全部源文件。分类按{category === undefined ? "各商品推荐" : category || "根目录"}保存。</p>
       <div className="flex flex-wrap gap-3">
         <strong>{paths.length} 项 → {rows.length} 组 · 已选 {groups.length} 件 · 成功 {completed.length} 组 · 待核对 {unresolved.length} 组</strong>
@@ -153,7 +171,7 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
           }));
         }}>选中高置信项（跳过库内已有）</button>
         <button type="button" disabled={busy || !pending.length} className="text-link"
-          onClick={() => setRows(rows.map(row => row.result ? row : { ...row, choice: "", error: undefined }))}>清空选择</button>
+          onClick={() => setRows(rows.map(row => row.result ? row : { ...row, choice: "", edited:true, error: undefined }))}>清空选择</button>
       </div>
       <small role="status" className="break-all">{message}</small>
       {lookup && <p className="note">{lookup} {!rows.length && <button className="text-link" type="button"
@@ -195,7 +213,7 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
           </>}
           {!many && row.files[0].version && <small>本地版本 · {row.files[0].version}</small>}
           {row.result ? <small className="break-all">已导入 · {row.result}</small> : <>
-            <select aria-label={leaf(row.path)} value={row.choice} onChange={e => patch(row.path, { choice: e.target.value, error: undefined })}>
+            <select aria-label={leaf(row.path)} value={row.choice} onChange={e => patch(row.path, { choice: e.target.value, edited:true, error: undefined })}>
               <option value="">{row.matches.length ? "跳过 · 候选 " + productLabel(row.matches[0]) : "跳过 · 未找到匹配"}</option>
               {row.matches.map(p => <option key={p.id} value={p.id}>
                 {p.confident && "推荐 · "}{productLabel(p)} · {p.reason}
