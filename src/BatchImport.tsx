@@ -9,6 +9,7 @@ import { addParentClue } from "./folderClues";
 import { groupVersions } from "./versionGroups";
 import { invoke } from "@tauri-apps/api/core";
 import { fileClues, productSets, type FileMatch } from "./productSets";
+import { resolveFolderIds } from "./resolveFolderIds";
 
 interface Row {
   path: string;
@@ -40,6 +41,8 @@ function productLabel(p: Candidate) {
 export function BatchImport({ paths, root, assets, learned, category, back, done }: Props) {
   const [rows, setRows] = useState<Row[]>([]);
   const [message, setMessage] = useState("正在读取本机线索…");
+  const [lookup, setLookup] = useState("");
+  const skip = useRef(false);
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState(false);
   const [page, setPage] = useState(0);
@@ -79,7 +82,11 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
         });
         setMessage("已读取 " + groups.length + " / " + paths.length + " 项，正在匹配…");
       }
-      if (current) worker.postMessage({ products, groups, learned });
+      if (current) {
+        const extra = await resolveFolderIds(saved?.source, groups, products,
+          () => current && !skip.current, setLookup);
+        if (current) worker.postMessage({ products: [...products,...extra], groups, learned });
+      }
     }
     run().catch(e => { if (current) setMessage(String(e)); });
     return () => { current = false; worker.terminate(); };
@@ -147,6 +154,8 @@ export function BatchImport({ paths, root, assets, learned, category, back, done
           onClick={() => setRows(rows.map(row => row.result ? row : { ...row, choice: "", error: undefined }))}>清空选择</button>
       </div>
       <small role="status" className="break-all">{message}</small>
+      {lookup && <p className="note">{lookup} {!rows.length && <button className="text-link" type="button"
+        onClick={() => {skip.current=true;}}>不等核验，先看本地结果</button>}</p>}
       {groups.length > ready.length && <p role="alert">有 {groups.length-ready.length} 件存在重名，导入时会跳过，可在待核对中处理。</p>}
       {lastPage > 0 && <div className="flex gap-3">
         <button type="button" disabled={!currentPage} onClick={() => setPage(currentPage-1)}>上一页</button>

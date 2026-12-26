@@ -4,6 +4,7 @@ import { itemId } from "./useBoothPreview";
 import { loadCatalog } from "./catalogStore";
 import type { Candidate, Clues } from "./boothMatch";
 import type { Product } from "./boothCatalog";
+import { resolveFolderIds } from "./resolveFolderIds";
 
 interface Props {
   assets: Asset[];
@@ -32,6 +33,7 @@ export function BoothSuggestions({ auto, assets, sources, existing, url, select,
   const [results, setResults] = useState<Candidate[]>();
   const [catalog, setCatalog] = useState<Product[]>();
   const [notice, setNotice] = useState("");
+  const [source, setSource] = useState("");
   const selected = itemId(url);
   const duplicate = useMemo(() => selected && assets.find(a => itemId(a.url) === selected), [selected, assets]);
   const products = useMemo(() => mergeProducts(assets, catalog ?? []), [assets, catalog]);
@@ -40,6 +42,7 @@ export function BoothSuggestions({ auto, assets, sources, existing, url, select,
     let current = true;
     loadCatalog().then(saved => {
       if (!current) return;
+      setSource(saved.source);
       setCatalog(Object.values(saved.parts).flat());
     }).catch(() => { if (current) { setCatalog([]); setNotice("目录缓存不可用，仍可检索当前库"); } });
     return () => { current = false; };
@@ -59,8 +62,11 @@ export function BoothSuggestions({ auto, assets, sources, existing, url, select,
     setResults(undefined);
     if (!catalog || !clues || url.trim()) return;
     let worker: Worker | undefined;
-    const timer = setTimeout(() => {
+    let current = true;
+    const timer = setTimeout(async () => {
       try {
+        const extra = !query.trim() ? await resolveFolderIds(source, [clues], products, () => current, setNotice) : [];
+        if (!current) return;
         worker = new Worker(new URL("./boothWorker.ts", import.meta.url), { type: "module" });
         worker.onmessage = e => {
           setResults(e.data);
@@ -70,11 +76,11 @@ export function BoothSuggestions({ auto, assets, sources, existing, url, select,
         };
         worker.onerror = () => { setResults([]); worker?.terminate(); };
         const text = query.trim();
-        worker.postMessage({ products, learned, clues: text ? { names: [text], ids: [] } : clues });
+        worker.postMessage({ products: [...products,...extra], learned, clues: text ? { names: [text], ids: [] } : clues });
       } catch { setResults([]); worker?.terminate(); }
     }, 180);
-    return () => { clearTimeout(timer); worker?.terminate(); };
-  }, [products, query, clues, learned, url, catalog, auto]);
+    return () => { current = false; clearTimeout(timer); worker?.terminate(); };
+  }, [products, query, clues, learned, url, catalog, auto, source]);
 
   if (url.trim()) return duplicate
     ? <p className="note break-all">库中已有该商品 · {duplicate.rel_path}，仍可另存版本。</p> : null;

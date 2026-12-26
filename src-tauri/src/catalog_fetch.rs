@@ -85,6 +85,47 @@ pub fn save_catalog_token(url: String, token: String) -> Result<(), String> {
     vault::save(&scope(&address(&url).ok_or("无效的目录地址")?), token)
 }
 #[tauri::command]
+pub async fn resolve_catalog_ids(
+    url: String,
+    ids: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    if ids.is_empty()
+        || ids.len() > 250
+        || ids.iter().any(|id| {
+            !(5..=9).contains(&id.len())
+                || id.starts_with('0')
+                || !id.bytes().all(|b| b.is_ascii_digit())
+        })
+    {
+        return Err("请提供有效的商品编号".into());
+    }
+    let manifest = address(&url).ok_or("无效目录")?;
+    if manifest.as_str() != "https://moliyue.xyz/assetmanager/catalog/manifest.json" {
+        return Err("该目录未启用编号核验".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let token = vault::read(&scope(&manifest))?.ok_or("请先在设置中同步商品数据库")?;
+        let client = Client::builder()
+            .redirect(Policy::none())
+            .timeout(Duration::from_secs(45))
+            .build()
+            .map_err(|_| "无法初始化网络")?;
+        let response = client
+            .post(manifest.join("resolve").unwrap())
+            .bearer_auth(token)
+            .json(&ids)
+            .send()
+            .map_err(|_| "编号核验服务不可用")?;
+        if !response.status().is_success() {
+            return Err(format!("编号核验失败 {}", response.status()));
+        }
+        serde_json::from_reader(response.take(1024 * 1024)).map_err(|_| "无效核验结果".into())
+    })
+    .await
+    .map_err(|_| "核验任务失败")?
+}
+
+#[tauri::command]
 pub async fn fetch_catalog_part(
     url: String,
     token: Option<String>,
