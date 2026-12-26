@@ -5,6 +5,7 @@ import { mergeProducts } from "./BoothSuggestions";
 import { loadCatalog } from "./catalogStore";
 import { itemId } from "./useBoothPreview";
 import type { Candidate, Clues } from "./boothMatch";
+import { addParentClue } from "./folderClues";
 
 interface Row {
   path: string;
@@ -16,6 +17,7 @@ interface Row {
 }
 interface Props {
   paths: string[];
+  root?: string;
   assets: Asset[];
   learned: [string, string][];
   category?: string;
@@ -27,7 +29,7 @@ function selected(row: Row) {
   return row.choice === "manual" ? itemId(row.link || "") : row.choice;
 }
 
-export function BatchImport({ paths, assets, learned, category, back, done }: Props) {
+export function BatchImport({ paths, root, assets, learned, category, back, done }: Props) {
   const [rows, setRows] = useState<Row[]>([]);
   const [message, setMessage] = useState("正在读取本机线索…");
   const [busy, setBusy] = useState(false);
@@ -48,13 +50,14 @@ export function BatchImport({ paths, assets, learned, category, back, done }: Pr
       const groups: Clues[] = [];
       for (const path of paths) {
         if (!current) return;
-        groups.push(await api.clues([path]).catch(() => ({ names: [leaf(path)], ids: [] })));
+        const clues = await api.clues([path]).catch(() => ({ names: [leaf(path)], ids: [] }));
+        groups.push(addParentClue(clues, path, root));
       }
       if (current) worker.postMessage({ products, groups, learned });
     }
     run().catch(e => { if (current) setMessage(String(e)); });
     return () => { current = false; worker.terminate(); };
-  }, [assets, learned, paths]);
+  }, [assets, learned, paths, root]);
 
   const completed = rows.filter(row => row.result);
   const pending = rows.filter(row => !row.result && selected(row));
@@ -109,7 +112,8 @@ export function BatchImport({ paths, assets, learned, category, back, done }: Pr
       <small role="status" className="break-all">{message}</small>
       <fieldset disabled={busy} className="space-y-3 max-h-[48vh] overflow-auto">
         {rows.map(row => <div className="field" key={row.path}>
-          <strong className="truncate" title={row.path}>{leaf(row.path)}</strong>
+          <strong className="break-all" title={row.path}>{root && row.path.startsWith(root)
+            ? row.path.slice(root.length).replace(/^[\\/]+/, "") : row.path}</strong>
           {row.result ? <small className="break-all">已导入 · {row.result}</small> : <>
             <select aria-label={leaf(row.path)} value={row.choice} onChange={e => patch(row.path, { choice: e.target.value, error: undefined })}>
               <option value="">{row.matches.length ? `跳过 · 候选 ${row.matches[0].title} #${row.matches[0].id}` : "跳过 · 未找到匹配"}</option>

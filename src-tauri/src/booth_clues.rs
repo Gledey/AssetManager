@@ -105,7 +105,26 @@ fn extracts_booth_links_and_labeled_ids_only() {
     assert_eq!(clues.names.len(), 4);
 }
 
-fn split_dir(root: &Path) -> Result<Vec<PathBuf>, String> {
+fn split_dir(root: &Path, depth: u8) -> Result<Vec<PathBuf>, String> {
+    if !(1..=5).contains(&depth) {
+        return Err("请选择 1 至 5 层".into());
+    }
+    let mut items = Vec::new();
+    visit(root, depth, true, &mut items, &mut 20000)?;
+    items.sort();
+    if items.is_empty() {
+        return Err("没有找到子文件夹、压缩包或模型文件".into());
+    }
+    Ok(items)
+}
+
+fn visit(
+    root: &Path,
+    depth: u8,
+    top: bool,
+    items: &mut Vec<PathBuf>,
+    budget: &mut usize,
+) -> Result<(), String> {
     if !root.is_absolute()
         || !root
             .symlink_metadata()
@@ -113,8 +132,10 @@ fn split_dir(root: &Path) -> Result<Vec<PathBuf>, String> {
     {
         return Err("请先选择一个普通文件夹".into());
     }
-    let mut items = Vec::new();
+    let mut children = Vec::new();
+    let mut boundary = false;
     for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
+        *budget = budget.checked_sub(1).ok_or("超过两万条，请选择更小范围")?;
         let path = entry.map_err(|e| e.to_string())?.path();
         let meta = path.symlink_metadata().map_err(|e| e.to_string())?;
         let name = path.file_name().unwrap().to_string_lossy();
@@ -126,6 +147,20 @@ fn split_dir(root: &Path) -> Result<Vec<PathBuf>, String> {
             .unwrap_or_default()
             .to_string_lossy()
             .to_ascii_lowercase();
+        let lower = name.to_lowercase();
+        boundary |= if meta.is_dir() {
+            matches!(
+                lower.as_str(),
+                "assets" | "textures" | "texture" | "materials" | "prefabs" | "贴图" | "テクスチャ"
+            )
+        } else {
+            matches!(
+                ext.as_str(),
+                "unitypackage" | "fbx" | "vrm" | "blend" | "prefab" | "psd" | "url"
+            ) || lower.starts_with("readme")
+                || lower == "_meta.toml"
+                || lower.contains("利用規約")
+        };
         if meta.is_dir()
             || (meta.is_file()
                 && matches!(
@@ -133,22 +168,29 @@ fn split_dir(root: &Path) -> Result<Vec<PathBuf>, String> {
                     "zip" | "7z" | "rar" | "unitypackage" | "fbx" | "vrm" | "blend"
                 ))
         {
-            items.push(path);
+            children.push((path, meta.is_dir()));
+        }
+    }
+    if !top && (boundary || children.is_empty()) {
+        items.push(root.to_owned());
+    } else {
+        for (path, dir) in children {
+            if dir && depth > 1 {
+                visit(&path, depth - 1, false, items, budget)?;
+            } else {
+                items.push(path);
+            }
             if items.len() > 500 {
                 return Err("超过 500 项，请分批选择子项".into());
             }
         }
     }
-    items.sort();
-    if items.is_empty() {
-        return Err("没有找到子文件夹、压缩包或模型文件".into());
-    }
-    Ok(items)
+    Ok(())
 }
 
 #[tauri::command]
-pub async fn split_booth_folder(root: PathBuf) -> Result<Vec<PathBuf>, String> {
-    tauri::async_runtime::spawn_blocking(move || split_dir(&root))
+pub async fn split_booth_folder(root: PathBuf, depth: u8) -> Result<Vec<PathBuf>, String> {
+    tauri::async_runtime::spawn_blocking(move || split_dir(&root, depth))
         .await
         .map_err(|_| "无法列出子项")?
 }
@@ -168,9 +210,36 @@ fn split_only_product_level() {
         fs::write(root.join(file), "").unwrap();
     }
     assert_eq!(
-        split_dir(root).unwrap(),
+        split_dir(root, 1).unwrap(),
         ["item", "model.ZIP", "sample.unitypackage"].map(|p| root.join(p))
     );
-    assert!(split_dir(&root.join("model.ZIP")).is_err());
-    assert!(split_dir(Path::new("relative")).is_err());
+    assert!(split_dir(&root.join("model.ZIP"), 1).is_err());
+    assert!(split_dir(Path::new("relative"), 1).is_err());
+}
+
+#[test]
+fn nested_shops_keep_products_intact() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for dir in ["shop/A/Textures", "shop/B", "shop/sub", ".hidden/nested"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    for file in [
+        "shop/A/extra.zip",
+        "shop/B/base.unitypackage",
+        "shop/B/model.fbx",
+        "shop/sub/C.zip",
+    ] {
+        fs::write(root.join(file), "").unwrap();
+    }
+    assert_eq!(split_dir(root, 1).unwrap(), [root.join("shop")]);
+    assert_eq!(
+        split_dir(root, 5).unwrap(),
+        ["shop/A", "shop/B", "shop/sub/C.zip"].map(|s| root.join(s))
+    );
+    assert!(split_dir(root, 6).is_err());
+    assert!(split_dir(root, 0).is_err());
+    assert!(visit(root, 5, true, &mut vec![], &mut 1).is_err());
+    let mut full = vec![root.to_owned(); 500];
+    assert!(visit(root, 1, true, &mut full, &mut 20000).is_err());
 }

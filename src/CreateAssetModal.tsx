@@ -31,6 +31,7 @@ const recommended = (preview: BoothPreview) => preview.existing_category ?? prev
 export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir, deleteSourceDefault, paths, initial, sources, dragging, changeSources, close, done }: Props) {
   const alias = useBoothAlias(libraryRoot, leaf(existing ?? (sources.length === 1 ? sources[0] : "")));
   const [batch, setBatch] = useState<string[]>();
+  const [depth, setDepth] = useState(1);
   const [mode, setMode] = useState("数据库识别");
   const database = mode === "数据库识别";
   const booth = mode !== "本地录入";
@@ -135,7 +136,7 @@ export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir,
   const failure = error || (booth && state.status === "error" ? state.message : "");
   const summary = preview && [preview.name, preview.author, preview.tags.length ? preview.tags.length + " 个标签" : ""]
     .filter(Boolean).join(" · ");
-  if (batch) return <BatchImport paths={batch} assets={assets} learned={alias.learned} category={chosen}
+  if (batch) return <BatchImport paths={batch} root={sources.length === 1 ? sources[0] : undefined} assets={assets} learned={alias.learned} category={chosen}
     back={() => setBatch(undefined)} done={done} />;
   return <Modal title={existing ? "原地纳管资源" : booth ? "Booth 导入" : "新建资源"} close={close} busy={busy}>
     <form onSubmit={e => { e.preventDefault(); submit(e.currentTarget); }}>
@@ -196,12 +197,18 @@ export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir,
               <button className="text-link" type="button" onClick={() => add(true)}><FolderOpen />浏览文件夹</button>
             </div>
           </div>}
+          {!existing && database && sources.length === 1 && <label className="field mt-2">下载总目录拆分深度
+            <select className="scan-depth" value={depth} onChange={e => setDepth(Number(e.target.value))}>
+              {[1,2,3,4,5].map(n => <option key={n} value={n}>{n === 1 ? "只拆第一层" : "最多 " + n + " 层"}</option>)}
+            </select>
+            {depth > 1 && <small>子目录包含模型、贴图目录或 README 时会提前停止。请在预览中核对拆分结果。</small>}
+          </label>}
           {!existing && database && sources.length > 0 && <button className="outline-btn mt-2" type="button" onClick={() => attempt(async () => {
             if (sources.length > 500) throw Error("请每批选择不超过 500 项");
             const paths = sources.length === 1
-              ? await invoke<string[]>("split_booth_folder", { root: sources[0] }) : sources;
+              ? await invoke<string[]>("split_booth_folder", { root: sources[0], depth }) : sources;
             setBatch(paths);
-          })}>{sources.length === 1 ? "按文件夹第一层拆分识别" : "分别识别这 " + sources.length + " 项"}</button>}
+          })}>{sources.length === 1 ? "预览文件夹拆分与识别" : "分别识别这 " + sources.length + " 项"}</button>}
           {!existing && <label className="delete-sources"><input type="checkbox" checked={deleteSources}
             onChange={e => setDeleteSources(e.target.checked)} />导入后删除源资源（移入回收站）</label>}
           <div className="max-h-36 overflow-auto">
