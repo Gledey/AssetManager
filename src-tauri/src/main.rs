@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod booth;
+mod booth_clues;
+mod catalog_fetch;
 #[cfg(windows)]
 mod folder_cover;
 mod index_store;
@@ -20,6 +22,21 @@ use tauri::{AppHandle, Manager, State};
 
 type Backend<'a> = State<'a, Mutex<Store>>;
 type Reply<T> = Result<T, String>;
+
+#[tauri::command]
+async fn booth_clues(
+    state: Backend<'_>,
+    sources: Vec<String>,
+    existing: Option<String>,
+) -> Reply<booth_clues::Clues> {
+    let paths = match existing {
+        Some(rel) => vec![run(state, |s| s.library()?.pending(&rel))?],
+        None => sources.into_iter().map(Into::into).collect(),
+    };
+    tauri::async_runtime::spawn_blocking(move || booth_clues::collect(paths))
+        .await
+        .map_err(|e| e.to_string())
+}
 
 fn run<T>(state: Backend<'_>, f: impl FnOnce(&Store) -> Result<T>) -> Reply<T> {
     let store = state.lock().map_err(|_| "资源库状态异常，请重启")?;
@@ -222,6 +239,11 @@ fn main() {
             fetch_booth_preview,
             import_booth,
             detect_version,
+            booth_clues,
+            booth_clues::split_booth_folder,
+            catalog_fetch::fetch_catalog_part,
+            catalog_fetch::catalog_has_token,
+            catalog_fetch::save_catalog_token,
             get_library_root,
             set_library_root,
             scan_library,

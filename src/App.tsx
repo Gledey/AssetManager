@@ -1,4 +1,6 @@
+import { CatalogSettings } from "./CatalogSettings";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { monitorCatalog } from "./catalogStore";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ArrowDown, ArrowUp, FolderOpen, FolderInput, Layers, Monitor, Moon, Plus, RefreshCw, Search, Settings, Sun, X } from "lucide-react";
 import { api, categories, parent, type Asset, type Detail, type Scan } from "./api";
@@ -49,6 +51,7 @@ function ThemeButton({ mode, change }: { mode: Theme; change: (next: Theme) => v
 }
 
 export default function App() {
+  useEffect(monitorCatalog, []);
   const [theme, setTheme] = useState<Theme>(() => {
     const stored = localStorage.getItem("theme");
     return stored === "light" || stored === "dark" ? stored : "system";
@@ -250,6 +253,7 @@ export default function App() {
               })}>清除忽略列表</button>
             </div>
           </section>
+          <CatalogSettings />
           <section className="part">
             <h3>主题模式</h3>
             <div className="theme-modes" role="group" aria-label="主题模式">
@@ -299,6 +303,7 @@ export default function App() {
           <footer><button className="primary" onClick={() => setWarning("")}>知道了</button></footer>
         </Modal>}
         {popup?.kind === "asset" && <CreateAssetModal deleteSourceDefault={deleteSourceDefault}
+          assets={scan.assets} libraryRoot={scan.library_root}
           existingIsDir={popup.existing ? scan.untracked_dirs.find(d => d.rel_path === popup.existing)?.is_dir ?? true : undefined}
           existing={popup.existing} paths={paths}
           sources={popup.sources} dragging={destination === "create" && dropCount !== null}
