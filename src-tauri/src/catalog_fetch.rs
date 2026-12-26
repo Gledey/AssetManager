@@ -182,6 +182,7 @@ pub async fn resolve_catalog_ids(
 
 #[tauri::command]
 pub async fn fetch_catalog_part(
+    validator: Option<String>,
     url: String,
     token: Option<String>,
 ) -> Result<tauri::ipc::Response, String> {
@@ -194,8 +195,17 @@ pub async fn fetch_catalog_part(
         };
         let manifest = address.path().ends_with("/manifest.json");
         let mut request = client.get(address).header("Cache-Control", "no-cache");
+        let conditional = manifest && validator.is_some();
         if manifest {
+            if let Some(tag) = validator {
+                if tag.len() != 64 || !tag.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err("目录摘要无效".into());
+                }
+                request = request.header("If-None-Match", format!(r#""{tag}""#));
+            }
             request = request.header("Accept", "application/vnd.assetmanager.catalog.v2+json");
+        } else {
+            request = request.header("Accept-Encoding", "gzip");
         }
         if let Some(value) = token {
             request = request.bearer_auth(value);
@@ -211,6 +221,9 @@ pub async fn fetch_catalog_part(
                 }
             }
         })?;
+        if conditional && response.status().as_u16() == 304 {
+            return Ok(tauri::ipc::Response::new(Vec::<u8>::new()));
+        }
         if matches!(response.status().as_u16(), 401 | 403) {
             return Err("目录拒绝访问，请在设置中检查 Token".into());
         }
@@ -219,10 +232,22 @@ pub async fn fetch_catalog_part(
         }
         const MAX: u64 = 4 * 1024 * 1024;
         let mut data = Vec::new();
-        response
+        let reader: Box<dyn Read> = match response
+            .headers()
+            .get("Content-Encoding")
+            .and_then(|h| h.to_str().ok())
+        {
+            Some("gzip") => Box::new(flate2::read::GzDecoder::new(response)),
+            Some("identity") | None => Box::new(response),
+            _ => return Err("不支持的目录压缩格式".into()),
+        };
+        reader
             .take(MAX + 1)
             .read_to_end(&mut data)
             .map_err(|_| "目录读取失败")?;
+        if data.is_empty() {
+            return Err("空目录响应".into());
+        }
         if data.len() as u64 > MAX {
             return Err("目录分片过大".into());
         }
@@ -266,7 +291,7 @@ fn scoped_to_catalog_directory() {
 fn authenticated_catalog_smoke_test() {
     let url = std::env::var("ASSET_CATALOG_TEST_URL").expect("set ASSET_CATALOG_TEST_URL");
     assert!(catalog_has_token(url.clone()).unwrap());
-    tauri::async_runtime::block_on(fetch_catalog_part(url, None))
+    tauri::async_runtime::block_on(fetch_catalog_part(None, url, None))
         .map(|_| ())
         .unwrap();
 }

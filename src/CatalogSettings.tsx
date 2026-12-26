@@ -52,7 +52,8 @@ export function CatalogSettings() {
         if (auto === url) { setAutomaticSource(""); setAuto(""); }
         setStatus("已移除 Token，保留本地缓存");
       } else {
-        const data = await syncCatalog(url, false, token.trim());
+        const data = await syncCatalog(url, false, token.trim(), (done,total,bytes)=>
+          setStatus("已校验 "+done+" / "+total+" 层 · 新增 "+(bytes/1024).toFixed(1)+" KiB"));
         show(data);
         if (token.trim()) setSaved(true);
         if (auto && auto !== url) { setAutomaticSource(""); setAuto(""); }

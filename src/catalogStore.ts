@@ -1,9 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
-import { updateCatalog, type Catalog, type Transfer } from "./boothCatalog.ts";
+import { updateCatalog, type Catalog, type Product, type Transfer } from "./boothCatalog.ts";
 
-interface Snapshot { source: string; parts: Catalog; checked?: number; transfer?: Transfer }
+interface Snapshot { manifest?:ArrayBuffer; source: string; parts: Catalog; checked?: number; transfer?: Transfer }
 
-function snapshot(write?: Snapshot): Promise<Snapshot> {
+function snapshot(write?:Snapshot): Promise<Snapshot> {
+  return record<Snapshot>("active",write).then(data=>data??{source:"",parts:{}});
+}
+
+function record<T>(key:string,write?:T): Promise<T|undefined> {
   return new Promise((resolve, reject) => {
     const open = indexedDB.open("booth-catalog", 1);
     open.onupgradeneeded = () => open.result.createObjectStore("catalog");
@@ -16,10 +20,12 @@ function snapshot(write?: Snapshot): Promise<Snapshot> {
       try {
         const tx = db.transaction("catalog", write ? "readwrite" : "readonly");
         const store = tx.objectStore("catalog");
-        const request = write ? store.put(write, "active") : store.get("active");
+        // Publish the new snapshot and retire staging entries in one transaction.
+        if (write && key==="active") store.clear();
+        const request = write ? store.put(write,key) : store.get(key);
         tx.oncomplete = () => {
           db.close();
-          resolve(write ?? request.result ?? { source: "", parts: {} });
+          resolve(write ?? request.result);
         };
         tx.onerror = tx.onabort = () => { db.close(); reject(tx.error ?? Error("目录缓存事务失败")); };
       } catch (e) {db.close();reject(e);}
@@ -59,19 +65,28 @@ export function resolverSource(data?: Snapshot | null) {
   return data?.transfer?.resolve && localStorage.getItem("booth-resolver") === data.source ? data.source : "";
 }
 
-export function syncCatalog(source: string, automatic = false, token = "") {
+export function syncCatalog(source: string, automatic = false, token = "", progress?:(done:number,total:number,bytes:number)=>void) {
   const task = queue.then(async () => {
     const current = await loadCatalog();
     if (automatic && (automaticSource() !== source || source !== current.source ||
       Date.now() - (current.checked ?? 0) < 86400000)) return current;
     let transfer: Transfer | undefined;
-    const parts = await updateCatalog(source, source === current.source ? current.parts : {}, async address => {
-      const bytes = await invoke<ArrayBuffer>("fetch_catalog_part", { url: String(address), token: token || null });
-      return new Response(bytes);
-    }, stats => { transfer = stats; });
+    const staging={
+      manifest:source===current.source ? current.manifest : undefined,
+      load:(hash:string)=>record<Product[]>(source+"#"+hash),
+      save:async(hash:string,rows:Product[])=>{ await record(source+"#"+hash,rows); },
+      progress
+    };
+    const parts = await updateCatalog(source, source === current.source ? current.parts : {}, async (address,options) => {
+      const tag=new Headers(options?.headers).get("If-None-Match");
+      const bytes = await invoke<ArrayBuffer>("fetch_catalog_part", {
+        url: String(address), token: token || null,validator:tag?.slice(1,-1)??null
+      });
+      return tag && !bytes.byteLength ? new Response(null,{status:304}) : new Response(bytes);
+    }, stats => { transfer = stats; },staging);
     if (automatic && automaticSource() !== source) return current;
     if (token) await invoke('save_catalog_token', { url: source, token });
-    const data=await snapshot({ source, parts, transfer, checked: Date.now() });
+    const data=await snapshot({ source, parts, manifest:staging.manifest, transfer, checked: Date.now() });
     localStorage.removeItem("booth-resolved-cache");
     if (!transfer?.detail || source!==current.source) localStorage.removeItem("booth-detail");
     if (!transfer?.resolve || source!==current.source) localStorage.removeItem("booth-resolver");

@@ -82,3 +82,47 @@ test("v2 pulls only missing layers, verifies cache and never eagerly downloads d
   layers.shift();
   assert.equal(Object.keys(await updateCatalog(src,fixed,request)).length,1);
 });
+
+
+test("bounded downloads resume from verified staging and revalidate 304 snapshots",async()=>{
+  const {catalogMedia,layerMedia}=await import("../src/boothCatalog.ts");
+  const {createHash}=await import("node:crypto");
+  const digest=data=>createHash("sha256").update(data).digest("hex");
+  const source="https://example.com/manifest.json";
+  const blobs=new Map(), staged=new Map();
+  const layers=Array.from({length:10},(_,i)=>{
+    const raw=JSON.stringify([{id:String(i+1),title:"test",shop:"shop",aliases:[]}]);
+    const hash=digest(raw);
+    blobs.set("/"+hash+".json",raw);
+    return {digest:"sha256:"+hash,mediaType:layerMedia,count:1,size:raw.length};
+  });
+  const manifest=JSON.stringify({version:2,count:10,mediaType:catalogMedia,layers,capabilities:{detail:"resolve"}});
+  let fail=true,requests=0,active=0,peak=0,stats;
+  const request=async(url,options)=>{
+    if(url.href===source){
+      const tag=options.headers["If-None-Match"];
+      if(tag){assert.equal(tag,'"'+digest(manifest)+'"');return new Response(null,{status:304});}
+      return new Response(manifest);
+    }
+    requests++;
+    peak=Math.max(peak,++active);
+    await new Promise(resolve=>setTimeout(resolve,5));
+    active--;
+    if(fail && url.pathname.includes(layers.at(-1).digest.slice(7))) throw Error("interrupted");
+    return new Response(blobs.get(url.pathname));
+  };
+  const cache={load:async key=>staged.get(key),save:async(key,rows)=>staged.set(key,rows)};
+  await assert.rejects(updateCatalog(source,{},request,undefined,cache),/interrupted/);
+  assert.equal(peak,4); assert.equal(active,0); assert.equal(cache.manifest,undefined);
+  assert.equal(staged.size,9);
+  fail=false;requests=0;
+  staged.values().next().value[0].title="changed";
+  const parts=await updateCatalog(source,{},request,s=>stats=s,cache);
+  assert.equal(requests,2);assert.equal(stats.detail,true);assert.ok(cache.manifest);
+  staged.clear();
+  assert.deepEqual(await updateCatalog(source,parts,request,s=>stats=s,cache),parts);
+  assert.equal(stats.reused,10);assert.equal(requests,2);
+  delete parts[Object.keys(parts)[0]];
+  await updateCatalog(source,parts,request,s=>stats=s,cache);
+  assert.equal(stats.downloaded,1);assert.equal(requests,3);
+});
