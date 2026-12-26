@@ -1,18 +1,40 @@
 use crate::{
-    booth_clues,
+    booth, booth_clues,
     index_store::{link, Library},
     metadata::{self, UpdateAssetInput, MARKER},
     version,
 };
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use std::{collections::HashSet, fs, path::Path};
 
 #[derive(serde::Deserialize)]
 pub struct Row {
     pub path: String,
     pub id: String,
-    pub title: String,
-    pub shop: String,
+}
+
+// Retry a transient transport or server failure once. Never retry rate limits.
+pub fn request<T>(mut send: impl FnMut() -> Result<T>) -> Result<T> {
+    match send() {
+        Err(e)
+            if e.downcast_ref::<reqwest::Error>().is_some_and(|err| {
+                err.is_connect()
+                    || err.is_timeout()
+                    || err.is_body()
+                    || err.status().is_some_and(|status| status.is_server_error())
+            }) =>
+        {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            send()
+        }
+        result => result,
+    }
+}
+
+fn rate_limited(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<reqwest::Error>()
+        .and_then(|err| err.status())
+        == Some(reqwest::StatusCode::TOO_MANY_REQUESTS)
 }
 
 fn check_contents(dir: &Path, numbered: bool) -> Result<()> {
@@ -32,9 +54,41 @@ fn check_contents(dir: &Path, numbered: bool) -> Result<()> {
     Ok(())
 }
 
-// Revalidate under the store lock. No source copying, renaming or deletion.
-// Each marker commits independently, so a refresh recovers interrupted batches.
-pub fn apply(lib: &mut Library, root: &str, rows: Vec<Row>) -> Result<Vec<String>> {
+fn validate(lib: &mut Library, row: &Row) -> Result<std::path::PathBuf> {
+    let dir = lib.pending(&row.path)?;
+    ensure!(dir.is_dir(), "只支持原地纳管目录");
+    let prefix = booth_clues::folder_id(&dir);
+    ensure!(
+        prefix.as_ref().is_none_or(|id| id == &row.id),
+        "编号与目录不一致"
+    );
+    ensure!(
+        !row.id.is_empty()
+            && row.id.len() <= 19
+            && row.id.bytes().all(|c| c.is_ascii_digit())
+            && !row.id.starts_with('0'),
+        "商品编号无效"
+    );
+    ensure!(
+        !lib.index
+            .ignored
+            .iter()
+            .any(|p| p.starts_with(&format!("{}/", row.path))),
+        "包含已忽略项"
+    );
+    check_contents(&dir, prefix.is_some())?;
+    Ok(dir)
+}
+
+// Load once per ID. Keep the temporary image alive until all versions have committed.
+pub fn apply(
+    lib: &mut Library,
+    root: &str,
+    rows: Vec<Row>,
+    mut load: impl FnMut(&str) -> Result<booth::Product>,
+    mut image: impl FnMut(&str, &Path) -> Result<tempfile::NamedTempFile>,
+    mut progress: impl FnMut(usize, usize, &str) -> Result<()>,
+) -> Result<Vec<String>> {
     ensure!(root == lib.index.library_root, "资源库已切换，请刷新");
     ensure!(!rows.is_empty() && rows.len() <= 10000, "批量纳管数量无效");
     let scan = lib.scan()?;
@@ -45,49 +99,76 @@ pub fn apply(lib: &mut Library, root: &str, rows: Vec<Row>) -> Result<Vec<String
         .map(|d| d.rel_path.as_str())
         .collect();
     let mut failures = vec![];
+    let mut groups = std::collections::BTreeMap::<String, Vec<Row>>::new();
     for row in rows {
-        let result = (|| -> Result<()> {
-            ensure!(
-                pending.remove(row.path.as_str()),
-                "已纳管、已忽略或目录已变化，请刷新"
-            );
-            let dir = lib.pending(&row.path)?;
-            ensure!(dir.is_dir(), "只支持原地纳管目录");
-            ensure!(
-                !lib.index
-                    .ignored
-                    .iter()
-                    .any(|p| p.starts_with(&format!("{}/", row.path))),
-                "包含已忽略项"
-            );
-            let prefix = booth_clues::folder_id(&dir);
-            ensure!(
-                prefix.as_ref().is_none_or(|id| id == &row.id),
-                "编号与目录不一致"
-            );
-            ensure!(
-                !row.id.is_empty()
-                    && row.id.len() <= 19
-                    && row.id.bytes().all(|c| c.is_ascii_digit())
-                    && !row.id.starts_with('0'),
-                "商品编号无效"
-            );
-            ensure!(
-                !row.title.trim().is_empty() && row.title.len() <= 4096 && row.shop.len() <= 4096,
-                "商品信息无效"
-            );
-            check_contents(&dir, prefix.is_some())?;
-            let fields = UpdateAssetInput {
-                name: Some(row.title),
-                author: Some(row.shop),
-                url: Some(format!("https://booth.pm/ja/items/{}", row.id)),
-                version: Some(version::existing(lib, &row.path)?),
-                ..Default::default()
-            };
-            metadata::write(&dir, &fields, true)
-        })();
-        if let Err(e) = result {
+        if !pending.contains(row.path.as_str()) {
+            failures.push(format!("{} · 已纳管、已忽略或目录已变化，请刷新", row.path));
+        } else if let Err(e) = validate(lib, &row) {
             failures.push(format!("{} · {e:#}", row.path));
+        } else {
+            pending.remove(row.path.as_str());
+            groups.entry(row.id.clone()).or_default().push(row);
+        }
+    }
+    let total = groups.len();
+    let mut limited = false;
+    for (i, (id, items)) in groups.into_iter().enumerate() {
+        if limited {
+            failures.extend(
+                items
+                    .iter()
+                    .map(|r| format!("{} · 服务限流，稍后重试", r.path)),
+            );
+            continue;
+        }
+        progress(i, total, &id)?;
+        let latest = load(&id).and_then(|p| {
+            let fields = p.preview(lib, &id)?;
+            ensure!(
+                booth::item_id(&fields.url)? == id && !fields.name.trim().is_empty(),
+                "BOOTH 商品信息不匹配"
+            );
+            Ok((fields, p))
+        });
+        let (latest, product) = match latest {
+            Ok(data) => data,
+            Err(e) => {
+                limited = rate_limited(&e);
+                failures.extend(items.iter().map(|row| format!("{} · {e:#}", row.path)));
+                continue;
+            }
+        };
+        let mut cover = None;
+        for row in items {
+            let result = (|| -> Result<()> {
+                let dir = validate(lib, &row)?;
+                let mut fields = UpdateAssetInput {
+                    name: Some(latest.name.clone()),
+                    author: Some(latest.author.clone()),
+                    url: Some(latest.url.clone()),
+                    published_at: Some(latest.published_at.clone()),
+                    tags: Some(latest.tags.clone()),
+                    is_adult: Some(latest.is_adult),
+                    ..Default::default()
+                };
+                if let Some(url) = product.cover().filter(|_| !metadata::has_local_cover(&dir)) {
+                    let file = cover.get_or_insert_with(|| {
+                        let result = image(url, &std::env::temp_dir()).context("封面下载失败");
+                        limited = result.as_ref().is_err_and(rate_limited);
+                        result
+                    });
+                    let file = file.as_ref().map_err(|e| anyhow::anyhow!("{e:#}"))?;
+                    let dir = validate(lib, &row)?;
+                    if !metadata::has_local_cover(&dir) {
+                        fields.cover_path = Some(file.path().to_string_lossy().into_owned());
+                    }
+                }
+                fields.version = Some(version::existing(lib, &row.path)?);
+                metadata::write(&dir, &fields, true)
+            })();
+            if let Err(e) = result {
+                failures.push(format!("{} · {e:#}", row.path));
+            }
         }
     }
     Ok(failures)

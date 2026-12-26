@@ -44,7 +44,7 @@ export function adoptionRows(groups: ProductGroup[], confirmed = new Set<string>
     if (!match || (!group.ready && !confirmed.has(group.key)) || match.title === "BOOTH #" + match.id ||
         group.entries.some(e => e.folder_id && e.folder_id !== match.id)) return [];
     return group.entries.map(entry => ({
-      path: entry.rel_path, id: match.id, title: match.title, shop: match.shop
+      path: entry.rel_path, id: match.id
     }));
   });
 }

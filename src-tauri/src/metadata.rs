@@ -135,6 +135,10 @@ fn image_ext(path: &Path) -> Option<String> {
     IMAGES.contains(&ext.as_str()).then_some(ext)
 }
 
+pub(crate) fn has_local_cover(dir: &Path) -> bool {
+    active_cover(dir, &DocumentMut::new()).is_some()
+}
+
 fn active_cover(dir: &Path, doc: &DocumentMut) -> Option<PathBuf> {
     let valid = |p: &Path| {
         image_ext(p).is_some() && p.symlink_metadata().is_ok_and(|m| m.is_file() && !link(&m))
