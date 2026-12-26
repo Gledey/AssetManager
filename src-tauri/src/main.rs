@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod adoption;
 mod booth;
 mod booth_clues;
 mod catalog_fetch;
@@ -230,12 +231,18 @@ async fn create_asset(app: AppHandle, input: CreateAssetInput) -> Reply<booth::C
     .map_err(|e| format!("创建任务中断：{e}"))?
 }
 
+#[tauri::command(async)]
+fn adopt_products(state: Backend<'_>, root: String, rows: Vec<adoption::Row>) -> Reply<Vec<String>> {
+    run(state, |s| adoption::apply(&mut s.library()?, &root, rows))
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(booth::Pending::default())
         .manage(Mutex::new(Store::resolve().expect("无法初始化数据目录")))
         .invoke_handler(tauri::generate_handler![
+            adopt_products,
             fetch_booth_preview,
             import_booth,
             detect_version,

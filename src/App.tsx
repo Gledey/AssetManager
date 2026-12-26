@@ -1,3 +1,4 @@
+import { itemId } from "./useBoothPreview";
 import { CatalogSettings } from "./CatalogSettings";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { monitorCatalog } from "./catalogStore";
@@ -20,7 +21,7 @@ type Popup = { kind: "sync"; total: number; items: Asset[] } | { kind: "settings
   { kind: "category"; action: CategoryAction; path: string };
 
 const labels = { create: "新建分类", delete: "删除空分类" };
-const discoveries = (s: Scan) => s.untracked_dirs.length + s.missing_toml_dirs.length;
+const discoveries = (s: Scan) => new Set(s.untracked_dirs.map(d => d.folder_id || "path:" + d.rel_path)).size + s.missing_toml_dirs.length;
 
 function Brand() {
   return <div className="brand"><span><Layers /></span>AssetManager</div>;
@@ -156,6 +157,7 @@ export default function App() {
   const create = () => setPopup({ kind: "asset", sources: [] });
   const paths = scan ? categories(scan.tree) : [];
   const count = scan ? discoveries(scan) : 0;
+  const loose = scan?.untracked_dirs.filter(d => !d.is_dir).length ?? 0;
   return <>
     <div className="workspace" data-tree-lines={treeLines} inert={busy} aria-busy={busy}>
       {!scan ? <div className="welcome">
@@ -187,7 +189,7 @@ export default function App() {
               onClick={() => setDescending(!descending)}>{descending ? <ArrowDown /> : <ArrowUp />}</button>
           </div>
           <button className="outline-btn" onClick={() => run(() => refresh(path, detail?.rel_path))}><RefreshCw className={busy ? "animate-spin" : ""} />刷新</button>
-          {count > 0 && <button className="badge" onClick={() => setPopup({kind: "discover"})}>新发现 ({count})</button>}
+          {count > 0 && <button className="badge" onClick={() => setPopup({kind: "discover"})}>新发现 ({count - loose} 组{loose > 0 ? " + " + loose + " 散文件" : ""})</button>}
           <button className="primary" onClick={create}><Plus />新建资源</button>
           <ThemeButton mode={theme} change={setTheme} />
           <button className="icon shrink-0" title="设置" aria-label="设置" onClick={() => setPopup({kind: "settings"})}>
@@ -195,7 +197,7 @@ export default function App() {
           </button>
         </header>
         <div className="panes">
-          <SidebarTree run={run} dropCategory={dropCategory} key={scan.library_root} tree={scan.tree} active={path} select={select}
+          <SidebarTree keysByPath={new Map(scan.assets.map(a => [a.rel_path,itemId(a.url) || "path:" + a.rel_path]))} run={run} dropCategory={dropCategory} key={scan.library_root} tree={scan.tree} active={path} select={select}
             action={(action, path) => setPopup({kind: "category", action, path})}
             rename={(rel, name) => run(async () => {
               const next = await api.rename(rel, name);
@@ -208,7 +210,8 @@ export default function App() {
             assets={scan.assets} path={path} select={select} selected={detail?.rel_path}
             view={rel => run(async () => setDetail(await api.detail(rel)))} include={include} toggle={setInclude}
             search={search} adult={adult} sort={sort} descending={descending} create={create} run={run} revision={revision} />
-          {detail ? <AssetDetail key={detail.rel_path} asset={detail} paths={paths} run={run}
+          {detail ? <AssetDetail related={scan.assets.filter(a => itemId(detail.url) && itemId(a.url) === itemId(detail.url))}
+            productRoot={scan.product_roots[detail.rel_path]} switchTo={rel => run(async () => setDetail(await api.detail(rel)))} key={detail.rel_path} asset={detail} paths={paths} run={run}
             close={() => setDetail(undefined)} refresh={refresh} revision={revision} /> : <EmptyDetail />}
         </div>
         {destination === "main" && dropCount !== null && <div className="window-drop" role="status">
@@ -298,7 +301,7 @@ export default function App() {
             </label>
           </section>
         </Modal>}
-        {warning && <Modal title="资源已入库" close={() => setWarning("")}>
+        {warning && <Modal title="纳管结果" close={() => setWarning("")}>
           <p className="break-all">{warning}</p>
           <footer><button className="primary" onClick={() => setWarning("")}>知道了</button></footer>
         </Modal>}
@@ -314,7 +317,7 @@ export default function App() {
             close(); if (notice) setWarning(notice); setSearch(""); setAdult("all");
             run(() => refresh(category, rel));
           }} />}
-        {popup?.kind === "discover" && <UntrackedDrawer scan={scan} run={run} close={close}
+        {popup?.kind === "discover" && <UntrackedDrawer key={revision} report={setWarning} scan={scan} run={run} close={close}
           create={existing => setPopup({kind: "asset", existing, sources: []})} refresh={refresh} busy={busy} />}
         {popup?.kind === "category" && <Modal title={labels[popup.action]} close={close}>
           <form onSubmit={e => {

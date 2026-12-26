@@ -8,6 +8,7 @@ export type CategoryAction = "create" | "delete";
 type Menu = { path: string; empty: boolean; x: number; y: number };
 interface Props {
   tree: Tree;
+  keysByPath: Map<string,string>;
   run: Run;
   dropCategory?: CategoryHover;
   active: string;
@@ -38,7 +39,7 @@ function RenameInput({ name, finish }: { name: string; finish: (next?: string) =
     }} />;
 }
 
-export function SidebarTree({ tree, active, select, action, rename, dropCategory, run }: Props) {
+export function SidebarTree({ tree, keysByPath, active, select, action, rename, dropCategory, run }: Props) {
   const [editing, setEditing] = useState<string>();
   const [menu, setMenu] = useState<Menu>();
   const press = useRef<{ timer: number; x: number; y: number } | null>(null);
@@ -80,18 +81,19 @@ export function SidebarTree({ tree, active, select, action, rename, dropCategory
 
   const counts = new Map<Tree, number>();
   const matches = new Set<Tree>();
-  function count(node: Tree, name = ""): number {
-    let total = node.assets?.length ?? 0;
+  function count(node: Tree, name = "", path = ""): Set<string> {
+    const ids = new Set((node.assets ?? []).map(a => keysByPath.get(join(path,a)) ?? "path:" + join(path,a)));
     let hit = !keyword || name.toLowerCase().includes(keyword);
     for (const [childName, child] of Object.entries(node.categories ?? {})) {
-      total += count(child, childName);
+      for (const key of count(child, childName, join(path,childName))) ids.add(key);
       if (matches.has(child)) hit = true;
     }
+    const total = ids.size;
     counts.set(node, total);
     if (hit && (!hideEmpty || total > 0)) matches.add(node);
-    return total;
+    return ids;
   }
-  const total = count(tree);
+  const total = count(tree).size;
   const visible = (node: Tree) => matches.has(node);
   const selected = active.split("/").reduce<Tree | undefined>((node, name) => node?.categories?.[name], tree);
   const hiddenSelection = hideEmpty && !!active && !!selected && !counts.get(selected);

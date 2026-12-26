@@ -350,3 +350,107 @@ fn scan_stops_at_assets_and_keeps_decisions() -> Result<()> {
     assert_eq!(next.missing_toml_dirs, ["分类/外套"]);
     Ok(())
 }
+
+#[test]
+fn product_scan_keeps_legacy_records_and_explicit_categories() -> Result<()> {
+    let (_tmp, store) = fixture()?;
+    let mut lib = store.library()?;
+    let dir = lib.root.join("1234567 coat");
+    fs::create_dir_all(dir.join("Textures"))?;
+    fs::write(dir.join("Textures/1.png"), "data")?;
+    let old = lib
+        .index
+        .tree
+        .categories
+        .entry("1234567 coat".into())
+        .or_default();
+    old.categories.entry("Textures".into()).or_default();
+    lib.initial = false;
+    let preview = lib.scan()?;
+    assert_eq!(preview.untracked_dirs.len(), 1);
+    assert_eq!(
+        preview.untracked_dirs[0].folder_id.as_deref(),
+        Some("1234567")
+    );
+    assert!(preview.tree.categories.is_empty());
+    assert!(!dir.join("_meta.toml").exists());
+    for version in ["v1", "v2"] {
+        fs::create_dir(dir.join(version))?;
+        fs::write(
+            dir.join(version).join("_meta.toml"),
+            "url = 'https://booth.pm/ja/items/1234567'",
+        )?;
+    }
+    let existing = lib.scan()?;
+    assert_eq!(existing.assets.len(), 2);
+    assert_eq!(existing.product_roots.len(), 2);
+    assert!(existing.untracked_dirs.is_empty());
+    fs::create_dir(lib.root.join("7654321 category"))?;
+    lib.confirm_as_category("7654321 category")?;
+    assert!(store
+        .library()?
+        .scan()?
+        .tree
+        .categories
+        .contains_key("7654321 category"));
+    Ok(())
+}
+
+#[test]
+fn adopt_in_place_rechecks_and_never_overwrites() -> Result<()> {
+    let (_tmp, store) = fixture()?;
+    let mut lib = store.library()?;
+    let dir = lib.root.join("1234567 V1");
+    fs::create_dir_all(dir.join("Assets"))?;
+    fs::write(dir.join("Assets/data"), b"original")?;
+    fs::create_dir(lib.root.join("1234567 V2"))?;
+    fs::create_dir(lib.root.join("2222222 stale"))?;
+    let root = lib.scan()?.library_root;
+    let row = |path: &str, id: &str| adoption::Row {
+        path: path.into(),
+        id: id.into(),
+        title: "coat".into(),
+        shop: "test".into(),
+    };
+    assert!(adoption::apply(&mut lib, "other", vec![row("1234567 V1", "1234567")]).is_err());
+    fs::write(
+        lib.root.join("2222222 stale/_meta.toml"),
+        "name = 'existing'",
+    )?;
+    let failures = adoption::apply(
+        &mut lib,
+        &root,
+        vec![
+            row("../outside", "1"),
+            row("2222222 stale", "2222222"),
+            row("1234567 V2", "9999999"),
+            row("1234567 V1", "1234567"),
+            row("1234567 V1", "1234567"),
+        ],
+    )?;
+    assert_eq!(failures.len(), 4);
+    assert_eq!(fs::read(dir.join("Assets/data"))?, b"original");
+    assert_eq!(
+        fs::read_to_string(lib.root.join("2222222 stale/_meta.toml"))?,
+        "name = 'existing'"
+    );
+    let original = fs::read(dir.join("_meta.toml"))?;
+    fs::create_dir_all(lib.root.join("new/shop/3333333 coat/Textures"))?;
+    assert!(lib
+        .scan()?
+        .untracked_dirs
+        .iter()
+        .any(|d| d.rel_path == "new/shop/3333333 coat"));
+    assert_eq!(
+        adoption::apply(
+            &mut lib,
+            &root,
+            vec![row("1234567 V1", "1234567"), row("1234567 V2", "1234567")]
+        )?
+        .len(),
+        1
+    );
+    assert_eq!(original, fs::read(dir.join("_meta.toml"))?);
+    assert_eq!(store.library()?.scan()?.assets.len(), 3);
+    Ok(())
+}
