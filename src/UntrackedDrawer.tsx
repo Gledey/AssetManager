@@ -8,6 +8,10 @@ import { api, type Scan, type Run } from "./api";
 import { File } from "lucide-react";
 import { Modal } from "./shared";
 
+import {NameLookup} from "./NameLookup";
+import {rerank} from "./nameSearch";
+import type {Candidate} from "./boothMatch";
+
 interface Props {
   scan: Scan;
   report: (message:string) => void;
@@ -18,7 +22,7 @@ interface Props {
   busy: boolean;
 }
 export function UntrackedDrawer({scan, close, create, run, refresh, busy, report}: Props) {
-  const {groups:original, notice, loading, source, skip} = useLibraryProducts(scan);
+  const {groups:original, notice, loading, source, evidence, skip} = useLibraryProducts(scan);
   const [included,setIncluded] = useState(new Set<string>());
   const [excluded,setExcluded] = useState(new Set<string>());
   const [confirm,setConfirm] = useState(false);
@@ -32,7 +36,11 @@ export function UntrackedDrawer({scan, close, create, run, refresh, busy, report
     next.delete(key);
     setIncluded(next);
   }
-  const groups=original.map(g=>{
+  const [remote,setRemote]=useState(new Map<string,Candidate[]>());
+  const groups=original.map(group=>{
+    const candidates=remote.get(group.key);
+    const g=candidates?.length ? {...group,candidates,match:candidates[0],
+      existing:scan.assets.some(a=>itemId(a.url)===candidates[0].id)} : group;
     const choice=overrides.get(g.key);
     if (!choice) return g;
     const manual=choice.startsWith("url:");
@@ -110,6 +118,18 @@ export function UntrackedDrawer({scan, close, create, run, refresh, busy, report
       <h3>商品预览 · {groups.length} 组</h3>
       {notice && <p className="muted break-all">{notice}</p>}
       {loading ? <p role="status">正在匹配商品目录…{notice && <button className="text-link" onClick={skip}>跳过核验，先看本地结果</button>}</p> : <>
+        {!confirm && <NameLookup busy={busy} paths={pending.filter(g=>!g.existing&&!included.has(g.key)&&!overrides.has(g.key)).map(g=>g.entries[0].rel_path)}
+          apply={data=>{
+            if(busy)return;
+            const next=new Map(remote);
+            for(const g of pending){
+              if(included.has(g.key)||overrides.has(g.key)||g.existing)continue;
+              const path=g.entries[0].rel_path;
+              const matches=rerank(path,g.candidates,data,evidence.current.get(path));
+              if(matches!==g.candidates)next.set(g.key,matches);
+            }
+            setRemote(next);
+          }}/>}
         <p>已选 {chosen.length} 组 · {rows.length} 个目录　待核对 {pending.filter(g => !included.has(g.key)).length} 组</p>
         <p className="muted">确认后按需读取详情，缺失或过期时直接访问 BOOTH。同步商品名、店铺、链接、发布时间、年龄限制、标签和首图。在原目录新增 _meta.toml 和缺少的封面，保留本地版本和已有封面。下载失败的目录留待重试。</p>
         <div className="flex flex-wrap gap-2 my-3">

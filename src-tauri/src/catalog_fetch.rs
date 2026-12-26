@@ -145,6 +145,33 @@ pub async fn resolve_catalog_ids(
     {
         return Err("请提供有效的商品编号".into());
     }
+    resolve(url, "resolve", serde_json::json!(ids)).await
+}
+
+#[tauri::command]
+pub async fn search_catalog_names(
+    url: String,
+    names: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    if names.is_empty()
+        || names.len() > 16
+        || names.iter().any(|n| {
+            !(2..=96).contains(&n.chars().count())
+                || !n.chars().any(char::is_alphabetic)
+                || n.chars()
+                    .any(|c| !c.is_alphanumeric() && !matches!(c, ' ' | '-' | '_'))
+        })
+    {
+        return Err("请提供有效的商品关键词".into());
+    }
+    resolve(url, "search", serde_json::json!({"names":names})).await
+}
+
+async fn resolve(
+    url: String,
+    capability: &'static str,
+    body: serde_json::Value,
+) -> Result<serde_json::Value, String> {
     let manifest = address(&url).ok_or("无效目录")?;
     if !manifest.path().ends_with("/manifest.json") {
         return Err("该目录未启用编号核验".into());
@@ -162,17 +189,17 @@ pub async fn resolve_catalog_ids(
             .map_err(|_| "无法确认核验能力")?;
         let data: serde_json::Value =
             serde_json::from_reader(response.take(4 * 1024 * 1024)).map_err(|_| "清单无效")?;
-        if data["capabilities"]["resolve"].as_str() != Some("resolve") {
-            return Err("目录未声明编号核验能力".into());
+        if data["capabilities"][capability].as_str() != Some("resolve") {
+            return Err("目录不支持该查询".into());
         }
         let response = client
             .post(manifest.join("resolve").unwrap())
             .bearer_auth(token)
-            .json(&ids)
+            .json(&body)
             .send()
-            .map_err(|_| "编号核验服务不可用")?;
+            .map_err(|_| "目录查询服务不可用")?;
         if !response.status().is_success() {
-            return Err(format!("编号核验失败 {}", response.status()));
+            return Err(format!("目录查询失败 {}", response.status()));
         }
         serde_json::from_reader(response.take(1024 * 1024)).map_err(|_| "无效核验结果".into())
     })
