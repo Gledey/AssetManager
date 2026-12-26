@@ -30,7 +30,9 @@ const recommended = (preview: BoothPreview) => preview.existing_category ?? prev
 
 export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir, deleteSourceDefault, paths, initial, sources, dragging, changeSources, close, done }: Props) {
   const alias = useBoothAlias(libraryRoot, leaf(existing ?? (sources.length === 1 ? sources[0] : "")));
-  const [batch, setBatch] = useState<string[]>();
+  const [batch, setBatch] = useState<string[] | undefined>(() =>
+    !existing && sources.length > 1 && sources.length <= 10000 ? sources : undefined);
+  const [probing, setProbing] = useState(false);
   const [depth, setDepth] = useState(1);
   const [mode, setMode] = useState("数据库识别");
   const database = mode === "数据库识别";
@@ -45,7 +47,7 @@ export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir,
   const [edits, setEdits] = useState<Partial<Fields>>({});
   const [versionSource, setVersionSource] = useState<string>();
   const [existingItems, setExistingItems] = useState<{name:string;rel_path:string;is_dir:boolean}[]>([]);
-  const versionItems = existing ? existingItems : sources.map(path => ({
+  const versionItems = existing ? existingItems : batch ? [] : sources.map(path => ({
     rel_path: path, name: leaf(path), is_dir: false,
   }));
   const [deleteSources, setDeleteSources] = useState(deleteSourceDefault);
@@ -107,6 +109,20 @@ export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir,
 
   useEffect(() => {
     if (database) { lookup.change(""); setAuto(true); setError(""); }
+    let active = true;
+    setProbing(false);
+    if (database && !existing && sources.length > 0) {
+      if (sources.length > 10000) setError("每批最多 10000 项，请选择更小范围");
+      else if (sources.length > 1) setBatch(sources);
+      else {
+        setProbing(true);
+        invoke<string[]>("split_booth_folder", { root: sources[0], depth: 3, automatic: true })
+          .then(paths => { if (active && paths.length > 1) setBatch(paths); })
+          .catch(e => { if (active && !String(e).includes("普通文件夹")) setError(String(e)); })
+          .finally(() => { if (active) setProbing(false); });
+      }
+    }
+    return () => { active = false; };
   }, [sources, existing, database]);
 
   const ready = database ? !!preview : booth ? !!itemId(lookup.url) : !loading && !detecting;
@@ -137,7 +153,7 @@ export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir,
   const summary = preview && [preview.name, preview.author, preview.tags.length ? preview.tags.length + " 个标签" : ""]
     .filter(Boolean).join(" · ");
   if (batch) return <BatchImport paths={batch} root={sources.length === 1 ? sources[0] : undefined} assets={assets} learned={alias.learned} category={chosen}
-    back={() => setBatch(undefined)} done={done} />;
+    back={() => { setBatch(undefined); setAuto(false); }} done={done} />;
   return <Modal title={existing ? "原地纳管资源" : booth ? "Booth 导入" : "新建资源"} close={close} busy={busy}>
     <form onSubmit={e => { e.preventDefault(); submit(e.currentTarget); }}>
       <fieldset data-source-form={existing ? undefined : ""} disabled={busy} className="space-y-4">
@@ -163,7 +179,8 @@ export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir,
             {loading ? "正在读取 Booth 商品…" : summary || "离开输入框后自动匹配商品与分类"}
           </small>
         </label>}
-        {database && <BoothSuggestions auto={auto} assets={assets} sources={sources} existing={existing} url={lookup.url}
+        {probing && <small role="status">正在检查文件夹结构…</small>}
+        {database && !probing && <BoothSuggestions auto={auto} assets={assets} sources={sources} existing={existing} url={lookup.url}
           learned={alias.learned} select={url => {
             setError("");
             lookup.change(url);
@@ -204,7 +221,7 @@ export function CreateAssetModal({ assets, libraryRoot, existing, existingIsDir,
             {depth > 1 && <small>子目录包含模型、贴图目录或 README 时会提前停止。请在预览中核对拆分结果。</small>}
           </label>}
           {!existing && database && sources.length > 0 && <button className="outline-btn mt-2" type="button" onClick={() => attempt(async () => {
-            if (sources.length > 500) throw Error("请每批选择不超过 500 项");
+            if (sources.length > 10000) throw Error("请每批选择不超过 10000 项");
             const paths = sources.length === 1
               ? await invoke<string[]>("split_booth_folder", { root: sources[0], depth }) : sources;
             setBatch(paths);

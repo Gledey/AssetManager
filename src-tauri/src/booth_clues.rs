@@ -48,7 +48,13 @@ impl Clues {
             if file.take(64 * 1024).read_to_end(&mut bytes).is_ok() {
                 self.ids.extend(
                     URL.find_iter(&String::from_utf8_lossy(&bytes))
-                        .filter_map(|m| booth::item_id(m.as_str()).ok())
+                        .filter_map(|m| {
+                            booth::item_id(
+                                &m.as_str()
+                                    .replace("://booth.pm/items/", "://booth.pm/ja/items/"),
+                            )
+                            .ok()
+                        })
                         .take(12),
                 );
             }
@@ -71,15 +77,31 @@ pub fn collect(paths: Vec<PathBuf>) -> Clues {
         }
         clues.add(&path, &mut remaining);
         if meta.is_dir() {
-            let Ok(entries) = fs::read_dir(path) else {
-                continue;
-            };
-            for entry in entries.take(128).flatten() {
-                if clues.names.len() >= 256 {
+            let mut dirs = std::collections::VecDeque::from([(path, 1)]);
+            let mut budget = 512;
+            while let Some((dir, depth)) = dirs.pop_front() {
+                if budget == 0 || clues.names.len() >= 256 {
                     break;
                 }
-                if entry.metadata().is_ok_and(|m| !link(&m)) {
-                    clues.add(&entry.path(), &mut remaining);
+                let Ok(entries) = fs::read_dir(dir) else {
+                    continue;
+                };
+                for entry in entries.take(budget.min(128)).flatten() {
+                    budget -= 1;
+                    if clues.names.len() >= 256 {
+                        break;
+                    }
+                    let child = entry.path();
+                    let Ok(meta) = child.symlink_metadata() else {
+                        continue;
+                    };
+                    if link(&meta) || entry.file_name().to_string_lossy().starts_with(['.', '$']) {
+                        continue;
+                    }
+                    if meta.is_dir() && depth < 3 {
+                        dirs.push_back((child.clone(), depth + 1));
+                    }
+                    clues.add(&child, &mut remaining);
                 }
             }
         }
@@ -87,6 +109,23 @@ pub fn collect(paths: Vec<PathBuf>) -> Clues {
     clues.ids.sort();
     clues.ids.dedup();
     clues
+}
+
+#[test]
+fn nested_links_and_limits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for sub in ["product/docs", "product/docs/too_deep", ".hidden"] {
+        fs::create_dir_all(root.join(sub)).unwrap();
+    }
+    for (file, id) in [
+        ("product/docs/README.txt", 42),
+        ("product/docs/too_deep/x.url", 99),
+        (".hidden/y.url", 88),
+    ] {
+        fs::write(root.join(file), format!("https://booth.pm/items/{id}")).unwrap();
+    }
+    assert_eq!(collect(vec![root.to_owned()]).ids, ["42"]);
 }
 
 #[test]
@@ -134,6 +173,7 @@ fn visit(
     }
     let mut children = Vec::new();
     let mut boundary = false;
+    let mut packages = 0;
     for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
         *budget = budget.checked_sub(1).ok_or("超过两万条，请选择更小范围")?;
         let path = entry.map_err(|e| e.to_string())?.path();
@@ -148,6 +188,9 @@ fn visit(
             .to_string_lossy()
             .to_ascii_lowercase();
         let lower = name.to_lowercase();
+        if meta.is_file() && matches!(ext.as_str(), "zip" | "7z" | "rar" | "unitypackage") {
+            packages += 1;
+        }
         boundary |= if meta.is_dir() {
             matches!(
                 lower.as_str(),
@@ -165,13 +208,25 @@ fn visit(
             || (meta.is_file()
                 && matches!(
                     ext.as_str(),
-                    "zip" | "7z" | "rar" | "unitypackage" | "fbx" | "vrm" | "blend"
+                    "zip"
+                        | "7z"
+                        | "rar"
+                        | "unitypackage"
+                        | "fbx"
+                        | "vrm"
+                        | "blend"
+                        | "psd"
+                        | "pdf"
+                        | "png"
+                        | "jpg"
+                        | "jpeg"
                 ))
         {
             children.push((path, meta.is_dir()));
         }
     }
-    if !top && (boundary || children.is_empty()) {
+    // A bulk download directory can also contain a README or Unity packages.
+    if !top && ((boundary && packages < 20) || children.is_empty()) {
         items.push(root.to_owned());
     } else {
         for (path, dir) in children {
@@ -180,8 +235,8 @@ fn visit(
             } else {
                 items.push(path);
             }
-            if items.len() > 500 {
-                return Err("超过 500 项，请分批选择子项".into());
+            if items.len() > 10000 {
+                return Err("超过 10000 项，请分批选择子项".into());
             }
         }
     }
@@ -189,10 +244,52 @@ fn visit(
 }
 
 #[tauri::command]
-pub async fn split_booth_folder(root: PathBuf, depth: u8) -> Result<Vec<PathBuf>, String> {
-    tauri::async_runtime::spawn_blocking(move || split_dir(&root, depth))
-        .await
-        .map_err(|_| "无法列出子项")?
+pub async fn batch_clues(paths: Vec<String>) -> Result<Vec<(Clues, String)>, String> {
+    if paths.len() > 128 {
+        return Err("每次读取最多 128 项".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        paths
+            .into_iter()
+            .map(|path| {
+                let version = crate::version::detect(std::slice::from_ref(&path));
+                (collect(vec![path.into()]), version)
+            })
+            .collect()
+    })
+    .await
+    .map_err(|_| "读取商品线索失败".into())
+}
+
+#[tauri::command]
+pub async fn split_booth_folder(
+    root: PathBuf,
+    depth: u8,
+    automatic: Option<bool>,
+) -> Result<Vec<PathBuf>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if automatic == Some(true) {
+            let mut items = Vec::new();
+            visit(&root, 3, false, &mut items, &mut 20000)?;
+            items.sort();
+            Ok(items)
+        } else {
+            split_dir(&root, depth)
+        }
+    })
+    .await
+    .map_err(|_| "无法列出子项")?
+}
+
+#[test]
+fn large_package_folder_is_not_one_product() {
+    let dir = tempfile::tempdir().unwrap();
+    for n in 0..21 {
+        fs::write(dir.path().join(format!("Product{n}.unitypackage")), "").unwrap();
+    }
+    let mut items = Vec::new();
+    visit(dir.path(), 3, false, &mut items, &mut 20000).unwrap();
+    assert_eq!(items.len(), 21);
 }
 
 #[test]
@@ -240,6 +337,9 @@ fn nested_shops_keep_products_intact() {
     assert!(split_dir(root, 6).is_err());
     assert!(split_dir(root, 0).is_err());
     assert!(visit(root, 5, true, &mut vec![], &mut 1).is_err());
-    let mut full = vec![root.to_owned(); 500];
+    let mut full = vec![root.to_owned(); 10000];
     assert!(visit(root, 1, true, &mut full, &mut 20000).is_err());
+    let mut protected = Vec::new();
+    visit(&root.join("shop/B"), 3, false, &mut protected, &mut 20000).unwrap();
+    assert_eq!(protected, [root.join("shop/B")]);
 }
