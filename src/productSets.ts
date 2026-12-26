@@ -1,4 +1,4 @@
-import { distinctive, normalize, type Candidate, type Clues } from "./boothMatch.ts";
+import { coreName, distinctive, normalize, type Candidate, type Clues } from "./boothMatch.ts";
 
 export interface FileMatch {
   path: string;
@@ -28,22 +28,51 @@ export function fileClues(path: string, clues: Clues, root?: string) {
   return key ? { ...clues, names: [...clues.names, key] } : clues;
 }
 
+// Group local sources before consulting their strongest candidate. A weak
+// substring hit on a zip must not split it from its extracted directory.
 export function productSets(files: FileMatch[]) {
-  const grouped = new Map<string, FileMatch[]>();
-  for (const file of files) {
-    const top = file.matches[0];
-    const stem = baseName(file.path);
-    const parent = file.path.replace(/[^\\/]+$/, "").toLowerCase();
-    // A conflict involving IDs or an explicit association must stay reviewable.
-    const conflict = !top?.confident && file.matches.some(m => m.score >= 82);
-    const sharedTitle = top?.titleContained && !conflict && (file.matches[1]?.score ?? 0) < 70 &&
-      normalize(top.title).length >= 5 && stem.includes(normalize(top.title));
-    const key = top?.confident ? "id:" + top.id
-      : sharedTitle ? JSON.stringify(["review",parent,top.id])
-      : stem && !conflict ? JSON.stringify([parent, stem, top?.id]) : "path:" + file.path;
-    const list = grouped.get(key) ?? [];
+  const siblings=new Map<string,FileMatch[]>();
+  files.forEach((file,i)=>{
+    const leaf=file.path.split(/[\\/]/).at(-1)!;
+    const parent=file.path.slice(0,-leaf.length).replaceAll("\\","/").toLowerCase();
+    const stem=baseName(file.path);
+    const core=stem && (coreName(leaf)||stem);
+    const top=file.matches[0];
+    const conflict=!top?.confident && file.matches.some(m=>m.score>=82);
+    const key=core && core.length>=4 && !conflict ? JSON.stringify([parent,core]) : "single:"+i;
+    const list=siblings.get(key)??[];
     list.push(file);
-    grouped.set(key, list);
+    siblings.set(key,list);
+  });
+  const grouped=new Map<string,FileMatch[]>();
+  let count=0;
+  function add(list:FileMatch[]) {
+    const top=list[0].matches[0];
+    const key=top?.confident ? "id:"+top.id : "review:"+count++;
+    const group=grouped.get(key)??[];
+    group.push(...list);
+    grouped.set(key,group);
+  }
+  for(const list of siblings.values()){
+    const ids=new Set(list.flatMap(f=>f.matches[0]?.confident?[f.matches[0].id]:[]));
+    const disputed=ids.size>1 || (ids.size===1 && list.some(f=>
+      !f.matches[0]?.confident && f.matches.some(m=>m.score>=61 && !ids.has(m.id))));
+    if(disputed) {
+      for(const file of list) add([file]);
+    } else {
+      list.sort((a,b)=>Number(!!b.matches[0]?.confident)-Number(!!a.matches[0]?.confident)
+        || (b.matches[0]?.score??0)-(a.matches[0]?.score??0));
+      add(list);
+    }
   }
   return [...grouped.values()];
+}
+
+// Keep the per-file candidates intact so splitting a group restores each choice.
+export function groupCandidates(files:FileMatch[]) {
+  const choices=new Map<string,Candidate>();
+  for(const file of files) for(const match of file.matches){
+    if(!choices.has(match.id)) choices.set(match.id,match);
+  }
+  return [...choices.values()].slice(0,10);
 }

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adoption;
+mod archive_clues;
 mod booth;
 mod booth_clues;
 mod catalog_fetch;
