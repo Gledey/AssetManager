@@ -22,6 +22,8 @@ pub struct Clues {
     names: Vec<String>,
     ids: Vec<String>,
     readme_ids: Vec<String>,
+    product_ids: Vec<String>,
+    dependency_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     folder_id: Option<String>,
 }
@@ -51,6 +53,54 @@ fn looks_like_date(id: &str) -> bool {
 }
 
 impl Clues {
+    fn document(&mut self, name: &str, bytes: &[u8]) {
+        static DEP: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(
+            r"(?i)対応|素体|使用モデル|使用アバター|アバター本体|必要|推奨|シェーダー|関連商品|他の商品|おすすめ|適用|适配|依赖|需要|推荐|其他商品|avatar|compatible|requires?|dependenc|shader|liltoon|credits|other products").unwrap()
+        });
+        static OWN: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(
+            r"(?i)本商品|商品ページ|販売ページ|購入ページ|本商品のurl|本商品链接|商品链接|购买页面|product (?:page|link)|purchase (?:page|link)").unwrap()
+        });
+        let mut left = 12;
+        let mut heading = "";
+        let text = String::from_utf8_lossy(bytes);
+        let shortcut = name.ends_with(".url");
+        for line in text.lines() {
+            let context = line.trim();
+            let Some(first) = URL.find(context) else {
+                heading = if context.len() <= 128 { context } else { "" };
+                continue;
+            };
+            let prefix = context[..first.start()].trim_matches(|c: char| !c.is_alphanumeric());
+            let label = if prefix.is_empty() { heading } else { context };
+            let dependency = DEP.is_match(label)
+                || DEP.is_match(context)
+                || DEP.is_match(heading)
+                || DEP.is_match(name);
+            let own = OWN.is_match(label) && URL.find_iter(context).nth(1).is_none();
+            for m in URL.find_iter(context) {
+                if left == 0 {
+                    return;
+                }
+                left -= 1;
+                let Ok(id) = booth::item_id(m.as_str()) else {
+                    continue;
+                };
+                if dependency {
+                    self.dependency_ids.push(id)
+                } else if shortcut {
+                    self.ids.push(id)
+                } else if own {
+                    self.product_ids.push(id)
+                } else {
+                    self.readme_ids.push(id)
+                }
+            }
+            heading = "";
+        }
+    }
+
     fn add(&mut self, path: &Path, remaining: &mut usize) {
         let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
             return;
@@ -75,22 +125,7 @@ impl Clues {
         let mut bytes = Vec::new();
         if let Ok(file) = fs::File::open(path) {
             if file.take(64 * 1024).read_to_end(&mut bytes).is_ok() {
-                let target = if lower.ends_with(".url") {
-                    &mut self.ids
-                } else {
-                    &mut self.readme_ids
-                };
-                target.extend(
-                    URL.find_iter(&String::from_utf8_lossy(&bytes))
-                        .filter_map(|m| {
-                            booth::item_id(
-                                &m.as_str()
-                                    .replace("://booth.pm/items/", "://booth.pm/ja/items/"),
-                            )
-                            .ok()
-                        })
-                        .take(12),
-                );
+                self.document(&lower, &bytes);
             }
         }
     }
@@ -150,8 +185,28 @@ pub fn collect(paths: Vec<PathBuf>) -> Clues {
     }
     let mut seen = std::collections::HashSet::new();
     clues.ids.retain(|id| seen.insert(id.clone()));
+    clues
+        .product_ids
+        .retain(|id| !clues.dependency_ids.contains(id) && seen.insert(id.clone()));
+    clues
+        .readme_ids
+        .retain(|id| !clues.dependency_ids.contains(id));
     clues.readme_ids.retain(|id| seen.insert(id.clone()));
     clues
+}
+
+#[test]
+fn separate_product_links_from_requirements() {
+    let mut c = Clues::default();
+    c.document("readme.txt","対応アバター\nhttps://booth.pm/items/6106863\n商品ページ：https://store.booth.pm/items/3964240\n使用シェーダー：https://booth.pm/items/55\nhttps://booth.pm/items/66".as_bytes());
+    assert_eq!(c.product_ids, ["3964240"]);
+    assert_eq!(c.dependency_ids, ["6106863", "55"]);
+    assert_eq!(c.readme_ids, ["66"]);
+    c.document(
+        "readme.txt",
+        b"Product page: https://booth.pm/items/1 https://booth.pm/items/2",
+    );
+    assert_eq!(c.product_ids, ["3964240"]);
 }
 
 #[test]
@@ -465,4 +520,21 @@ fn preview_files_do_not_trigger_bulk_import() {
     fs::create_dir(tmp.path().join("empty")).unwrap();
     assert_eq!(split_dir(tmp.path(), 3).unwrap().len(), 1);
     assert!(collect(vec![tmp.path().to_owned()]).ids.is_empty());
+}
+
+#[test]
+#[ignore = "read-only local batch benchmark, requires ASSET_BENCH_ROOT"]
+fn benchmark_batch_clues() {
+    let root = PathBuf::from(std::env::var_os("ASSET_BENCH_ROOT").unwrap());
+    let mut paths = Vec::new();
+    visit(&root, 3, false, &mut paths, &mut 20000).unwrap();
+    paths.sort();
+    let rows: Vec<_> = paths
+        .iter()
+        .map(|p| {
+            let version = crate::version::detect(&[p.to_string_lossy().into_owned()]);
+            (p, collect(vec![p.clone()]), version)
+        })
+        .collect();
+    println!("BATCH_JSON={}", serde_json::to_string(&rows).unwrap());
 }
