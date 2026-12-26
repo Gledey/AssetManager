@@ -22,7 +22,10 @@ pub struct Clues {
     names: Vec<String>,
     ids: Vec<String>,
     readme_ids: Vec<String>,
-    product_ids: Vec<String>,
+    pub(crate) product_ids: Vec<String>,
+    pub(crate) archive_names: Vec<String>,
+    #[serde(skip)]
+    archives: usize,
     dependency_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     folder_id: Option<String>,
@@ -53,7 +56,7 @@ fn looks_like_date(id: &str) -> bool {
 }
 
 impl Clues {
-    fn document(&mut self, name: &str, bytes: &[u8]) {
+    pub(crate) fn document(&mut self, name: &str, bytes: &[u8]) {
         static DEP: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(
             r"(?i)対応|素体|使用モデル|使用アバター|アバター本体|必要|推奨|シェーダー|関連商品|他の商品|おすすめ|適用|适配|依赖|需要|推荐|其他商品|avatar|compatible|requires?|dependenc|shader|liltoon|credits|other products").unwrap()
@@ -112,6 +115,17 @@ impl Clues {
             }
         }
         let lower = name.to_lowercase();
+        if self.archives < 3
+            && matches!(
+                lower.rsplit('.').next(),
+                Some("zip" | "rar" | "7z" | "unitypackage")
+            )
+            && path.is_file()
+        {
+            self.archives += 1;
+            crate::archive_clues::inspect(path, self);
+            return;
+        }
         if *remaining == 0
             || !(lower.ends_with(".url")
                 || (lower.starts_with("readme")

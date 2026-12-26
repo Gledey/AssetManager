@@ -1,7 +1,7 @@
 import type { Product } from "./boothCatalog";
 import { readings } from "./boothReadings.ts";
 
-export interface Clues { primary?: string; product_ids?: string[]; dependency_ids?: string[]; names: string[]; ids: string[]; folder_id?: string; readme_ids?: string[]; query?: string }
+export interface Clues { primary?: string; archive_names?: string[]; product_ids?: string[]; dependency_ids?: string[]; names: string[]; ids: string[]; folder_id?: string; readme_ids?: string[]; query?: string }
 export interface Candidate extends Product {
   reason: string;
   titleContained?: boolean;
@@ -128,6 +128,7 @@ export function prepareMatcher(products: Product[]) {
     const rawKeys=clues.names.map(normalize).filter(distinctive);
     const keys=[...new Set(rawKeys.filter(k=>!core || !avatars.has(k)))];
     if(core && !keys.includes(core)) keys.push(core);
+    const archiveKeys=new Set((clues.archive_names??[]).map(coreName).filter(Boolean));
     const variants = alternates(keys);
     const partial = new Map<string, Set<string>>();
     for (const key of [...keys, ...variants]) {
@@ -162,6 +163,7 @@ export function prepareMatcher(products: Product[]) {
     for (const key of [...keys, ...variants]) {
       for (const g of grams(key)) for (const i of postings.get(g) ?? []) shortlist.add(i);
     }
+    for(const key of archiveKeys) for(const i of postings.get(key.slice(0,3))??[]) shortlist.add(i);
     for (const i of shortlist) {
       const {product, labels, shop, variants: forms} = index[i];
       if(dependencies.has(product.id) && !known.has(product.id) && !direct.has(product.id)) continue;
@@ -207,6 +209,10 @@ export function prepareMatcher(products: Product[]) {
           score = 73;
           reason = "假名读音、日英词或简化名称相符";
         }
+      }
+      if(score<78 && labels.some(l=>!l.fragment && archiveKeys.has(l.name))){
+        score=78;
+        reason="压缩包内名称一致";
       }
       if (readme.has(product.id)) {
         if (!score) {score=61; reason="说明文档链接";}
