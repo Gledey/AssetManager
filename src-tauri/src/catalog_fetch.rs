@@ -469,3 +469,31 @@ fn verify_on_demand_details() {
     bad[9] = b'9';
     assert!(decode_detail("123456", &desc, &bad, 125).is_none());
 }
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires a deployed catalog, an indexed ID and a Windows credential"]
+fn live_layer_and_demand() {
+    let source = std::env::var("ASSET_CATALOG_TEST_URL").unwrap();
+    let id = std::env::var("BOOTH_TEST_ID").unwrap();
+    let manifest = address(&source).unwrap();
+    let token = vault::read(&scope(&manifest)).unwrap().unwrap();
+    let raw = client()
+        .unwrap()
+        .get(manifest.clone())
+        .bearer_auth(token)
+        .header("Accept", "application/vnd.assetmanager.catalog.v2+json")
+        .send()
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .bytes()
+        .unwrap();
+    let tag = detail_digest(&raw)[7..].to_owned();
+    let data: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    let hash = &data["layers"][0]["digest"].as_str().unwrap()[7..];
+    let layer = manifest.join(&format!("{hash}.json")).unwrap();
+    tauri::async_runtime::block_on(fetch_catalog_part(None, layer.to_string(), None)).unwrap();
+    tauri::async_runtime::block_on(fetch_catalog_part(Some(tag), source.clone(), None)).unwrap();
+    assert!(Demand::connect(&source).unwrap().get(&id).is_some());
+}
