@@ -1,4 +1,5 @@
 import type { Product } from "./boothCatalog";
+import { readings } from "./boothReadings.ts";
 
 export interface Clues { names: string[]; ids: string[] }
 export interface Candidate extends Product {
@@ -22,53 +23,113 @@ export function distinctive(key: string) {
     && /\p{L}/u.test(key) && !/^(?:model\d*|dress|avatar|texture[s]?|sample|prefab|material[s]?|衣服|説明書)$/.test(key);
 }
 
-export function rank(products: Product[], clues: Clues, learned: [string, string][] = []): Candidate[] {
+function alternates(keys: string[]) {
+  return new Set(keys.flatMap(readings).filter(distinctive));
+}
+
+// Only use a shared fragment if a single catalog item owns it.
+function chunks(value: string) {
+  const found: string[] = [];
+  for (const run of value.match(/[a-z]+|[ぁ-ヿ一-龯]+/gu) ?? []) {
+    const size = /^[a-z]/.test(run) ? 5 : 3;
+    for (let i = 0; i + size <= run.length; i++) found.push(run.slice(i, i + size));
+  }
+  return found;
+}
+
+export function prepareMatcher(products: Product[]) {
   const rows = new Map(products.map(p => [p.id, p]));
-  const keys = [...new Set(clues.names.map(normalize).filter(distinctive))];
-  const direct = new Set(clues.ids.filter(id => /^[1-9]\d{0,18}$/.test(id)));
-  const known = new Map<string, string>();
-  for (const [key, id] of learned) {
-    if (keys.includes(key) && /^[1-9]\d{0,18}$/.test(id)) known.set(id, key);
-  }
-  for (const id of [...direct, ...known.keys()]) {
-    if (!rows.has(id)) rows.set(id, { id, title: "BOOTH #" + id, aliases: [], shop: "" });
-  }
-  const results: Candidate[] = [];
-  for (const product of rows.values()) {
-    let score = 0;
-    let reason = "";
-    if (direct.has(product.id)) {
-      score = 110;
-      reason = "素材中的商品链接或 ID";
-    } else if (known.has(product.id)) {
-      score = 100;
-      reason = "本机确认过的名称";
-    } else if (keys.length) {
-      const fragments = product.title.match(/[a-zA-Z][a-zA-Z0-9 _-]{4,}/g) ?? [];
-      for (const raw of [product.title, ...product.aliases, ...fragments]) {
-        const name = normalize(raw);
-        if (!distinctive(name)) continue;
-        const fragment = raw !== product.title && !product.aliases.includes(raw);
-        for (const key of keys) {
-          const value = key === name ? (fragment ? 74 : key.length <= 3 ? 80 : 90) :
-            key.includes(name) && (name.length >= 5 || /[^\x00-\x7f]{3}/.test(name)) ? 76 :
-            name.includes(key) && (key.length >= 5 || /[^\x00-\x7f]{3}/.test(key)) ? 64 : 0;
-          if (value > score) {
-            score = value;
-            reason = (fragment || raw === product.title ? "商品名" : "别名") + (key === name && !fragment ? "一致" : "部分相符");
-          }
-        }
-      }
-      const shop = normalize(product.shop);
-      if (score && distinctive(shop) && keys.some(key => key.includes(shop))) {
-        score += 9;
-        reason += " · 店铺相符";
+  const index = [...rows.values()].map(product => {
+    const fragments = product.title.match(/[a-zA-Z][a-zA-Z0-9 _-]{4,}/g) ?? [];
+    const labels = [product.title, ...product.aliases, ...fragments].map((raw, i) => ({
+      name: normalize(raw), fragment: i > product.aliases.length, alias: i > 0 && i <= product.aliases.length,
+    })).filter(label => distinctive(label.name));
+    return { product, labels, shop: normalize(product.shop), variants: alternates(labels.map(l => l.name)) };
+  });
+  const owners = new Map<string, string>();
+  for (const {product, labels, variants} of index) {
+    for (const name of [...labels.map(l => l.name), ...variants]) {
+      for (const part of chunks(name)) {
+        const previous = owners.get(part);
+        owners.set(part, previous === undefined || previous === product.id ? product.id : "");
       }
     }
-    if (score) results.push({ ...product, score, reason, confident: false });
   }
-  results.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
-  const best = results[0];
-  if (best && best.score >= 85 && best.score - (results[1]?.score ?? 0) >= 9) best.confident = true;
-  return results.slice(0, 3);
+  return (clues: Clues, learned: [string, string][] = []) => {
+    const keys = [...new Set(clues.names.map(normalize).filter(distinctive))];
+    const variants = alternates(keys);
+    const partial = new Map<string, Set<string>>();
+    for (const key of [...keys, ...variants]) {
+      for (const part of chunks(key)) {
+        const id = owners.get(part);
+        if (!id) continue;
+        if (!partial.has(id)) partial.set(id, new Set());
+        partial.get(id)!.add(part);
+      }
+    }
+    const numbers = new Set(clues.names.flatMap(n => n.normalize("NFKC").match(/(?<!\d)[1-9]\d{5,8}(?!\d)/g) ?? [])
+      .filter(id => !/^20\d{6}$/.test(id) && rows.has(id)));
+    const direct = new Set(clues.ids.filter(id => /^[1-9]\d{0,18}$/.test(id)));
+    const known = new Map<string, string>();
+    for (const [key, id] of learned) {
+      if (keys.includes(key) && /^[1-9]\d{0,18}$/.test(id)) known.set(id, key);
+    }
+    const results: Candidate[] = [];
+    for (const id of new Set([...direct, ...known.keys()])) {
+      if (!rows.has(id)) results.push({ id, title: "BOOTH #" + id, aliases: [], shop: "",
+        score: direct.has(id) ? 110 : 100, reason: direct.has(id) ? "商品链接或 ID" : "本机确认过的名称", confident: false });
+    }
+    for (const {product, labels, shop, variants: forms} of index) {
+      let score = 0;
+      let reason = "";
+      if (direct.has(product.id)) {
+        score = 110;
+        reason = "素材中的商品链接或 ID";
+      } else if (known.has(product.id)) {
+        score = 100;
+        reason = "本机确认过的名称";
+      } else if (numbers.has(product.id)) {
+        score = 82;
+        reason = "文件中的数字与商品编号一致";
+      } else if (keys.length) {
+        const overlap = partial.get(product.id);
+        if (overlap && !keys.some(key => /\d$/.test(key) && labels.some(l =>
+          /\d$/.test(l.name) && l.name.replace(/\d+$/, "") === key.replace(/\d+$/, "") && l.name !== key))) {
+          score = 40 + Math.min(20, overlap.size);
+          reason = "独有名称片段 · " + [...overlap][0];
+        }
+        for (const {name, fragment, alias} of labels) {
+          for (const key of keys) {
+            if (/\d$/.test(key) && /\d$/.test(name) && key.match(/\d+$/)?.[0] !== name.match(/\d+$/)?.[0]) continue;
+            const value = key === name ? (fragment ? 74 : key.length <= 3 ? 80 : 90) :
+              key.includes(name) && (name.length >= 5 || /[^\x00-\x7f]{3}/.test(name)) ? 76 :
+              name.includes(key) && (key.length >= 5 || /[^\x00-\x7f]{3}/.test(key)) ? 64 : 0;
+            if (value > score) {
+              score = value;
+              reason = (alias ? "别名" : "商品名") + (key === name && !fragment ? "一致" : "部分相符");
+            }
+          }
+        }
+        if (score && distinctive(shop) && keys.some(key => key.includes(shop))) {
+          score += 9;
+          reason += " · 店铺相符";
+        }
+        if (score < 73 && (labels.some(l => variants.has(l.name)) ||
+            keys.some(key => forms.has(key)))) {
+          score = 73;
+          reason = "假名读音、日英词或简化名称相符";
+        }
+      }
+      if (score) results.push({ ...product, score, reason, confident: false });
+    }
+    results.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+    const best = results[0];
+    if (best && best.score >= 85 && best.score - (results[1]?.score ?? 0) >= 9 &&
+        ![...direct, ...known.keys(), ...numbers].some(id => id !== best.id)) best.confident = true;
+    return results.slice(0, 3);
+  };
+}
+
+export function rank(products: Product[], clues: Clues, learned: [string, string][] = []) {
+  return prepareMatcher(products)(clues, learned);
 }
