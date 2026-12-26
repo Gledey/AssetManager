@@ -27,3 +27,12 @@ test("explicit feedback transfers across avatar editions only within one library
   const conflict=prepareMatcher([...rows,{...rows[0],title:"CrystalCoat",id:"22222"}]);
   assert.equal(conflict(clue,learned)[0].confident,false);
 });
+
+test("delimited bilingual titles and corroborated archive version names",()=>{
+  const match=prepareMatcher(["アウター -Snow Coat-","Blue Jacket"].map((title,i)=>({id:String(i+1),title,aliases:[],shop:"Shop"})));
+  const primary="blue-jacket_0_1_1.zip";
+  const c={primary,names:[primary],ids:[]};
+  assert.equal(match({...c,archive_names:["blue-jacket_0.1.1.unitypackage"]})[0].confident,true);
+  assert.notEqual(match({...c,archive_names:["SomethingElse.unitypackage"]})[0]?.confident,true);
+  assert.equal(match({names:["SnowCoat"],ids:[]})[0].confident,true);
+});

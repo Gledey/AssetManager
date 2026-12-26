@@ -66,7 +66,9 @@ export function prepareMatcher(products: Product[]) {
   const index = [...rows.values()].map(product => {
     const fragments = product.title.match(/[a-zA-Z][a-zA-Z0-9 _-]{4,}/g) ?? [];
     // A separated English subtitle is stronger than an arbitrary Latin fragment.
-    const subtitle=product.title.normalize("NFKC").match(/[」』][\s‐‑–—-]+([a-zA-Z][a-zA-Z0-9 _-]{6,})(?=【|$)/u)?.[1];
+    const title=product.title.normalize("NFKC");
+    const subtitle=title.match(/[」』][\s‐‑–—-]+([a-zA-Z][a-zA-Z0-9 _-]{6,})(?=【|$)/u)?.[1]
+      ?? title.match(/[ぁ-ヿ一-龯]\s+[-‐–—]([a-zA-Z][a-zA-Z0-9 _]{6,})[-‐–—]\s*$/u)?.[1];
     const aliases=subtitle && !avatars.has(normalize(subtitle)) ? [...product.aliases,subtitle] : product.aliases;
     const labels = [product.title, ...aliases, ...fragments].map((raw, i) => ({
       name: normalize(raw), fragment: i > aliases.length, alias: i > 0 && i <= aliases.length,
@@ -130,6 +132,9 @@ export function prepareMatcher(products: Product[]) {
     const keys=[...new Set(rawKeys.filter(k=>!core || !avatars.has(k)))];
     if(core && !keys.includes(core)) keys.push(core);
     const archiveKeys=new Set((clues.archive_names??[]).map(coreName).filter(Boolean));
+    const numberedPackage=clues.primary?.match(/^(.+)[_-]\d{1,2}_\d{1,2}_\d{1,3}\.(?:zip|rar|7z)$/i);
+    const outer=numberedPackage && coreName(numberedPackage[1]);
+    if (outer && archiveKeys.has(outer) && !keys.includes(outer)) keys.push(outer);
     const variants = alternates(keys);
     const partial = new Map<string, Set<string>>();
     for (const key of [...keys, ...variants]) {
