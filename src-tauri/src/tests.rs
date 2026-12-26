@@ -643,3 +643,61 @@ fn stop_and_rate_limit_skip_remaining_network_requests() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn resume_task_and_undo_only_unchanged_outputs() -> Result<()> {
+    let (_tmp, store) = fixture()?;
+    let mut lib = store.library()?;
+    let rows: Vec<_> = (1..=3)
+        .map(|v| adoption::Row {
+            path: format!("1234567 coat v{v}"),
+            id: "1234567".into(),
+        })
+        .collect();
+    for row in &rows {
+        let dir = lib.root.join(&row.path);
+        fs::create_dir(&dir)?;
+        fs::write(dir.join("original.zip"), b"keep")?;
+    }
+    let local = lib.root.join(&rows[1].path).join("cover.png");
+    fs::write(&local, b"mine")?;
+    let root = lib.scan()?.library_root;
+    let cover = booth::save_image(&b"\x89PNG\r\n\x1a\nmock"[..], _tmp.path())?;
+    let input = || UpdateAssetInput {
+        name: Some("coat".into()),
+        url: Some("https://booth.pm/items/1234567".into()),
+        cover_path: Some(cover.path().to_string_lossy().into()),
+        ..Default::default()
+    };
+    let mut j = tasks::Task::start(&store, &root, rows.clone(), None)?;
+    j.commit(&mut lib, &rows[0], input())?;
+    let id = j.id.clone();
+    drop(j);
+    lib.scan()?;
+    assert!(tasks::Task::start(&store, &root, vec![], Some("../invalid".into())).is_err());
+    let mut j = tasks::Task::start(&store, &root, vec![], Some(id.clone()))?;
+    assert_eq!(j.pending().len(), 2);
+    for row in j.pending() {
+        j.commit(&mut lib, &row, input())?;
+    }
+    j.finish(&Default::default())?;
+    assert_eq!(lib.scan()?.assets.len(), 3);
+    let changed = lib.root.join(&rows[2].path).join("_cover.png");
+    fs::write(&changed, b"edited")?;
+    tasks::Task::undo(&store, &mut lib, &id)?;
+    let scan = lib.scan()?;
+    assert_eq!(scan.assets.len(), 1);
+    assert!(scan.missing_toml_dirs.is_empty());
+    assert_eq!(fs::read(local)?, b"mine");
+    assert_eq!(fs::read(changed)?, b"edited");
+    assert!(!lib.root.join(&rows[0].path).join("_cover.png").exists());
+    assert_eq!(tasks::list(&store, &root)?[0]["done"], 1);
+    assert!(tasks::Task::start(&store, &root, vec![], Some(id)).is_err());
+    for row in rows {
+        assert_eq!(
+            fs::read(lib.root.join(row.path).join("original.zip"))?,
+            b"keep"
+        );
+    }
+    Ok(())
+}
