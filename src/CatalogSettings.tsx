@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { automaticSource, loadCatalog, setAutomaticSource, syncCatalog } from "./catalogStore";
+import { clearCatalog, resolverSource, automaticSource, loadCatalog, setAutomaticSource, syncCatalog } from "./catalogStore";
 
-const defaultSource = "https://moliyue.xyz/assetmanager/catalog/manifest.json";
+const defaultSource = "https://example.org/catalog/manifest.json";
 
 export function CatalogSettings() {
-  const [source, setSource] = useState(defaultSource);
+  const [source, setSource] = useState("");
+  const [supported,setSupported]=useState(false);
+  const [resolver,setResolver]=useState("");
   const [token, setToken] = useState("");
   const [saved, setSaved] = useState(false);
   const [active, setActive] = useState("");
@@ -16,7 +18,9 @@ export function CatalogSettings() {
   const url = source.trim();
   function show(data: Awaited<ReturnType<typeof loadCatalog>>) {
     setActive(data.source);
-    setSource(data.source || defaultSource);
+    setSource(data.source);
+    setSupported(!!data.transfer?.resolve);
+    setResolver(resolverSource(data));
     const count = Object.values(data.parts).flat().length;
     const t = data.transfer;
     const summary = t ? " · v" + t.version + " · 下载 " + t.downloaded + " 层（" +
@@ -29,8 +33,9 @@ export function CatalogSettings() {
   useEffect(() => {
     let current = true;
     setSaved(false);
-    invoke<boolean>("catalog_has_token", { url }).then(value => { if (current) setSaved(value); }).catch(() => {});
-    return () => { current = false; };
+    if (!url.endsWith("/manifest.json")) return;
+    const timer=setTimeout(()=>invoke<boolean>("catalog_has_token", { url }).then(value => { if (current) setSaved(value); }).catch(() => {}),300);
+    return () => { current = false; clearTimeout(timer); };
   }, [url]);
   async function update(forget: boolean) {
     setBusy(true);
@@ -39,6 +44,7 @@ export function CatalogSettings() {
       if (forget) {
         await invoke("save_catalog_token", { url, token: "" });
         setSaved(false);
+        if (resolver===url) {localStorage.removeItem("booth-resolver");setResolver("");}
         if (auto === url) { setAutomaticSource(""); setAuto(""); }
         setStatus("已移除 Token，保留本地缓存");
       } else {
@@ -70,6 +76,19 @@ export function CatalogSettings() {
           const next = e.target.checked ? url : "";
           setAutomaticSource(next); setAuto(next);
         }} />每天自动检查更新（同步后可启用，应用运行时生效）</label>
+      {supported && !!active && active===url && <label className="delete-sources">
+        <input type="checkbox" checked={resolver===url} disabled={!saved} onChange={e=>{
+          const next=e.target.checked?url:"";
+          localStorage.setItem("booth-resolver",next);setResolver(next);
+        }}/>允许向此目录核验缺失商品编号（仅发送数字编号，需已保存 Token）
+      </label>}
+      {active && <details><summary>清空已缓存目录</summary>
+        <p>清除本地索引并停止自动更新与核验。保留已保存的凭据和资源。</p>
+        <button type="button" className="outline-btn" onClick={async()=>{
+          setBusy(true);
+          try { show(await clearCatalog());setAuto("");setToken("");setStatus("已清空目录"); }
+          catch(e){setStatus(String(e));}finally{setBusy(false);}
+        }}>确认清空缓存</button></details>}
       <small role="status" className="break-all">{status}</small>
     </fieldset>
   </section>;

@@ -129,8 +129,8 @@ export default function App() {
     setPath(next);
     setDetail(undefined);
   }
-  async function refresh(category = path, selection?: string) {
-    const result = await api.scan();
+  async function refresh(category = path, selection?: string, regroup = false) {
+    const result = await api.scan(regroup);
     setScan(result);
     setRevision(r => r + 1);
     select(categories(result.tree).includes(category) ? category : "");
@@ -158,6 +158,8 @@ export default function App() {
   const paths = scan ? categories(scan.tree) : [];
   const count = scan ? discoveries(scan) : 0;
   const loose = scan?.untracked_dirs.filter(d => !d.is_dir).length ?? 0;
+  const missing=scan?.missing_toml_dirs.length ?? 0;
+  const summary=[count>loose+missing && (count-loose-missing)+" 组",loose && loose+" 散文件",missing && missing+" 缺元数据"].filter(Boolean).join(" + ");
   return <>
     <div className="workspace" data-tree-lines={treeLines} inert={busy} aria-busy={busy}>
       {!scan ? <div className="welcome">
@@ -189,7 +191,7 @@ export default function App() {
               onClick={() => setDescending(!descending)}>{descending ? <ArrowDown /> : <ArrowUp />}</button>
           </div>
           <button className="outline-btn" onClick={() => run(() => refresh(path, detail?.rel_path))}><RefreshCw className={busy ? "animate-spin" : ""} />刷新</button>
-          {count > 0 && <button className="badge" onClick={() => setPopup({kind: "discover"})}>新发现 ({count - loose} 组{loose > 0 ? " + " + loose + " 散文件" : ""})</button>}
+          {count > 0 && <button className="badge" onClick={() => setPopup({kind: "discover"})}>新发现 ({summary})</button>}
           <button className="primary" onClick={create}><Plus />新建资源</button>
           <ThemeButton mode={theme} change={setTheme} />
           <button className="icon shrink-0" title="设置" aria-label="设置" onClick={() => setPopup({kind: "settings"})}>
@@ -245,6 +247,14 @@ export default function App() {
               <p className="break-all">{scan.library_root}</p>
               <button className="outline-btn" disabled={busy} onClick={choose}><FolderOpen />切换库</button>
             </div>
+            <details className="my-3">
+              <summary>重新识别旧版下载库</summary>
+              <p>将旧索引中未明确指定的编号目录和单包目录从分类改列为待纳管商品。已纳管记录和素材文件保持原样。</p>
+              <button className="outline-btn" disabled={busy} onClick={() => run(async () => {
+                await refresh("", undefined, true);
+                setPopup({kind:"discover"});
+              })}>确认重新识别并查看新发现</button>
+            </details>
             <div className="settings-row">
               <span>已忽略的未注册项 · {scan.ignored_count}</span>
               <button className="outline-btn" disabled={busy || !scan.ignored_count} onClick={() => run(async () => {
@@ -302,7 +312,7 @@ export default function App() {
           </section>
         </Modal>}
         {warning && <Modal title="纳管结果" close={() => setWarning("")}>
-          <p className="break-all max-h-64 overflow-auto">{warning}</p>
+          <p className="break-all whitespace-pre-wrap max-h-64 overflow-auto">{warning}</p>
           <footer><button className="primary" onClick={() => setWarning("")}>知道了</button></footer>
         </Modal>}
         {popup?.kind === "asset" && <CreateAssetModal deleteSourceDefault={deleteSourceDefault}

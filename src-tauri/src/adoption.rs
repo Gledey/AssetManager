@@ -17,12 +17,14 @@ pub struct Row {
 pub fn request<T>(mut send: impl FnMut() -> Result<T>) -> Result<T> {
     match send() {
         Err(e)
-            if e.downcast_ref::<reqwest::Error>().is_some_and(|err| {
-                err.is_connect()
-                    || err.is_timeout()
-                    || err.is_body()
-                    || err.status().is_some_and(|status| status.is_server_error())
-            }) =>
+            if e.downcast_ref::<booth::HttpStatus>()
+                .is_some_and(|s| s.0 >= 500)
+                || e.downcast_ref::<reqwest::Error>().is_some_and(|err| {
+                    err.is_connect()
+                        || err.is_timeout()
+                        || err.is_body()
+                        || err.status().is_some_and(|status| status.is_server_error())
+                }) =>
         {
             std::thread::sleep(std::time::Duration::from_secs(2));
             send()
@@ -32,9 +34,8 @@ pub fn request<T>(mut send: impl FnMut() -> Result<T>) -> Result<T> {
 }
 
 fn rate_limited(e: &anyhow::Error) -> bool {
-    e.downcast_ref::<reqwest::Error>()
-        .and_then(|err| err.status())
-        == Some(reqwest::StatusCode::TOO_MANY_REQUESTS)
+    e.downcast_ref::<booth::HttpStatus>()
+        .is_some_and(|s| s.0 == 429)
 }
 
 fn check_contents(dir: &Path, numbered: bool) -> Result<()> {
@@ -81,17 +82,41 @@ fn validate(lib: &mut Library, row: &Row) -> Result<std::path::PathBuf> {
 }
 
 // Load once per ID. Keep the temporary image alive until all versions have committed.
+#[derive(serde::Serialize, Default, Debug)]
+pub struct Outcome {
+    pub failures: Vec<String>,
+    pub limited: usize,
+    pub cancelled: usize,
+}
+
+pub fn write_row(
+    lib: &mut Library,
+    root: &str,
+    row: &Row,
+    mut fields: UpdateAssetInput,
+) -> Result<()> {
+    ensure!(root == lib.index.library_root, "资源库已切换");
+    let dir = validate(lib, row)?;
+    if metadata::has_local_cover(&dir) {
+        fields.cover_path = None;
+    }
+    fields.version = Some(version::existing(lib, &row.path)?);
+    metadata::write(&dir, &fields, true)
+}
+
 pub fn apply(
     lib: &mut Library,
     root: &str,
     rows: Vec<Row>,
     mut load: impl FnMut(&str) -> Result<booth::Product>,
     mut image: impl FnMut(&str, &Path) -> Result<tempfile::NamedTempFile>,
-    mut progress: impl FnMut(usize, usize, &str) -> Result<()>,
-) -> Result<Vec<String>> {
+    mut progress: impl FnMut(usize, usize, &str) -> bool,
+    mut commit: impl FnMut(&mut Library, &Row, UpdateAssetInput) -> Result<()>,
+    scan: crate::scanner::ScanResult,
+) -> Result<Outcome> {
     ensure!(root == lib.index.library_root, "资源库已切换，请刷新");
     ensure!(!rows.is_empty() && rows.len() <= 10000, "批量纳管数量无效");
-    let scan = lib.scan()?;
+    let mut outcome = Outcome::default();
     let mut pending: HashSet<_> = scan
         .untracked_dirs
         .iter()
@@ -114,14 +139,13 @@ pub fn apply(
     let mut limited = false;
     for (i, (id, items)) in groups.into_iter().enumerate() {
         if limited {
-            failures.extend(
-                items
-                    .iter()
-                    .map(|r| format!("{} · 服务限流，稍后重试", r.path)),
-            );
+            outcome.limited += items.len();
             continue;
         }
-        progress(i, total, &id)?;
+        if outcome.cancelled > 0 || !progress(i, total, &id) {
+            outcome.cancelled += items.len();
+            continue;
+        }
         let latest = load(&id).and_then(|p| {
             let fields = p.preview(lib, &id)?;
             ensure!(
@@ -163,13 +187,13 @@ pub fn apply(
                         fields.cover_path = Some(file.path().to_string_lossy().into_owned());
                     }
                 }
-                fields.version = Some(version::existing(lib, &row.path)?);
-                metadata::write(&dir, &fields, true)
+                commit(lib, &row, fields)
             })();
             if let Err(e) = result {
                 failures.push(format!("{} · {e:#}", row.path));
             }
         }
     }
-    Ok(failures)
+    outcome.failures = failures;
+    Ok(outcome)
 }

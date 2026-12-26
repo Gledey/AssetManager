@@ -29,3 +29,9 @@ test("same leaf across different folders blocks flattening within a product", ()
   assert.equal(groupVersions([...rows, duplicate])[0].collision, true);
   assert.equal(groupVersions([...rows, {...duplicate, id:"41"}])[0].collision, false);
 });
+
+test("stable releases outrank pre-releases and directory leaves ignore trailing separators",()=>{
+ for (const [a,b] of [["2.0","2.0beta"],["1.0","1.0rc1"],["2.9","v2.1"]]) assert.ok(compareVersions(a,b)>0);
+ const [g]=groupVersions(["A/Coat/","B/coat"].map(path=>({path,id:"1",version:""})));
+ assert.ok(g.collision);
+});

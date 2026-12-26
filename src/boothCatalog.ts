@@ -1,7 +1,7 @@
 export const layerMedia = "application/vnd.assetmanager.products.v1+json";
 export const catalogMedia = "application/vnd.assetmanager.catalog.v2+json";
 export interface Descriptor { digest: string; size: number }
-export interface Transfer { version: number; downloaded: number; reused: number; bytes: number }
+export interface Transfer { resolve?: boolean; version: number; downloaded: number; reused: number; bytes: number }
 
 function descriptor(d: Descriptor, max: number) {
   return d && typeof d.digest === "string" && /^sha256:[a-f0-9]{64}$/.test(d.digest)
@@ -68,7 +68,7 @@ export async function updateCatalog(source: string, previous: Catalog, request =
       || manifest.count < 0 : manifest?.version !== 1)) throw Error("目录清单格式错误");
   const next: Catalog = {};
   const seen = new Set<string>();
-  const stats = {version:manifest.version, downloaded:0, reused:0, bytes:0};
+  const stats = {resolve:manifest.capabilities?.resolve === "resolve", version:manifest.version, downloaded:0, reused:0, bytes:0};
   let total = 0;
   const checksum = async (bytes: ArrayBuffer) => {
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));

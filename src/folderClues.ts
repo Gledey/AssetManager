@@ -6,7 +6,7 @@ export function addParentClue(clues: Clues, path: string, root?: string): Clues 
   if (!root) return clues;
   const prefix = root.replace(/[\\/]+$/, "") + "/";
   const normalized = path.replaceAll("\\", "/");
-  if (!normalized.startsWith(prefix.replaceAll("\\", "/"))) return clues;
+  if (!normalized.toLowerCase().startsWith(prefix.replaceAll("\\", "/").toLowerCase())) return clues;
   const parts = normalized.slice(prefix.length).split("/");
   const name = parts.pop()!;
   const parent = parts.pop();

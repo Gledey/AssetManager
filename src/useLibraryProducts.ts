@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Scan } from "./api";
-import { loadCatalog } from "./catalogStore";
-import { mergeProducts } from "./BoothSuggestions";
+import { loadCatalog, resolverSource } from "./catalogStore";
+import { mergeProducts } from "./boothProducts";
 import { resolveFolderIds } from "./resolveFolderIds";
 import { itemId } from "./useBoothPreview";
 import { useBoothAlias } from "./useBoothAlias";
@@ -12,19 +12,20 @@ import { libraryPlan } from "./libraryPlan";
 export function useLibraryProducts(scan: Scan) {
   const { learned } = useBoothAlias(scan.library_root, "");
   const [matches, setMatches] = useState<Candidate[][]>();
-  const [official, setOfficial] = useState(false);
+  const [source,setSource] = useState("");
+  const skip=useRef(false);
   const [notice, setNotice] = useState("");
-  const dirs = scan.untracked_dirs.filter(d => d.is_dir);
+  const dirs = useMemo(()=>scan.untracked_dirs.filter(d => d.is_dir),[scan]);
   useEffect(() => {
     if (!dirs.length) return;
     let current = true;
     const worker = new Worker(new URL("./boothWorker.ts", import.meta.url), {type:"module"});
     worker.onmessage = ({data}) => { if (current) setMatches(data); worker.terminate(); };
-    worker.onerror = () => { setMatches([]); setNotice("匹配失败，可手动纳管或刷新重试。"); };
+    worker.onerror = () => { worker.terminate(); if(!current)return; setMatches([]); setNotice("匹配失败，可手动纳管或刷新重试。"); };
     async function preview() {
       const saved = await loadCatalog().catch(() => null);
       if (!current) return;
-      setOfficial(saved?.source === "https://moliyue.xyz/assetmanager/catalog/manifest.json");
+      setSource(saved?.source ?? "");
       const products = mergeProducts(scan.assets, saved ? Object.values(saved.parts).flat() : []);
       const groups: Clues[] = dirs.map(d => ({
         ids: [], names: [d.rel_path.split("/").at(-1)!], folder_id: d.folder_id || undefined
@@ -40,12 +41,12 @@ export function useLibraryProducts(scan: Scan) {
         info.forEach(([c],j) => { groups[block[j]] = c; });
       }
       if (!current) return;
-      const extra = await resolveFolderIds(saved?.source, groups, products, () => current, setNotice);
+      const extra = await resolveFolderIds(resolverSource(saved), groups, products, () => current && !skip.current, setNotice);
       if (current) worker.postMessage({products:[...products,...extra],groups,learned});
     }
-    preview().catch(e => { if (current) { setMatches([]); setNotice(String(e)); } });
+    preview().catch(e => { worker.terminate(); if (current) { setMatches([]); setNotice(String(e)); } });
     return () => { current = false; worker.terminate(); };
   }, [scan,learned]);
-  const known = new Set(scan.assets.map(a => itemId(a.url)).filter(Boolean));
-  return {official, groups:libraryPlan(dirs, matches ?? [], known), notice, loading:dirs.length > 0 && !matches};
+  const plan=useMemo(()=>libraryPlan(dirs,matches??[],new Set(scan.assets.map(a=>itemId(a.url)).filter(Boolean))),[scan,dirs,matches]);
+  return {source, skip:()=>{skip.current=true; setNotice("已跳过核验");}, groups:plan, notice, loading:dirs.length > 0 && !matches};
 }

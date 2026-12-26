@@ -70,7 +70,7 @@ export const api = {
   }) => invoke<CreateResult>("import_booth", { request: { item_id, sources, category, version_source, ...extra } }),
   root: () => invoke<string | null>("get_library_root"),
   setRoot: (path: string) => invoke<void>("set_library_root", { path }),
-  scan: () => invoke<Scan>("scan_library"),
+  scan: (regroup = false) => invoke<Scan>("scan_library",{regroup}),
   detail: (relPath: string) => invoke<Detail>("get_asset_detail", { relPath }),
   confirm: (relPath: string) => invoke<void>("confirm_as_category", { relPath }),
   ignoreMany: (relPaths: string[]) => invoke<void>("ignore_dirs", { relPaths }),

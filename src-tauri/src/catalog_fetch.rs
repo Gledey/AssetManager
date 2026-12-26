@@ -2,12 +2,55 @@ use reqwest::{blocking::Client, redirect::Policy};
 use std::{io::Read, time::Duration};
 use url::Url;
 
+fn client() -> Result<Client, String> {
+    use std::sync::Mutex;
+    use std::time::Instant;
+    static CACHE: Mutex<Option<(Instant, Client)>> = Mutex::new(None);
+    let mut cache = CACHE.lock().map_err(|_| "目录客户端不可用")?;
+    if let Some((when, http)) = cache.as_ref() {
+        if when.elapsed() < Duration::from_secs(300) {
+            return Ok(http.clone());
+        }
+    }
+    let http = Client::builder()
+        .redirect(Policy::none())
+        .user_agent("AssetManager/0.1")
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(45))
+        .build()
+        .map_err(|_| "无法初始化网络，请检查系统代理")?;
+    *cache = Some((Instant::now(), http.clone()));
+    Ok(http)
+}
+
 fn address(value: &str) -> Option<Url> {
     let url = Url::parse(value).ok()?;
+    let local = match url.host()? {
+        url::Host::Domain(name) => {
+            let name = name.trim_end_matches('.');
+            name == "localhost" || name.ends_with(".localhost")
+        }
+        url::Host::Ipv4(ip) => {
+            ip.is_loopback() || ip.is_link_local() || ip.is_unspecified() || ip.is_private()
+        }
+        url::Host::Ipv6(ip) => {
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local()
+                || ip.to_ipv4_mapped().is_some()
+        }
+    };
+    if local {
+        return None;
+    }
     let name = url.path_segments()?.next_back()?;
     let hash = name.strip_suffix(".json")?;
-    let valid =
-        hash == "manifest" || (hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit()));
+    let valid = hash == "manifest"
+        || (hash.len() == 64
+            && hash
+                .bytes()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
     (valid
         && url.scheme() == "https"
         && url.host().is_some()
@@ -49,7 +92,10 @@ mod vault {
         let mut name: Vec<_> = key.encode_utf16().chain([0]).collect();
         let mut data = token.into_bytes();
         let ok = if data.is_empty() {
-            unsafe { CredDeleteW(name.as_ptr(), CRED_TYPE_GENERIC, 0) != 0 }
+            unsafe {
+                CredDeleteW(name.as_ptr(), CRED_TYPE_GENERIC, 0) != 0
+                    || std::io::Error::last_os_error().raw_os_error() == Some(1168)
+            }
         } else {
             let credential = CREDENTIALW {
                 Type: CRED_TYPE_GENERIC,
@@ -76,11 +122,11 @@ mod vault {
 fn scope(url: &Url) -> String {
     format!("AssetManager:catalog:{}", url.join("./").unwrap())
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn catalog_has_token(url: String) -> Result<bool, String> {
     Ok(vault::read(&scope(&address(&url).ok_or("无效的目录地址")?))?.is_some())
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_catalog_token(url: String, token: String) -> Result<(), String> {
     vault::save(&scope(&address(&url).ok_or("无效的目录地址")?), token)
 }
@@ -100,16 +146,25 @@ pub async fn resolve_catalog_ids(
         return Err("请提供有效的商品编号".into());
     }
     let manifest = address(&url).ok_or("无效目录")?;
-    if manifest.as_str() != "https://moliyue.xyz/assetmanager/catalog/manifest.json" {
+    if !manifest.path().ends_with("/manifest.json") {
         return Err("该目录未启用编号核验".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
         let token = vault::read(&scope(&manifest))?.ok_or("请先在设置中同步商品数据库")?;
-        let client = Client::builder()
-            .redirect(Policy::none())
-            .timeout(Duration::from_secs(45))
-            .build()
-            .map_err(|_| "无法初始化网络")?;
+        let client = client()?;
+        // Resolve only against the exact manifest directory. No arbitrary URL from JSON.
+        let response = client
+            .get(manifest.clone())
+            .bearer_auth(&token)
+            .header("Accept", "application/vnd.assetmanager.catalog.v2+json")
+            .send()
+            .and_then(|r| r.error_for_status())
+            .map_err(|_| "无法确认核验能力")?;
+        let data: serde_json::Value =
+            serde_json::from_reader(response.take(4 * 1024 * 1024)).map_err(|_| "清单无效")?;
+        if data["capabilities"]["resolve"].as_str() != Some("resolve") {
+            return Err("目录未声明编号核验能力".into());
+        }
         let response = client
             .post(manifest.join("resolve").unwrap())
             .bearer_auth(token)
@@ -132,17 +187,7 @@ pub async fn fetch_catalog_part(
 ) -> Result<tauri::ipc::Response, String> {
     let address = address(&url).ok_or("无效的 HTTPS 目录地址")?;
     tauri::async_runtime::spawn_blocking(move || {
-        static CLIENT: std::sync::OnceLock<Result<Client, reqwest::Error>> =
-            std::sync::OnceLock::new();
-        let client = CLIENT
-            .get_or_init(|| {
-                Client::builder()
-                    .redirect(Policy::none())
-                    .timeout(Duration::from_secs(45))
-                    .build()
-            })
-            .as_ref()
-            .map_err(|_| "无法初始化网络")?;
+        let client = client()?;
         let token = match token {
             Some(value) => Some(value),
             None => vault::read(&scope(&address))?,
@@ -159,7 +204,11 @@ pub async fn fetch_catalog_part(
             if error.is_timeout() {
                 "商品目录连接超时，请检查网络并重试"
             } else {
-                "无法连接商品目录"
+                if error.is_connect() {
+                    "连接失败，请检查服务器、TLS 证书或系统代理"
+                } else {
+                    "无法连接商品目录"
+                }
             }
         })?;
         if matches!(response.status().as_u16(), 401 | 403) {
@@ -189,6 +238,10 @@ fn only_https_catalog_requests() {
     for url in [
         "http://example.org/manifest.json",
         "https://example.org/private",
+        "https://localhost/manifest.json",
+        "https://[::1]/manifest.json",
+        "https://192.168.0.1/manifest.json",
+        "https://example.org/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.json",
         "https://user@example.org/manifest.json",
         "https://example.org/manifest.json?key=abc",
     ] {
@@ -274,32 +327,28 @@ fn decode_detail(
     Some(product)
 }
 
-// Only the configured first-party origin may receive the reader credential.
+// Only reuse credentials scoped to the selected manifest directory.
 // Never forward the token to an image host or follow a redirect.
-pub fn detail(id: &str, desc: &Descriptor) -> Option<crate::booth::Product> {
+pub fn detail(source: &str, id: &str, desc: &Descriptor) -> Option<crate::booth::Product> {
     let hash = desc.digest.strip_prefix("sha256:")?;
     if hash.len() != 64
-        || !hash.bytes().all(|c| c.is_ascii_hexdigit())
+        || !hash
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
         || !(1..=131072).contains(&desc.size)
     {
         return None;
     }
-    let url = address(&format!(
-        "https://moliyue.xyz/assetmanager/catalog/{hash}.json"
-    ))?;
-    let token = vault::read(&scope(&url)).ok()??;
-    static CLIENT: std::sync::OnceLock<Result<Client, reqwest::Error>> = std::sync::OnceLock::new();
-    let client = CLIENT
-        .get_or_init(|| {
-            Client::builder()
-                .redirect(Policy::none())
-                .timeout(Duration::from_secs(8))
-                .build()
-        })
-        .as_ref()
-        .ok()?;
+    let manifest = address(source)?;
+    if !manifest.path().ends_with("/manifest.json") {
+        return None;
+    }
+    let url = manifest.join(&format!("{hash}.json")).ok()?;
+    let token = vault::read(&scope(&manifest)).ok()??;
+    let client = client().ok()?;
     let response = client
         .get(url)
+        .timeout(Duration::from_secs(8))
         .bearer_auth(token)
         .send()
         .ok()?

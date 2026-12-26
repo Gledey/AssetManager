@@ -9,7 +9,7 @@ static NOISE: LazyLock<Regex> = LazyLock::new(|| {
 ).unwrap()
 });
 static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:^|[\s_\-(\[【「])(?:ver\.?|version|v)[_\-\s]*(\d+(?:\.\d+){0,3}[a-z]?)")
+    Regex::new(r"(?i)(?:^|[\s_\-(\[【「])(?:ver\.?|version|v)[_\-\s]*(\d+(?:\.\d+){0,3}(?:[-_.]?(?:alpha|beta|rc)\d*|[a-z])?)")
         .unwrap()
 });
 static SUFFIX: LazyLock<Regex> =
