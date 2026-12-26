@@ -99,7 +99,7 @@ impl Library {
         Ok((target, rel))
     }
 
-    fn pending(&mut self, rel: &str) -> Result<PathBuf> {
+    pub(crate) fn pending(&mut self, rel: &str) -> Result<PathBuf> {
         ensure!(!rel.is_empty(), "不能操作根目录");
         let (parent, name) = split(rel);
         ensure!(
@@ -135,7 +135,7 @@ impl Library {
         let (parent, name) = split(rel);
         let tree = self.index.tree.category(parent)?;
         tree.assets.remove(name);
-        tree.categories.entry(name.into()).or_default();
+        tree.categories.entry(name.into()).or_default().explicit = true;
         self.save()
     }
 
@@ -171,11 +171,13 @@ impl Library {
         let name = clean(name)?;
         let (target, rel) = self.target(parent, &name)?;
         fs::create_dir(target).context("创建分类失败")?;
-        self.index
-            .tree
-            .category(parent)?
-            .categories
-            .insert(name, Default::default());
+        self.index.tree.category(parent)?.categories.insert(
+            name,
+            crate::index_store::Tree {
+                explicit: true,
+                ..Default::default()
+            },
+        );
         self.save()?;
         Ok(rel)
     }

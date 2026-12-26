@@ -8,6 +8,9 @@ import { itemId } from "./useBoothPreview";
 
 interface Props {
   asset: Detail;
+  related: {rel_path:string; version:string}[];
+  productRoot?: string;
+  switchTo: (rel:string) => void;
   paths: string[];
   run: Run;
   close: () => void;
@@ -45,6 +48,12 @@ export function AssetDetail(props: Props) {
       <h2>{editing ? "编辑信息" : "资源详情"}</h2>
       <button className="icon" title="关闭详情" onClick={close}><X /></button>
     </header>
+    {!editing && props.productRoot && <button className="outline-btn" onClick={() => props.run(() => api.explore(props.productRoot!))}>打开商品总目录</button>}
+    {!editing && props.related.length > 1 && <details className="my-3">
+      <summary>同一商品 · {props.related.length} 处记录（仅操作当前目录）</summary>
+      {props.related.map(a => <button key={a.rel_path} className="block text-left break-all py-2" disabled={asset.rel_path === a.rel_path}
+        onClick={() => props.switchTo(a.rel_path)}>{a.rel_path === asset.rel_path ? "当前 · " : ""}{a.rel_path} {a.version}</button>)}
+    </details>}
     <Cover asset={asset} revision={revision} />
     {editing
       ? <EditInfo {...props} cancel={() => setEditing(false)} />
