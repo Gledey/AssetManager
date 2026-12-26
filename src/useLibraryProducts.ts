@@ -38,7 +38,7 @@ export function useLibraryProducts(scan: Scan) {
           return scan.library_root.includes("\\") ? path.replaceAll("/", "\\") : path;
         });
         const info = await invoke<[Clues,string][]>("batch_clues", {paths});
-        info.forEach(([c],j) => { groups[block[j]] = c; });
+        info.forEach(([c],j) => { groups[block[j]] = {...c,primary:dirs[block[j]].rel_path.split("/").at(-1)}; });
       }
       if (!current) return;
       const extra = await resolveFolderIds(resolverSource(saved), groups, products, () => current && !skip.current, setNotice);

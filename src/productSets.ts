@@ -19,6 +19,7 @@ export function fileClues(path: string, clues: Clues, root?: string) {
   const normalized = path.replaceAll("\\", "/");
   const prefix = root?.replaceAll("\\", "/").replace(/\/+$/, "") + "/";
   const leaf = normalized.split("/").at(-1)!;
+  clues={...clues,primary:leaf};
   if (root && normalized.toLowerCase().startsWith(prefix.toLowerCase()) && normalized.slice(prefix.length).includes("/") &&
       /^(textures?|materials?|patch|update|extras?|manual|readme|psd|fbx|base|main|docs?|差分|本体|贴图|补丁|说明书|テクスチャ|説明書)([ _.-]+(?:v?\d+|[248]k))*\.[a-z0-9]+$/iu.test(leaf)) {
     const folder = normalized.split("/").at(-2)!;
