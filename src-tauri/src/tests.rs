@@ -141,6 +141,11 @@ fn preview_cache_virtual_import_and_manual_cover() -> Result<()> {
     assert_eq!(lib.get_asset_detail(&rel)?.asset.tags, preview.tags);
     assert_eq!(doc["alias"].as_str(), Some(""));
     assert_eq!(doc["version"].as_str(), Some("2.3"));
+    for path in &sources {
+        let source = std::path::Path::new(path);
+        let copy = lib.root.join(&rel).join(source.file_name().unwrap());
+        assert_eq!(fs::read(copy)?, fs::read(source)?);
+    }
     assert!(!doc.contains_key("updated_at"));
     assert!(
         store.library()?.index.tree.categories["Clothing"].categories["Female"]
