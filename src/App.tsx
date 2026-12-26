@@ -1,4 +1,8 @@
+import { itemId } from "./useBoothPreview";
+import {FeedbackSettings} from "./Feedback";
+import { CatalogSettings } from "./CatalogSettings";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { monitorCatalog } from "./catalogStore";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ArrowDown, ArrowUp, FolderOpen, FolderInput, Layers, Monitor, Moon, Plus, RefreshCw, Search, Settings, Sun, X } from "lucide-react";
 import { api, categories, parent, type Asset, type Detail, type Scan } from "./api";
@@ -7,18 +11,19 @@ import { BoothSyncModal } from "./BoothSyncModal";
 import { AssetGrid, type AdultFilter, type SortKey } from "./AssetGrid";
 import { AssetDetail, EmptyDetail } from "./AssetDetail";
 import { CreateAssetModal } from "./CreateAssetModal";
+import { TaskCenter } from "./TaskCenter";
 import { UntrackedDrawer } from "./UntrackedDrawer";
 import { Modal } from "./shared";
 import { categoryLabel } from "./CategoryTreePicker";
 import type { CategoryHover } from "./useCardDrag";
 import { mergeSources, useFileDrop } from "./useFileDrop";
 
-type Popup = { kind: "sync"; total: number; items: Asset[] } | { kind: "settings" } | { kind: "asset"; existing?: string; sources: string[] } |
+type Popup = {kind:"tasks"} | { kind: "sync"; total: number; items: Asset[] } | { kind: "settings" } | { kind: "asset"; existing?: string; sources: string[] } |
   { kind: "move"; asset: Asset; target: string } | { kind: "discover" } |
   { kind: "category"; action: CategoryAction; path: string };
 
 const labels = { create: "新建分类", delete: "删除空分类" };
-const discoveries = (s: Scan) => s.untracked_dirs.length + s.missing_toml_dirs.length;
+const discoveries = (s: Scan) => new Set(s.untracked_dirs.map(d => d.folder_id || "path:" + d.rel_path)).size + s.missing_toml_dirs.length;
 
 function Brand() {
   return <div className="brand"><span><Layers /></span>AssetManager</div>;
@@ -49,6 +54,7 @@ function ThemeButton({ mode, change }: { mode: Theme; change: (next: Theme) => v
 }
 
 export default function App() {
+  useEffect(monitorCatalog, []);
   const [theme, setTheme] = useState<Theme>(() => {
     const stored = localStorage.getItem("theme");
     return stored === "light" || stored === "dark" ? stored : "system";
@@ -125,8 +131,8 @@ export default function App() {
     setPath(next);
     setDetail(undefined);
   }
-  async function refresh(category = path, selection?: string) {
-    const result = await api.scan();
+  async function refresh(category = path, selection?: string, regroup = false) {
+    const result = await api.scan(regroup);
     setScan(result);
     setRevision(r => r + 1);
     select(categories(result.tree).includes(category) ? category : "");
@@ -153,6 +159,9 @@ export default function App() {
   const create = () => setPopup({ kind: "asset", sources: [] });
   const paths = scan ? categories(scan.tree) : [];
   const count = scan ? discoveries(scan) : 0;
+  const loose = scan?.untracked_dirs.filter(d => !d.is_dir).length ?? 0;
+  const missing=scan?.missing_toml_dirs.length ?? 0;
+  const summary=[count>loose+missing && (count-loose-missing)+" 组",loose && loose+" 散文件",missing && missing+" 缺元数据"].filter(Boolean).join(" + ");
   return <>
     <div className="workspace" data-tree-lines={treeLines} inert={busy} aria-busy={busy}>
       {!scan ? <div className="welcome">
@@ -184,7 +193,8 @@ export default function App() {
               onClick={() => setDescending(!descending)}>{descending ? <ArrowDown /> : <ArrowUp />}</button>
           </div>
           <button className="outline-btn" onClick={() => run(() => refresh(path, detail?.rel_path))}><RefreshCw className={busy ? "animate-spin" : ""} />刷新</button>
-          {count > 0 && <button className="badge" onClick={() => setPopup({kind: "discover"})}>新发现 ({count})</button>}
+          <button className="outline-btn" disabled={busy} onClick={()=>setPopup({kind:"tasks"})}>任务中心</button>
+          {count > 0 && <button className="badge" onClick={() => setPopup({kind: "discover"})}>新发现 ({summary})</button>}
           <button className="primary" onClick={create}><Plus />新建资源</button>
           <ThemeButton mode={theme} change={setTheme} />
           <button className="icon shrink-0" title="设置" aria-label="设置" onClick={() => setPopup({kind: "settings"})}>
@@ -192,7 +202,7 @@ export default function App() {
           </button>
         </header>
         <div className="panes">
-          <SidebarTree run={run} dropCategory={dropCategory} key={scan.library_root} tree={scan.tree} active={path} select={select}
+          <SidebarTree keysByPath={new Map(scan.assets.map(a => [a.rel_path,itemId(a.url) || "path:" + a.rel_path]))} run={run} dropCategory={dropCategory} key={scan.library_root} tree={scan.tree} active={path} select={select}
             action={(action, path) => setPopup({kind: "category", action, path})}
             rename={(rel, name) => run(async () => {
               const next = await api.rename(rel, name);
@@ -205,7 +215,8 @@ export default function App() {
             assets={scan.assets} path={path} select={select} selected={detail?.rel_path}
             view={rel => run(async () => setDetail(await api.detail(rel)))} include={include} toggle={setInclude}
             search={search} adult={adult} sort={sort} descending={descending} create={create} run={run} revision={revision} />
-          {detail ? <AssetDetail key={detail.rel_path} asset={detail} paths={paths} run={run}
+          {detail ? <AssetDetail related={scan.assets.filter(a => itemId(detail.url) && itemId(a.url) === itemId(detail.url))}
+            productRoot={scan.product_roots[detail.rel_path]} switchTo={rel => run(async () => setDetail(await api.detail(rel)))} key={detail.rel_path} asset={detail} paths={paths} run={run}
             close={() => setDetail(undefined)} refresh={refresh} revision={revision} /> : <EmptyDetail />}
         </div>
         {destination === "main" && dropCount !== null && <div className="window-drop" role="status">
@@ -239,6 +250,14 @@ export default function App() {
               <p className="break-all">{scan.library_root}</p>
               <button className="outline-btn" disabled={busy} onClick={choose}><FolderOpen />切换库</button>
             </div>
+            <details className="my-3">
+              <summary>重新识别旧版下载库</summary>
+              <p>将旧索引中未明确指定的编号目录和单包目录从分类改列为待纳管商品。已纳管记录和素材文件保持原样。</p>
+              <button className="outline-btn" disabled={busy} onClick={() => run(async () => {
+                await refresh("", undefined, true);
+                setPopup({kind:"discover"});
+              })}>确认重新识别并查看新发现</button>
+            </details>
             <div className="settings-row">
               <span>已忽略的未注册项 · {scan.ignored_count}</span>
               <button className="outline-btn" disabled={busy || !scan.ignored_count} onClick={() => run(async () => {
@@ -250,6 +269,8 @@ export default function App() {
               })}>清除忽略列表</button>
             </div>
           </section>
+          <CatalogSettings />
+          <FeedbackSettings root={scan.library_root}/>
           <section className="part">
             <h3>主题模式</h3>
             <div className="theme-modes" role="group" aria-label="主题模式">
@@ -294,11 +315,12 @@ export default function App() {
             </label>
           </section>
         </Modal>}
-        {warning && <Modal title="资源已入库" close={() => setWarning("")}>
-          <p className="break-all">{warning}</p>
+        {warning && <Modal title="纳管结果" close={() => setWarning("")}>
+          <p className="break-all whitespace-pre-wrap max-h-64 overflow-auto">{warning}</p>
           <footer><button className="primary" onClick={() => setWarning("")}>知道了</button></footer>
         </Modal>}
         {popup?.kind === "asset" && <CreateAssetModal deleteSourceDefault={deleteSourceDefault}
+          assets={scan.assets} libraryRoot={scan.library_root}
           existingIsDir={popup.existing ? scan.untracked_dirs.find(d => d.rel_path === popup.existing)?.is_dir ?? true : undefined}
           existing={popup.existing} paths={paths}
           sources={popup.sources} dragging={destination === "create" && dropCount !== null}
@@ -309,7 +331,8 @@ export default function App() {
             close(); if (notice) setWarning(notice); setSearch(""); setAdult("all");
             run(() => refresh(category, rel));
           }} />}
-        {popup?.kind === "discover" && <UntrackedDrawer scan={scan} run={run} close={close}
+        {popup?.kind === "tasks" && <TaskCenter root={scan.library_root} run={run} busy={busy} close={close} refresh={()=>refresh()} /> }
+        {popup?.kind === "discover" && <UntrackedDrawer key={revision} report={setWarning} scan={scan} run={run} close={close}
           create={existing => setPopup({kind: "asset", existing, sources: []})} refresh={refresh} busy={busy} />}
         {popup?.kind === "category" && <Modal title={labels[popup.action]} close={close}>
           <form onSubmit={e => {
