@@ -1,3 +1,4 @@
+import { itemId } from "./useBoothPreview";
 import { CatalogSettings } from "./CatalogSettings";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { monitorCatalog } from "./catalogStore";
@@ -195,7 +196,7 @@ export default function App() {
           </button>
         </header>
         <div className="panes">
-          <SidebarTree run={run} dropCategory={dropCategory} key={scan.library_root} tree={scan.tree} active={path} select={select}
+          <SidebarTree keysByPath={new Map(scan.assets.map(a => [a.rel_path,itemId(a.url) || "path:" + a.rel_path]))} run={run} dropCategory={dropCategory} key={scan.library_root} tree={scan.tree} active={path} select={select}
             action={(action, path) => setPopup({kind: "category", action, path})}
             rename={(rel, name) => run(async () => {
               const next = await api.rename(rel, name);
@@ -208,7 +209,8 @@ export default function App() {
             assets={scan.assets} path={path} select={select} selected={detail?.rel_path}
             view={rel => run(async () => setDetail(await api.detail(rel)))} include={include} toggle={setInclude}
             search={search} adult={adult} sort={sort} descending={descending} create={create} run={run} revision={revision} />
-          {detail ? <AssetDetail key={detail.rel_path} asset={detail} paths={paths} run={run}
+          {detail ? <AssetDetail related={scan.assets.filter(a => itemId(detail.url) && itemId(a.url) === itemId(detail.url))}
+            productRoot={scan.product_roots[detail.rel_path]} switchTo={rel => run(async () => setDetail(await api.detail(rel)))} key={detail.rel_path} asset={detail} paths={paths} run={run}
             close={() => setDetail(undefined)} refresh={refresh} revision={revision} /> : <EmptyDetail />}
         </div>
         {destination === "main" && dropCount !== null && <div className="window-drop" role="status">

@@ -46,11 +46,17 @@ export function AssetGrid(p: Props) {
   }
   const query = p.search.trim().toLowerCase();
   const segments = p.path ? p.path.split("/") : [];
-  const visible = p.assets.filter(a =>
+  const filtered = p.assets.filter(a =>
     (p.adult === "all" || a.is_adult === (p.adult === "only")) &&
     (parent(a.rel_path) === p.path || (p.include && (!p.path || a.rel_path.startsWith(p.path + "/")))) &&
     (!query || [a.name, a.alias, leaf(a.rel_path), a.description, a.url, a.author, a.version, ...a.tags]
       .some(s => s.toLowerCase().includes(query))));
+  const cards = new Map<string, Asset>();
+  for (const a of filtered) {
+    const key = itemId(a.url) || "path:" + a.rel_path;
+    if (!cards.has(key) || a.rel_path === p.selected) cards.set(key,a);
+  }
+  const visible = [...cards.values()];
   visible.sort((a, b) => {
     if (p.sort === "published_at") {
       const left = Date.parse(a.published_at), right = Date.parse(b.published_at);

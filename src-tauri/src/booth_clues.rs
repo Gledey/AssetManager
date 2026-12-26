@@ -25,7 +25,7 @@ pub struct Clues {
     folder_id: Option<String>,
 }
 
-fn folder_id(path: &Path) -> Option<String> {
+pub(crate) fn folder_id(path: &Path) -> Option<String> {
     static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^\s*(?:【|\[)?([1-9][0-9]{4,8})(?:$|[\s_【\[（(】\]－-])").unwrap()
     });

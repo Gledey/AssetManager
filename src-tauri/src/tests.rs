@@ -350,3 +350,48 @@ fn scan_stops_at_assets_and_keeps_decisions() -> Result<()> {
     assert_eq!(next.missing_toml_dirs, ["分类/外套"]);
     Ok(())
 }
+
+#[test]
+fn product_scan_keeps_legacy_records_and_explicit_categories() -> Result<()> {
+    let (_tmp, store) = fixture()?;
+    let mut lib = store.library()?;
+    let dir = lib.root.join("1234567 coat");
+    fs::create_dir_all(dir.join("Textures"))?;
+    fs::write(dir.join("Textures/1.png"), "data")?;
+    let old = lib
+        .index
+        .tree
+        .categories
+        .entry("1234567 coat".into())
+        .or_default();
+    old.categories.entry("Textures".into()).or_default();
+    lib.initial = false;
+    let preview = lib.scan()?;
+    assert_eq!(preview.untracked_dirs.len(), 1);
+    assert_eq!(
+        preview.untracked_dirs[0].folder_id.as_deref(),
+        Some("1234567")
+    );
+    assert!(preview.tree.categories.is_empty());
+    assert!(!dir.join("_meta.toml").exists());
+    for version in ["v1", "v2"] {
+        fs::create_dir(dir.join(version))?;
+        fs::write(
+            dir.join(version).join("_meta.toml"),
+            "url = 'https://booth.pm/ja/items/1234567'",
+        )?;
+    }
+    let existing = lib.scan()?;
+    assert_eq!(existing.assets.len(), 2);
+    assert_eq!(existing.product_roots.len(), 2);
+    assert!(existing.untracked_dirs.is_empty());
+    fs::create_dir(lib.root.join("7654321 category"))?;
+    lib.confirm_as_category("7654321 category")?;
+    assert!(store
+        .library()?
+        .scan()?
+        .tree
+        .categories
+        .contains_key("7654321 category"));
+    Ok(())
+}
