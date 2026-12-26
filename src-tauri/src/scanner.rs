@@ -28,6 +28,31 @@ pub struct ScanResult {
     pub ignored_count: usize,
 }
 
+// A newly copied collection can contain numbered products below an unknown category.
+// Look through ordinary directories only; never inspect the inside of a managed asset.
+fn has_numbered_child(path: &Path, depth: u8) -> Result<bool> {
+    if depth == 0 {
+        return Ok(false);
+    }
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let child = entry.path();
+        if junk(&entry.file_name().to_string_lossy()) {
+            continue;
+        }
+        let meta = child.symlink_metadata()?;
+        if meta.is_dir()
+            && !link(&meta)
+            && !child.join(MARKER).try_exists()?
+            && (crate::booth_clues::folder_id(&child).is_some()
+                || has_numbered_child(&child, depth - 1)?)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 impl Library {
     pub fn scan(&mut self) -> Result<ScanResult> {
         let mut result = ScanResult {
@@ -129,6 +154,7 @@ impl Library {
                 || inside_product
                 || prior.categories.contains_key(&name)
                 || crate::booth_clues::folder_id(&path).is_some()
+                || has_numbered_child(&path, 3)?
             {
                 let empty = Tree::default();
                 let old = prior.categories.get(&name).unwrap_or(&empty);

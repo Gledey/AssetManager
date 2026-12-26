@@ -395,3 +395,62 @@ fn product_scan_keeps_legacy_records_and_explicit_categories() -> Result<()> {
         .contains_key("7654321 category"));
     Ok(())
 }
+
+#[test]
+fn adopt_in_place_rechecks_and_never_overwrites() -> Result<()> {
+    let (_tmp, store) = fixture()?;
+    let mut lib = store.library()?;
+    let dir = lib.root.join("1234567 V1");
+    fs::create_dir_all(dir.join("Assets"))?;
+    fs::write(dir.join("Assets/data"), b"original")?;
+    fs::create_dir(lib.root.join("1234567 V2"))?;
+    fs::create_dir(lib.root.join("2222222 stale"))?;
+    let root = lib.scan()?.library_root;
+    let row = |path: &str, id: &str| adoption::Row {
+        path: path.into(),
+        id: id.into(),
+        title: "coat".into(),
+        shop: "test".into(),
+    };
+    assert!(adoption::apply(&mut lib, "other", vec![row("1234567 V1", "1234567")]).is_err());
+    fs::write(
+        lib.root.join("2222222 stale/_meta.toml"),
+        "name = 'existing'",
+    )?;
+    let failures = adoption::apply(
+        &mut lib,
+        &root,
+        vec![
+            row("../outside", "1"),
+            row("2222222 stale", "2222222"),
+            row("1234567 V2", "9999999"),
+            row("1234567 V1", "1234567"),
+            row("1234567 V1", "1234567"),
+        ],
+    )?;
+    assert_eq!(failures.len(), 4);
+    assert_eq!(fs::read(dir.join("Assets/data"))?, b"original");
+    assert_eq!(
+        fs::read_to_string(lib.root.join("2222222 stale/_meta.toml"))?,
+        "name = 'existing'"
+    );
+    let original = fs::read(dir.join("_meta.toml"))?;
+    fs::create_dir_all(lib.root.join("new/shop/3333333 coat/Textures"))?;
+    assert!(lib
+        .scan()?
+        .untracked_dirs
+        .iter()
+        .any(|d| d.rel_path == "new/shop/3333333 coat"));
+    assert_eq!(
+        adoption::apply(
+            &mut lib,
+            &root,
+            vec![row("1234567 V1", "1234567"), row("1234567 V2", "1234567")]
+        )?
+        .len(),
+        1
+    );
+    assert_eq!(original, fs::read(dir.join("_meta.toml"))?);
+    assert_eq!(store.library()?.scan()?.assets.len(), 3);
+    Ok(())
+}
