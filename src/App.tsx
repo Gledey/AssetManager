@@ -129,8 +129,8 @@ export default function App() {
     setPath(next);
     setDetail(undefined);
   }
-  async function refresh(category = path, selection?: string) {
-    const result = await api.scan();
+  async function refresh(category = path, selection?: string, regroup = false) {
+    const result = await api.scan(regroup);
     setScan(result);
     setRevision(r => r + 1);
     select(categories(result.tree).includes(category) ? category : "");
@@ -245,6 +245,14 @@ export default function App() {
               <p className="break-all">{scan.library_root}</p>
               <button className="outline-btn" disabled={busy} onClick={choose}><FolderOpen />切换库</button>
             </div>
+            <details className="my-3">
+              <summary>重新识别旧版下载库</summary>
+              <p>将旧索引中未明确指定的编号目录和单包目录从分类改列为待纳管商品。已纳管记录和素材文件保持原样。</p>
+              <button className="outline-btn" disabled={busy} onClick={() => run(async () => {
+                await refresh("", undefined, true);
+                setPopup({kind:"discover"});
+              })}>确认重新识别并查看新发现</button>
+            </details>
             <div className="settings-row">
               <span>已忽略的未注册项 · {scan.ignored_count}</span>
               <button className="outline-btn" disabled={busy || !scan.ignored_count} onClick={() => run(async () => {

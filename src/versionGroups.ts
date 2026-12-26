@@ -5,14 +5,18 @@ export interface VersionItem {
 }
 
 export function compareVersions(a: string, b: string) {
-  const left = a.match(/\d+|[a-z]+/gi) ?? [];
-  const right = b.match(/\d+|[a-z]+/gi) ?? [];
-  for (let i = 0; i < Math.max(left.length, right.length); i++) {
-    const x = left[i] ?? "0", y = right[i] ?? "0";
-    const diff = x.localeCompare(y, "en", { numeric: true, sensitivity: "base" });
-    if (diff) return diff;
+  const parse=(v:string) => {
+    const parts=v.trim().toLowerCase().replace(/^v(?=\d)/,"").split("+")[0].match(/\d+|[a-z]+/g) ?? [];
+    const pos=parts.findIndex(p=>/^[a-z]/.test(p));
+    return {numbers:pos<0?parts:parts.slice(0,pos),suffix:pos<0?"":parts.slice(pos).join(".")};
+  };
+  const l=parse(a),r=parse(b);
+  for(let i=0;i<Math.max(l.numbers.length,r.numbers.length);i++){
+    const diff=(l.numbers[i]??"0").localeCompare(r.numbers[i]??"0","en",{numeric:true});
+    if(diff) return diff;
   }
-  return Number(!!a) - Number(!!b);
+  if(!l.suffix || !r.suffix) return Number(!l.suffix)-Number(!r.suffix) || Number(!!a)-Number(!!b);
+  return l.suffix.localeCompare(r.suffix,"en",{numeric:true});
 }
 
 // Only confirmed rows are submitted. Never infer identity from the version string.
@@ -27,7 +31,7 @@ export function groupVersions(items: VersionItem[], preferred = new Map<string, 
     members.sort((a, b) => compareVersions(b.version, a.version));
     const source = members.find(m => m.path === preferred.get(id)) ?? members[0];
     const paths = members.map(m => m.path);
-    const leaves = paths.map(path => path.split(/[\\/]/).at(-1)!.normalize("NFC").toLowerCase());
+    const leaves = paths.map(path => path.replace(/[\\/]+$/,"").split(/[\\/]/).at(-1)!.normalize("NFC").toLowerCase());
     return { id, paths, members, source, collision: new Set(leaves).size < paths.length };
   });
 }

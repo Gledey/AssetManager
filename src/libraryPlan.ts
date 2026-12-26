@@ -1,11 +1,15 @@
+import { compareVersions } from "./versionGroups.ts";
 import type { Scan } from "./api";
 import type { Candidate } from "./boothMatch";
 
-export function productCards<T extends {rel_path:string; url:string}>(assets:T[], idOf:(url:string) => string, selected?:string) {
+export function productCards<T extends {rel_path:string; url:string; version?:string; cover_path?:string|null; created_at?:string}>(assets:T[], idOf:(url:string) => string, selected?:string) {
   const cards = new Map<string,T>();
   for (const a of assets) {
     const key = idOf(a.url) || "path:" + a.rel_path;
-    if (!cards.has(key) || a.rel_path === selected) cards.set(key,a);
+    const prior=cards.get(key);
+    if (!prior || a.rel_path===selected || (prior.rel_path!==selected &&
+      (compareVersions(a.version??"",prior.version??"") || Number(!!a.cover_path)-Number(!!prior.cover_path) ||
+        (a.created_at??"").localeCompare(prior.created_at??""))>0)) cards.set(key,a);
   }
   return [...cards.values()];
 }

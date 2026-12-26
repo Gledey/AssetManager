@@ -64,9 +64,9 @@ fn allow_cover(app: &AppHandle, asset: &Asset) -> Result<()> {
 }
 
 #[tauri::command(async)]
-fn scan_library(state: Backend<'_>, app: AppHandle) -> Reply<ScanResult> {
+fn scan_library(state: Backend<'_>, app: AppHandle, regroup: Option<bool>) -> Reply<ScanResult> {
     run(state, |s| {
-        let result = s.library()?.scan()?;
+        let result = s.library()?.scan_with_regroup(regroup.unwrap_or(false))?;
         for asset in &result.assets {
             allow_cover(&app, asset)?
         }

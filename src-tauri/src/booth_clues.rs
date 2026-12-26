@@ -21,6 +21,7 @@ static ID: LazyLock<Regex> = LazyLock::new(|| {
 pub struct Clues {
     names: Vec<String>,
     ids: Vec<String>,
+    readme_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     folder_id: Option<String>,
 }
@@ -31,13 +32,22 @@ pub(crate) fn folder_id(path: &Path) -> Option<String> {
     });
     let name = path.file_name()?.to_str()?;
     let id = PREFIX.captures(name)?.get(1)?.as_str();
-    if id.len() == 8
-        && id.starts_with("20")
-        && chrono::NaiveDate::parse_from_str(id, "%Y%m%d").is_ok()
-    {
+    if looks_like_date(id) {
         return None;
     }
     Some(id.to_owned())
+}
+
+fn looks_like_date(id: &str) -> bool {
+    use chrono::NaiveDate;
+    match id.len() {
+        8 => id.starts_with("20") && NaiveDate::parse_from_str(id, "%Y%m%d").is_ok(),
+        6 => {
+            (id.starts_with("20") && (1..=12).contains(&id[4..].parse::<u8>().unwrap_or(0)))
+                || NaiveDate::parse_from_str(id, "%y%m%d").is_ok()
+        }
+        _ => false,
+    }
 }
 
 impl Clues {
@@ -47,7 +57,9 @@ impl Clues {
         };
         self.names.push(name.to_owned());
         if let Some(m) = ID.captures(name) {
-            self.ids.push(m[1].to_owned());
+            if !looks_like_date(&m[1]) {
+                self.ids.push(m[1].to_owned());
+            }
         }
         let lower = name.to_lowercase();
         if *remaining == 0
@@ -63,7 +75,12 @@ impl Clues {
         let mut bytes = Vec::new();
         if let Ok(file) = fs::File::open(path) {
             if file.take(64 * 1024).read_to_end(&mut bytes).is_ok() {
-                self.ids.extend(
+                let target = if lower.ends_with(".url") {
+                    &mut self.ids
+                } else {
+                    &mut self.readme_ids
+                };
+                target.extend(
                     URL.find_iter(&String::from_utf8_lossy(&bytes))
                         .filter_map(|m| {
                             booth::item_id(
@@ -131,8 +148,9 @@ pub fn collect(paths: Vec<PathBuf>) -> Clues {
             }
         }
     }
-    clues.ids.sort();
-    clues.ids.dedup();
+    let mut seen = std::collections::HashSet::new();
+    clues.ids.retain(|id| seen.insert(id.clone()));
+    clues.readme_ids.retain(|id| seen.insert(id.clone()));
     clues
 }
 
@@ -150,7 +168,7 @@ fn nested_links_and_limits() {
     ] {
         fs::write(root.join(file), format!("https://booth.pm/items/{id}")).unwrap();
     }
-    assert_eq!(collect(vec![root.to_owned()]).ids, ["42"]);
+    assert_eq!(collect(vec![root.to_owned()]).readme_ids, ["42"]);
 }
 
 #[test]
@@ -165,7 +183,8 @@ fn extracts_booth_links_and_labeled_ids_only() {
     )
     .unwrap();
     let clues = collect(vec![dir.path().to_owned()]);
-    assert_eq!(clues.ids, ["123", "23"]);
+    assert_eq!(clues.ids, ["123"]);
+    assert_eq!(clues.readme_ids, ["23"]);
     assert_eq!(clues.names.len(), 4);
 }
 
@@ -203,10 +222,30 @@ fn visit(
     let mut children = Vec::new();
     let mut boundary = false;
     let mut packages = 0;
-    for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(e) if top => return Err(e.to_string()),
+        Err(e) => {
+            eprintln!("跳过不可读目录 {} {e}", root.display());
+            return Ok(());
+        }
+    };
+    for entry in entries {
         *budget = budget.checked_sub(1).ok_or("超过两万条，请选择更小范围")?;
-        let path = entry.map_err(|e| e.to_string())?.path();
-        let meta = path.symlink_metadata().map_err(|e| e.to_string())?;
+        let path = match entry {
+            Ok(e) => e.path(),
+            Err(e) => {
+                eprintln!("跳过目录项 {e}");
+                continue;
+            }
+        };
+        let meta = match path.symlink_metadata() {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("跳过 {} {e}", path.display());
+                continue;
+            }
+        };
         let name = path.file_name().unwrap().to_string_lossy();
         if link(&meta) || name.starts_with(['.', '$']) || name == "__MACOSX" {
             continue;
@@ -237,31 +276,23 @@ fn visit(
             || (meta.is_file()
                 && matches!(
                     ext.as_str(),
-                    "zip"
-                        | "7z"
-                        | "rar"
-                        | "unitypackage"
-                        | "fbx"
-                        | "vrm"
-                        | "blend"
-                        | "psd"
-                        | "pdf"
-                        | "png"
-                        | "jpg"
-                        | "jpeg"
+                    "zip" | "7z" | "rar" | "unitypackage" | "fbx" | "vrm" | "blend"
                 ))
         {
             children.push((path, meta.is_dir()));
         }
     }
     // A bulk download directory can also contain a README or Unity packages.
-    if !top && ((boundary && packages < 20) || children.is_empty()) {
+    if !top && boundary && packages < 20 {
         items.push(root.to_owned());
     } else {
         for (path, dir) in children {
             if dir && depth > 1 {
                 visit(&path, depth - 1, false, items, budget)?;
-            } else {
+            } else if !dir
+                || folder_id(&path).is_some()
+                || fs::read_dir(&path).is_ok_and(|mut list| list.next().is_some())
+            {
                 items.push(path);
             }
             if items.len() > 10000 {
@@ -332,6 +363,8 @@ fn numbered_directories_are_atomic() {
     assert_eq!(c.ids, ["2607042"]);
     for s in [
         "20261225 Holiday",
+        "202601 shop",
+        "251225 Holiday",
         "1234",
         "1234567890 test",
         "test 1234567",
@@ -406,4 +439,13 @@ fn nested_shops_keep_products_intact() {
     let mut protected = Vec::new();
     visit(&root.join("shop/B"), 3, false, &mut protected, &mut 20000).unwrap();
     assert_eq!(protected, [root.join("shop/B")]);
+}
+
+#[test]
+fn preview_files_do_not_trigger_bulk_import() {
+    let tmp=tempfile::tempdir().unwrap();
+    for name in ["BOOTH_202601_Dress.zip","preview.png","guide.pdf"] {fs::write(tmp.path().join(name),"").unwrap();}
+    fs::create_dir(tmp.path().join("empty")).unwrap();
+    assert_eq!(split_dir(tmp.path(),3).unwrap().len(),1);
+    assert!(collect(vec![tmp.path().to_owned()]).ids.is_empty());
 }

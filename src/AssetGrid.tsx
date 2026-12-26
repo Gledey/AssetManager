@@ -52,6 +52,11 @@ export function AssetGrid(p: Props) {
     (parent(a.rel_path) === p.path || (p.include && (!p.path || a.rel_path.startsWith(p.path + "/")))) &&
     (!query || [a.name, a.alias, leaf(a.rel_path), a.description, a.url, a.author, a.version, ...a.tags]
       .some(s => s.toLowerCase().includes(query))));
+  const counts=new Map<string,number>();
+  for(const a of filtered) {
+    const id=itemId(a.url);
+    if(id) counts.set(id,(counts.get(id)??0)+1);
+  }
   const visible = productCards(filtered,itemId,p.selected);
   visible.sort((a, b) => {
     if (p.sort === "published_at") {
@@ -104,6 +109,7 @@ export function AssetGrid(p: Props) {
             }}>
             <div className="relative">
               <Cover asset={a} revision={p.revision} />
+              {(counts.get(itemId(a.url))??0)>1 && <span className="absolute right-2 bottom-2 rounded bg-black/70 text-white text-xs px-2 py-1">{counts.get(itemId(a.url))} 个目录</span>}
               {a.is_adult && <span className="adult-badge absolute left-2 bottom-2">R-18</span>}
             </div>
             <div className="p-3">

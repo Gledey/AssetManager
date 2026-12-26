@@ -49,3 +49,15 @@ test("explicit ids, ambiguity, deduplication, correction and top three limit", (
   const learned = rank(rows, {names:["SnowDress"], ids:[]}, [["snowdress", "42"]]);
   assert.equal(learned[0].id, "42");
 });
+
+test("README references cannot displace explicit corrections, short CJK clues and shop search",()=>{
+ const products=["猫耳セット","Cloudy","HatBox","SunDress","SnowDress"].map((title,i)=>({title,shop:"XY",aliases:[],id:String(100001+i)}));
+ const match=prepareMatcher(products);
+ assert.equal(match({ids:[],names:["猫耳"]})[0].id,"100001");
+ assert.equal(match({ids:[],names:[],query:"XY"}).length,5);
+ assert.equal(match({ids:[],names:[],query:"100005"})[0].title,"SnowDress");
+ const clue={names:["SnowDress.zip"],ids:[],readme_ids:["100004","100002","100001","100003"]};
+ assert.equal(match(clue)[0].id,"100005");
+ assert.equal(match(clue,[["snowdress","100003"]])[0].id,"100003");
+ assert.equal(match({...clue,names:[]})[0].id,"100004");
+});

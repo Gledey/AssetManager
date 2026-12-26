@@ -1,9 +1,10 @@
 import type { Product } from "./boothCatalog";
 import { readings } from "./boothReadings.ts";
 
-export interface Clues { names: string[]; ids: string[]; folder_id?: string }
+export interface Clues { names: string[]; ids: string[]; folder_id?: string; readme_ids?: string[]; query?: string }
 export interface Candidate extends Product {
   reason: string;
+  titleContained?: boolean;
   score: number;
   confident: boolean;
 }
@@ -47,11 +48,13 @@ export function prepareMatcher(products: Product[]) {
     return { product, labels, shop: normalize(product.shop), variants: alternates(labels.map(l => l.name)) };
   });
   const owners = new Map<string, string>();
-  // A substring match needs a shared trigram. Keep shorter exact keys separately.
+  // Include CJK bigrams so two-character clues can reach longer titles.
   const postings = new Map<string, Set<number>>();
   function grams(key: string) {
     if (key.length < 3) return [key];
-    return Array.from({ length: key.length - 2 }, (_, i) => key.slice(i, i + 3));
+    const parts = Array.from({ length: key.length - 2 }, (_, i) => key.slice(i, i + 3));
+    for (let i=0;i+1<key.length;i++) if (/^[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}]{2}$/u.test(key.slice(i,i+2))) parts.push(key.slice(i,i+2));
+    return parts;
   }
   index.forEach(({ labels, variants }, i) => {
     for (const name of [...labels.map(l => l.name), ...variants]) {
@@ -71,6 +74,17 @@ export function prepareMatcher(products: Product[]) {
     }
   }
   return (clues: Clues, learned: [string, string][] = []) => {
+    const query = clues.query?.trim().normalize("NFKC").toLowerCase();
+    if (query) {
+      const result: Candidate[] = [];
+      for (const p of rows.values()) {
+        const labels=[p.title,p.shop,...p.aliases].map(s=>s.normalize("NFKC").toLowerCase());
+        const score=p.id===query ? 110 : labels.includes(query) ? 90 :
+          labels.some(s=>s.includes(query) || (normalize(query) && normalize(s).includes(normalize(query)))) ? 60 : 0;
+        if(score) result.push({...p,score,confident:false,reason:p.id===query?"商品编号":"关键词匹配"});
+      }
+      return result.sort((a,b)=>b.score-a.score).slice(0,10);
+    }
     const id = clues.folder_id;
     if (id && /^[1-9]\d{4,8}$/.test(id)) {
       const item = rows.get(id);
@@ -90,22 +104,23 @@ export function prepareMatcher(products: Product[]) {
       }
     }
     const numbers = new Set(clues.names.flatMap(n => n.normalize("NFKC").match(/(?<!\d)[1-9]\d{5,8}(?!\d)/g) ?? [])
-      .filter(id => !/^20\d{6}$/.test(id) && rows.has(id)));
+      .filter(id => !/^20\d{6}$|^20\d\d(?:0[1-9]|1[0-2])$|^\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/.test(id) && rows.has(id)));
+    const readme = new Set((clues.readme_ids ?? []).filter(id=>/^[1-9]\d{0,18}$/.test(id)));
     const direct = new Set(clues.ids.filter(id => /^[1-9]\d{0,18}$/.test(id)));
     const known = new Map<string, string>();
     for (const [key, id] of learned) {
       if (keys.includes(key) && /^[1-9]\d{0,18}$/.test(id)) known.set(id, key);
     }
     const results: Candidate[] = [];
-    for (const id of new Set([...direct, ...known.keys()])) {
+    for (const id of new Set([...known.keys(), ...direct, ...readme])) {
       if (!rows.has(id)) results.push({ id, title: "BOOTH #" + id, aliases: [], shop: "",
-        score: direct.has(id) ? 110 : 100, reason: direct.has(id) ? "商品链接或 ID" : "本机确认过的名称", confident: false });
+        score: known.has(id) ? 115 : direct.has(id) ? 105 : 61, reason: known.has(id) ? "本机确认过的名称" : direct.has(id) ? "商品链接或 ID" : "说明文档链接", confident: false });
     }
     const shortlist = new Set<number>();
     for (const key of [...keys, ...variants]) {
       for (const g of grams(key)) for (const i of postings.get(g) ?? []) shortlist.add(i);
     }
-    for (const id of [...direct, ...known.keys(), ...numbers]) {
+    for (const id of [...known.keys(), ...direct, ...numbers, ...readme]) {
       const i = positions.get(id);
       if (i !== undefined) shortlist.add(i);
     }
@@ -113,12 +128,13 @@ export function prepareMatcher(products: Product[]) {
       const {product, labels, shop, variants: forms} = index[i];
       let score = 0;
       let reason = "";
-      if (direct.has(product.id)) {
-        score = 110;
-        reason = "素材中的商品链接或 ID";
-      } else if (known.has(product.id)) {
-        score = 100;
+      let titleContained = false;
+      if (known.has(product.id)) {
+        score = 115;
         reason = "本机确认过的名称";
+      } else if (direct.has(product.id)) {
+        score = 105;
+        reason = "素材中的商品链接或 ID";
       } else if (numbers.has(product.id)) {
         score = 82;
         reason = "文件中的数字与商品编号一致";
@@ -133,10 +149,11 @@ export function prepareMatcher(products: Product[]) {
           for (const key of keys) {
             if (/\d$/.test(key) && /\d$/.test(name) && key.match(/\d+$/)?.[0] !== name.match(/\d+$/)?.[0]) continue;
             const value = key === name ? (fragment ? 74 : key.length <= 3 ? 80 : 90) :
-              key.includes(name) && (name.length >= 5 || /[^\x00-\x7f]{3}/.test(name)) ? 76 :
-              name.includes(key) && (key.length >= 5 || /[^\x00-\x7f]{3}/.test(key)) ? 64 : 0;
+              key.includes(name) && name.length >= key.length * 0.55 && (name.length >= 5 || /[^\x00-\x7f]{2}/.test(name)) ? 64 :
+              name.includes(key) && (key.length >= name.length * 0.55 || /[^\x00-\x7f]{2}/.test(key)) ? 60 : 0;
             if (value > score) {
               score = value;
+              titleContained = !fragment && !alias && key !== name && key.includes(name);
               reason = (alias ? "别名" : "商品名") + (key === name && !fragment ? "一致" : "部分相符");
             }
           }
@@ -151,9 +168,13 @@ export function prepareMatcher(products: Product[]) {
           reason = "假名读音、日英词或简化名称相符";
         }
       }
-      if (score) results.push({ ...product, score, reason, confident: false });
+      if (readme.has(product.id)) {
+        if (!score) {score=61; reason="说明文档链接";}
+        else {score+=3; reason+=" · 说明文档佐证";}
+      }
+      if (score) results.push({ ...product, score, reason, confident: false, titleContained });
     }
-    results.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+    results.sort((a, b) => b.score - a.score);
     const best = results[0];
     if (best && best.score >= 85 && best.score - (results[1]?.score ?? 0) >= 9 &&
         ![...direct, ...known.keys(), ...numbers].some(id => id !== best.id)) best.confident = true;

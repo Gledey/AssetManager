@@ -366,7 +366,8 @@ fn product_scan_keeps_legacy_records_and_explicit_categories() -> Result<()> {
         .or_default();
     old.categories.entry("Textures".into()).or_default();
     lib.initial = false;
-    let preview = lib.scan()?;
+    assert!(lib.scan()?.tree.categories.contains_key("1234567 coat"));
+    let preview = lib.scan_with_regroup(true)?;
     assert_eq!(preview.untracked_dirs.len(), 1);
     assert_eq!(
         preview.untracked_dirs[0].folder_id.as_deref(),
@@ -608,25 +609,37 @@ fn public_booth_details_and_cover_smoke() -> Result<()> {
 
 #[test]
 fn stop_and_rate_limit_skip_remaining_network_requests() -> Result<()> {
-    for limited in [true,false] {
-        let (_tmp,store)=fixture()?;
-        let mut lib=store.library()?;
-        let root=lib.index.library_root.clone();
-        let mut rows=vec![];
-        for id in ["1234567","1234568","1234569"] {
+    for limited in [true, false] {
+        let (_tmp, store) = fixture()?;
+        let mut lib = store.library()?;
+        let root = lib.index.library_root.clone();
+        let mut rows = vec![];
+        for id in ["1234567", "1234568", "1234569"] {
             fs::create_dir(lib.root.join(id))?;
-            rows.push(adoption::Row{id:id.into(),path:id.into()});
+            rows.push(adoption::Row {
+                id: id.into(),
+                path: id.into(),
+            });
         }
-        let scan=lib.scan()?;
-        let mut calls=0;
-        let result=adoption::apply(&mut lib,&root,rows,|_|{
-            calls+=1;
-            Err(booth::HttpStatus(429).into())
-        },|_,_|panic!(),|_,_,_|limited,|_,_,_|panic!(),scan)?;
-        assert_eq!(calls,usize::from(limited));
-        assert_eq!(result.limited,if limited {2} else {0});
-        assert_eq!(result.cancelled,if limited {0} else {3});
-        assert_eq!(lib.scan()?.untracked_dirs.len(),3);
+        let scan = lib.scan()?;
+        let mut calls = 0;
+        let result = adoption::apply(
+            &mut lib,
+            &root,
+            rows,
+            |_| {
+                calls += 1;
+                Err(booth::HttpStatus(429).into())
+            },
+            |_, _| panic!(),
+            |_, _, _| limited,
+            |_, _, _| panic!(),
+            scan,
+        )?;
+        assert_eq!(calls, usize::from(limited));
+        assert_eq!(result.limited, if limited { 2 } else { 0 });
+        assert_eq!(result.cancelled, if limited { 0 } else { 3 });
+        assert_eq!(lib.scan()?.untracked_dirs.len(), 3);
     }
     Ok(())
 }
