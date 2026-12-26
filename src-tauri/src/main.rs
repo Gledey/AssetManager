@@ -1,6 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod adoption;
 mod booth;
+mod booth_clues;
+mod catalog_fetch;
 #[cfg(windows)]
 mod folder_cover;
 mod index_store;
@@ -20,6 +23,21 @@ use tauri::{AppHandle, Manager, State};
 
 type Backend<'a> = State<'a, Mutex<Store>>;
 type Reply<T> = Result<T, String>;
+
+#[tauri::command]
+async fn booth_clues(
+    state: Backend<'_>,
+    sources: Vec<String>,
+    existing: Option<String>,
+) -> Reply<booth_clues::Clues> {
+    let paths = match existing {
+        Some(rel) => vec![run(state, |s| s.library()?.pending(&rel))?],
+        None => sources.into_iter().map(Into::into).collect(),
+    };
+    tauri::async_runtime::spawn_blocking(move || booth_clues::collect(paths))
+        .await
+        .map_err(|e| e.to_string())
+}
 
 fn run<T>(state: Backend<'_>, f: impl FnOnce(&Store) -> Result<T>) -> Reply<T> {
     let store = state.lock().map_err(|_| "资源库状态异常，请重启")?;
@@ -213,15 +231,52 @@ async fn create_asset(app: AppHandle, input: CreateAssetInput) -> Reply<booth::C
     .map_err(|e| format!("创建任务中断：{e}"))?
 }
 
+#[tauri::command]
+async fn adopt_products(
+    app: AppHandle,
+    root: String,
+    rows: Vec<adoption::Row>,
+    progress: tauri::ipc::Channel<(usize, usize, String)>,
+) -> Reply<Vec<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run(app.state(), |s| {
+            adoption::apply(
+                &mut s.library()?,
+                &root,
+                rows,
+                |id| adoption::request(|| booth::fetch(id)),
+                |url, dir| adoption::request(|| booth::download(url, dir)),
+                |index, total, id| {
+                    if index > 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(650));
+                    }
+                    progress.send((index + 1, total, id.to_owned()))?;
+                    Ok(())
+                },
+            )
+        })
+    })
+    .await
+    .map_err(|e| format!("批量纳管中断，请刷新后检查：{e}"))?
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(booth::Pending::default())
         .manage(Mutex::new(Store::resolve().expect("无法初始化数据目录")))
         .invoke_handler(tauri::generate_handler![
+            adopt_products,
             fetch_booth_preview,
             import_booth,
             detect_version,
+            booth_clues,
+            booth_clues::split_booth_folder,
+            booth_clues::batch_clues,
+            catalog_fetch::fetch_catalog_part,
+            catalog_fetch::resolve_catalog_ids,
+            catalog_fetch::catalog_has_token,
+            catalog_fetch::save_catalog_token,
             get_library_root,
             set_library_root,
             scan_library,

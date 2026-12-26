@@ -1,44 +1,130 @@
+import { useState } from "react";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { useLibraryProducts } from "./useLibraryProducts";
+import { adoptionRows } from "./libraryPlan";
 import { api, type Scan, type Run } from "./api";
-import { File, Folder } from "lucide-react";
+import { File } from "lucide-react";
 import { Modal } from "./shared";
 
 interface Props {
   scan: Scan;
+  report: (message:string) => void;
   close: () => void;
   create: (rel: string) => void;
   run: Run;
   refresh: () => Promise<void>;
   busy: boolean;
 }
-export function UntrackedDrawer({scan, close, create, run, refresh, busy}: Props) {
+export function UntrackedDrawer({scan, close, create, run, refresh, busy, report}: Props) {
+  const {groups, notice, loading} = useLibraryProducts(scan);
+  const [included,setIncluded] = useState(new Set<string>());
+  const [excluded,setExcluded] = useState(new Set<string>());
+  const [confirm,setConfirm] = useState(false);
+  const [review,setReview] = useState(false);
+  const chosen = groups.filter(g => (g.ready && !excluded.has(g.key)) || included.has(g.key));
+  const rows = adoptionRows(chosen,included);
+  const pending = groups.filter(g => !g.ready);
+  const loose = scan.untracked_dirs.filter(d => !d.is_dir);
+  type Progress = [number,number,string];
+  const [step,setStep] = useState<Progress>();
+  const commit = () => run(async () => {
+    const progress = new Channel<Progress>();
+    progress.onmessage = setStep;
+    setStep([0,0,""]);
+    let failures: string[];
+    try {
+      failures = await invoke<string[]>("adopt_products", {root:scan.library_root,rows,progress});
+    } catch (error) {
+      close();
+      await refresh();
+      throw error;
+    }
+    close();
+    report("已原地纳管并同步 BOOTH 信息 " + (rows.length - failures.length) + " 个目录，跳过 " + failures.length + " 个。" +
+      (failures.length ? "未写入的目录可在新发现中核对后重试。 " + failures.join(" ／ ") : ""));
+    await refresh();
+  });
   const resolve = (rel: string, ignore = false) => run(async () => {
     await (ignore ? api.ignoreMany([rel]) : api.confirm(rel));
     await refresh();
   });
+  if (step) return <Modal title="原地纳管并同步 BOOTH" busy close={close}>
+    <section role="status" className="space-y-3">
+      {step[1] ? <>
+        <p>正在同步商品 {step[0]} / {step[1]} · #{step[2]}</p>
+        <progress className="w-full" max={step[1]} value={step[0]-1} />
+        <p className="break-all">{chosen.find(g => g.match?.id === step[2])?.match?.title}</p>
+      </> : <p>正在重新检查 {rows.length} 个目录…</p>}
+      <p className="muted">逐件下载商品信息和封面，请保持应用运行。已有本地封面会保留。</p>
+    </section>
+  </Modal>;
   return <Modal title="新发现" close={close} busy={busy}>
-    {scan.missing_toml_dirs.length > 0 && <h3>资源缺少 _meta.toml</h3>}
-    {scan.missing_toml_dirs.map(rel => <div key={rel} className="discovery">
+    {!confirm && scan.missing_toml_dirs.length > 0 && <h3>资源缺少 _meta.toml</h3>}
+    {!confirm && scan.missing_toml_dirs.map(rel => <div key={rel} className="discovery">
       <p>{rel}</p>
       <div>
         <button className="primary" onClick={() => create(rel)}>补建 _meta.toml</button>
         <button className="outline-btn" onClick={() => resolve(rel)}>转为普通分类</button>
       </div>
     </div>)}
-    {scan.untracked_dirs.length > 0 && <div className="flex items-center justify-between gap-3">
-      <h3>未纳管的文件与文件夹 · {scan.untracked_dirs.length}</h3>
-      <button className="subtle" disabled={busy} onClick={() => run(async () => {
-        await api.ignoreMany(scan.untracked_dirs.map(item => item.rel_path));
-        await refresh();
-      })}>忽略全部</button>
-    </div>}
-    {scan.untracked_dirs.map(({rel_path: rel, is_dir, has_direct_files: files}) => <div key={rel} className="discovery">
-      <p className="flex items-start gap-2">{is_dir ? <Folder /> : <File />}<span>{rel}</span></p>
-      <small>{is_dir ? (files ? "文件夹含直接文件，建议纳管为资源" : "顶层无文件，建议确认为分类") : "未纳管的散文件，可移动到新资源文件夹"}</small>
-      <div>
-        <button className={is_dir && !files ? "outline-btn" : "primary"} disabled={busy} onClick={() => create(rel)}>纳管为资源</button>
-        {is_dir && <button className="outline-btn" disabled={busy} onClick={() => resolve(rel)}>确认为分类</button>}
-        <button className="subtle" disabled={busy} onClick={() => resolve(rel, true)}>忽略</button>
-      </div>
-    </div>)}
+    {groups.length > 0 && <>
+      <h3>商品预览 · {groups.length} 组</h3>
+      {notice && <p className="muted break-all">{notice}</p>}
+      {loading ? <p role="status">正在匹配商品目录…</p> : <>
+        <p>已选 {chosen.length} 组 · {rows.length} 个目录　待核对 {pending.filter(g => !included.has(g.key)).length} 组</p>
+        <p className="muted">确认后联网同步 BOOTH 商品名、店铺、链接、发布时间、年龄限制、标签和首图。在原目录新增 _meta.toml 和缺少的封面，保留本地版本和已有封面。下载失败的目录留待重试。</p>
+        <div className="flex flex-wrap gap-2 my-3">
+          {confirm ? <>
+            <button className="primary" disabled={busy || !rows.length} onClick={commit}>确认纳管并同步 {rows.length} 个目录</button>
+            <button className="outline-btn" disabled={busy} onClick={() => setConfirm(false)}>返回预览</button>
+          </> : <>
+            <button className="primary" disabled={busy || !rows.length} onClick={() => setConfirm(true)}>原地批量纳管</button>
+            <button className="outline-btn" onClick={() => {setIncluded(new Set()); setExcluded(new Set(chosen.length ? groups.map(g => g.key) : []));}}>{chosen.length ? "取消全选" : "选中高置信项"}</button>
+            <button className="outline-btn" onClick={() => setReview(!review)}>{review ? "全部商品" : "仅待核对"}</button>
+          </>}
+        </div>
+      </>}
+      {(confirm ? chosen : review ? pending : groups).map(g => <div key={g.key} className="py-3 border-t border-current/15">
+        <label className="flex items-center gap-2">
+          {!g.ready && g.match && g.match.title !== "BOOTH #" + g.match.id && <input type="checkbox" disabled={busy || confirm}
+            checked={included.has(g.key)} onChange={() => {
+              const next = new Set(included);
+              if (!next.delete(g.key)) next.add(g.key);
+              setIncluded(next);
+            }} />}
+          {g.ready && <input type="checkbox" disabled={busy || confirm} checked={!excluded.has(g.key)} onChange={() => {
+            const next = new Set(excluded);
+            if (!next.delete(g.key)) next.add(g.key);
+            setExcluded(next);
+          }} />}
+          <span className="break-all">{g.match?.title || (g.entries[0].folder_id ? "BOOTH #" + g.key : g.entries[0].rel_path)}
+          {g.match && g.match.title !== "BOOTH #" + g.match.id && " · " + g.match.shop + " #" + g.match.id}
+          {g.entries.length > 1 && " · " + g.entries.length + " 个目录"}</span>
+        </label>
+        {!loading && <small>{g.existing ? "库内已有，勾选可追加目录" : g.ready ? g.match?.reason : "待核对 · " + (g.match?.reason || "没有候选")}</small>}
+        {g.entries.map(d => <details key={d.rel_path}>
+          <summary className="muted break-all cursor-pointer">{d.rel_path}</summary>
+          {!confirm && <div className="flex gap-2 flex-wrap my-2">
+            <button className="outline-btn" disabled={busy} onClick={() => create(d.rel_path)}>手动纳管</button>
+            <button className="outline-btn" disabled={busy} onClick={() => resolve(d.rel_path)}>确认为分类</button>
+            <button className="subtle" disabled={busy} onClick={() => resolve(d.rel_path,true)}>忽略</button>
+          </div>}
+        </details>)}
+      </div>)}
+    </>}
+    {!confirm && loose.length > 0 && <details>
+      <summary className="cursor-pointer">其他散文件 · {loose.length}（不参与原地批量纳管）</summary>
+      {loose.map(({rel_path:rel}) => <div key={rel} className="discovery">
+        <p className="break-all"><File />{rel}</p>
+        <div>
+          <button className="outline-btn" disabled={busy} onClick={() => create(rel)}>纳管为资源</button>
+          <button className="subtle" disabled={busy} onClick={() => resolve(rel,true)}>忽略</button>
+        </div>
+      </div>)}
+    </details>}
+    {!confirm && scan.untracked_dirs.length > 0 && <button className="subtle" disabled={busy} onClick={() => run(async () => {
+      await api.ignoreMany(scan.untracked_dirs.map(item => item.rel_path));
+      await refresh();
+    })}>忽略全部未纳管项</button>}
   </Modal>;
 }
