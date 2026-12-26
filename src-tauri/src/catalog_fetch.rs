@@ -1,0 +1,333 @@
+use reqwest::{blocking::Client, redirect::Policy};
+use std::{io::Read, time::Duration};
+use url::Url;
+
+fn address(value: &str) -> Option<Url> {
+    let url = Url::parse(value).ok()?;
+    let name = url.path_segments()?.next_back()?;
+    let hash = name.strip_suffix(".json")?;
+    let valid =
+        hash == "manifest" || (hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit()));
+    (valid
+        && url.scheme() == "https"
+        && url.host().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none())
+    .then_some(url)
+}
+
+#[cfg(windows)]
+mod vault {
+    use windows_sys::Win32::Security::Credentials::*;
+    pub fn read(key: &str) -> Result<Option<String>, String> {
+        let name: Vec<_> = key.encode_utf16().chain([0]).collect();
+        let mut ptr = std::ptr::null_mut();
+        // Windows owns the returned buffer until CredFree. Copy before releasing it.
+        unsafe {
+            if CredReadW(name.as_ptr(), CRED_TYPE_GENERIC, 0, &mut ptr) == 0 {
+                return if std::io::Error::last_os_error().raw_os_error() == Some(1168) {
+                    Ok(None)
+                } else {
+                    Err("无法读取系统凭据".into())
+                };
+            }
+            let n = (*ptr).CredentialBlobSize as usize;
+            let data = if n == 0 {
+                Vec::new()
+            } else {
+                std::slice::from_raw_parts((*ptr).CredentialBlob, n).to_vec()
+            };
+            CredFree(ptr.cast());
+            String::from_utf8(data)
+                .map(Some)
+                .map_err(|_| "无效的目录凭据".into())
+        }
+    }
+    pub fn save(key: &str, token: String) -> Result<(), String> {
+        let mut name: Vec<_> = key.encode_utf16().chain([0]).collect();
+        let mut data = token.into_bytes();
+        let ok = if data.is_empty() {
+            unsafe { CredDeleteW(name.as_ptr(), CRED_TYPE_GENERIC, 0) != 0 }
+        } else {
+            let credential = CREDENTIALW {
+                Type: CRED_TYPE_GENERIC,
+                TargetName: name.as_mut_ptr(),
+                Persist: CRED_PERSIST_LOCAL_MACHINE,
+                CredentialBlobSize: data.len() as u32,
+                CredentialBlob: data.as_mut_ptr(),
+                ..Default::default()
+            };
+            unsafe { CredWriteW(&credential, 0) != 0 }
+        };
+        ok.then_some(()).ok_or_else(|| "无法修改系统凭据".into())
+    }
+}
+#[cfg(not(windows))]
+mod vault {
+    pub fn read(_: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    pub fn save(_: &str, _: String) -> Result<(), String> {
+        Err("保存 Token 需要 Windows 凭据管理器".into())
+    }
+}
+fn scope(url: &Url) -> String {
+    format!("AssetManager:catalog:{}", url.join("./").unwrap())
+}
+#[tauri::command]
+pub fn catalog_has_token(url: String) -> Result<bool, String> {
+    Ok(vault::read(&scope(&address(&url).ok_or("无效的目录地址")?))?.is_some())
+}
+#[tauri::command]
+pub fn save_catalog_token(url: String, token: String) -> Result<(), String> {
+    vault::save(&scope(&address(&url).ok_or("无效的目录地址")?), token)
+}
+#[tauri::command]
+pub async fn resolve_catalog_ids(
+    url: String,
+    ids: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    if ids.is_empty()
+        || ids.len() > 250
+        || ids.iter().any(|id| {
+            !(5..=9).contains(&id.len())
+                || id.starts_with('0')
+                || !id.bytes().all(|b| b.is_ascii_digit())
+        })
+    {
+        return Err("请提供有效的商品编号".into());
+    }
+    let manifest = address(&url).ok_or("无效目录")?;
+    if manifest.as_str() != "https://moliyue.xyz/assetmanager/catalog/manifest.json" {
+        return Err("该目录未启用编号核验".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let token = vault::read(&scope(&manifest))?.ok_or("请先在设置中同步商品数据库")?;
+        let client = Client::builder()
+            .redirect(Policy::none())
+            .timeout(Duration::from_secs(45))
+            .build()
+            .map_err(|_| "无法初始化网络")?;
+        let response = client
+            .post(manifest.join("resolve").unwrap())
+            .bearer_auth(token)
+            .json(&ids)
+            .send()
+            .map_err(|_| "编号核验服务不可用")?;
+        if !response.status().is_success() {
+            return Err(format!("编号核验失败 {}", response.status()));
+        }
+        serde_json::from_reader(response.take(1024 * 1024)).map_err(|_| "无效核验结果".into())
+    })
+    .await
+    .map_err(|_| "核验任务失败")?
+}
+
+#[tauri::command]
+pub async fn fetch_catalog_part(
+    url: String,
+    token: Option<String>,
+) -> Result<tauri::ipc::Response, String> {
+    let address = address(&url).ok_or("无效的 HTTPS 目录地址")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        static CLIENT: std::sync::OnceLock<Result<Client, reqwest::Error>> =
+            std::sync::OnceLock::new();
+        let client = CLIENT
+            .get_or_init(|| {
+                Client::builder()
+                    .redirect(Policy::none())
+                    .timeout(Duration::from_secs(45))
+                    .build()
+            })
+            .as_ref()
+            .map_err(|_| "无法初始化网络")?;
+        let token = match token {
+            Some(value) => Some(value),
+            None => vault::read(&scope(&address))?,
+        };
+        let manifest = address.path().ends_with("/manifest.json");
+        let mut request = client.get(address).header("Cache-Control", "no-cache");
+        if manifest {
+            request = request.header("Accept", "application/vnd.assetmanager.catalog.v2+json");
+        }
+        if let Some(value) = token {
+            request = request.bearer_auth(value);
+        }
+        let response = request.send().map_err(|error| {
+            if error.is_timeout() {
+                "商品目录连接超时，请检查网络并重试"
+            } else {
+                "无法连接商品目录"
+            }
+        })?;
+        if matches!(response.status().as_u16(), 401 | 403) {
+            return Err("目录拒绝访问，请在设置中检查 Token".into());
+        }
+        if !response.status().is_success() {
+            return Err(format!("商品目录返回 {}", response.status()));
+        }
+        const MAX: u64 = 4 * 1024 * 1024;
+        let mut data = Vec::new();
+        response
+            .take(MAX + 1)
+            .read_to_end(&mut data)
+            .map_err(|_| "目录读取失败")?;
+        if data.len() as u64 > MAX {
+            return Err("目录分片过大".into());
+        }
+        Ok(tauri::ipc::Response::new(data))
+    })
+    .await
+    .map_err(|_| "目录下载任务失败")?
+}
+
+#[test]
+fn only_https_catalog_requests() {
+    assert!(address("https://example.org/catalog/manifest.json").is_some());
+    for url in [
+        "http://example.org/manifest.json",
+        "https://example.org/private",
+        "https://user@example.org/manifest.json",
+        "https://example.org/manifest.json?key=abc",
+    ] {
+        assert!(address(url).is_none());
+    }
+}
+#[test]
+fn scoped_to_catalog_directory() {
+    let key = |x: &str| scope(&address(x).unwrap());
+    let m = key("https://example.org/a/manifest.json");
+    assert_eq!(
+        m,
+        key(&format!("https://example.org/a/{}.json", "a".repeat(64)))
+    );
+    assert_ne!(m, key("https://example.org/b/manifest.json"));
+    assert_ne!(m, key("https://elsewhere.org/a/manifest.json"));
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires a configured Windows catalog credential and a live HTTPS endpoint"]
+fn authenticated_catalog_smoke_test() {
+    let url = std::env::var("ASSET_CATALOG_TEST_URL").expect("set ASSET_CATALOG_TEST_URL");
+    assert!(catalog_has_token(url.clone()).unwrap());
+    tauri::async_runtime::block_on(fetch_catalog_part(url, None))
+        .map(|_| ())
+        .unwrap();
+}
+
+#[derive(serde::Deserialize)]
+pub struct Descriptor {
+    digest: String,
+    size: usize,
+}
+
+fn detail_digest(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write;
+    let mut digest = String::from("sha256:");
+    for byte in Sha256::digest(data) {
+        write!(&mut digest, "{byte:02x}").unwrap();
+    }
+    digest
+}
+
+fn decode_detail(
+    id: &str,
+    desc: &Descriptor,
+    data: &[u8],
+    now: u64,
+) -> Option<crate::booth::Product> {
+    if data.len() != desc.size || detail_digest(data) != desc.digest {
+        return None;
+    }
+    let raw: serde_json::Value = serde_json::from_slice(data).ok()?;
+    if raw["id"].as_str()? != id
+        || now.checked_sub(raw["fetched"].as_u64()?)? > 86400
+        || !raw["is_adult"].is_boolean()
+        || !raw["tags"].is_array()
+        || !raw["images"].is_array()
+        || raw["name"].as_str()?.trim().is_empty()
+        || raw["shop"]["name"].as_str()?.trim().is_empty()
+    {
+        return None;
+    }
+    if let Some(url) = raw["url"].as_str() {
+        if crate::booth::item_id(url).ok()? != id {
+            return None;
+        }
+    }
+    let product: crate::booth::Product = serde_json::from_value(raw).ok()?;
+    if let Some(src) = product.cover() {
+        let url = Url::parse(src).ok()?;
+        if url.scheme() != "https"
+            || url.host_str() != Some("booth.pximg.net")
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.port().is_some()
+        {
+            return None;
+        }
+    }
+    Some(product)
+}
+
+// Only the configured first-party origin may receive the reader credential.
+// Never forward the token to an image host or follow a redirect.
+pub fn detail(id: &str, desc: &Descriptor) -> Option<crate::booth::Product> {
+    let hash = desc.digest.strip_prefix("sha256:")?;
+    if hash.len() != 64
+        || !hash.bytes().all(|c| c.is_ascii_hexdigit())
+        || !(1..=131072).contains(&desc.size)
+    {
+        return None;
+    }
+    let url = address(&format!(
+        "https://moliyue.xyz/assetmanager/catalog/{hash}.json"
+    ))?;
+    let token = vault::read(&scope(&url)).ok()??;
+    static CLIENT: std::sync::OnceLock<Result<Client, reqwest::Error>> = std::sync::OnceLock::new();
+    let client = CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .redirect(Policy::none())
+                .timeout(Duration::from_secs(8))
+                .build()
+        })
+        .as_ref()
+        .ok()?;
+    let response = client
+        .get(url)
+        .bearer_auth(token)
+        .send()
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    let mut data = Vec::new();
+    response
+        .take(desc.size as u64 + 1)
+        .read_to_end(&mut data)
+        .ok()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    decode_detail(id, desc, &data, now)
+}
+
+#[test]
+fn verify_on_demand_details() {
+    let data=br#"{"id":"123456","fetched":123,"name":"coat","shop":{"name":"shop"},"tags":["VR"],"images":[{"original":"https://booth.pximg.net/1.jpg"}],"is_adult":false}"#;
+    let desc = Descriptor {
+        size: data.len(),
+        digest: detail_digest(data),
+    };
+    assert!(decode_detail("123456", &desc, data, 125).is_some());
+    assert!(decode_detail("123456", &desc, data, 86524).is_none());
+    assert!(decode_detail("123457", &desc, data, 125).is_none());
+    let mut bad = *data;
+    bad[9] = b'9';
+    assert!(decode_detail("123456", &desc, &bad, 125).is_none());
+}
