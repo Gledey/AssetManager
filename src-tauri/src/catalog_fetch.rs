@@ -296,6 +296,12 @@ fn decode_detail(
     if data.len() != desc.size || detail_digest(data) != desc.digest {
         return None;
     }
+    decode_payload(id, data, now)
+}
+fn decode_payload(id: &str, data: &[u8], now: u64) -> Option<crate::booth::Product> {
+    if data.len() > 131072 {
+        return None;
+    }
     let raw: serde_json::Value = serde_json::from_slice(data).ok()?;
     if raw["id"].as_str()? != id
         || now.checked_sub(raw["fetched"].as_u64()?)? > 86400
@@ -325,6 +331,64 @@ fn decode_detail(
         }
     }
     Some(product)
+}
+
+pub struct Demand {
+    endpoint: Url,
+    token: String,
+    http: Client,
+}
+impl Demand {
+    pub fn connect(source: &str) -> Option<Self> {
+        let manifest = address(source)?;
+        if !manifest.path().ends_with("/manifest.json") {
+            return None;
+        }
+        let token = vault::read(&scope(&manifest)).ok()??;
+        let http = client().ok()?;
+        let res = http
+            .get(manifest.clone())
+            .bearer_auth(&token)
+            .header("Accept", "application/vnd.assetmanager.catalog.v2+json")
+            .timeout(Duration::from_secs(8))
+            .send()
+            .ok()?;
+        if !res.status().is_success() {
+            return None;
+        }
+        let json: serde_json::Value = serde_json::from_reader(res.take(4 * 1024 * 1024)).ok()?;
+        if json["version"] != 2 || json["capabilities"]["detail"] != "resolve" {
+            return None;
+        }
+        Some(Self {
+            http,
+            token,
+            endpoint: manifest.join("resolve").ok()?,
+        })
+    }
+    pub fn get(&self, id: &str) -> Option<crate::booth::Product> {
+        if !(5..=9).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let res = self
+            .http
+            .post(self.endpoint.clone())
+            .bearer_auth(&self.token)
+            .json(&serde_json::json!({"detail":id}))
+            .timeout(Duration::from_secs(9))
+            .send()
+            .ok()?;
+        if !res.status().is_success() {
+            return None;
+        }
+        let mut data = Vec::new();
+        res.take(131073).read_to_end(&mut data).ok()?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs();
+        decode_payload(id, &data, now)
+    }
 }
 
 // Only reuse credentials scoped to the selected manifest directory.

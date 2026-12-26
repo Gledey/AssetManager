@@ -42,12 +42,17 @@ export function clearCatalog() {
   const task=queue.then(async () => {
     const result=await snapshot({source:"",parts:{}});
     setAutomaticSource("");
+    localStorage.removeItem("booth-detail");
     localStorage.removeItem("booth-resolver");
     localStorage.removeItem("booth-resolved-cache");
     return result;
   });
   queue=task.catch(()=>undefined);
   return task;
+}
+
+export function demandEnabled(data?: Snapshot | null) {
+  return !!data?.transfer?.detail && !!data.source && localStorage.getItem("booth-detail") === data.source;
 }
 
 export function resolverSource(data?: Snapshot | null) {
@@ -68,6 +73,7 @@ export function syncCatalog(source: string, automatic = false, token = "") {
     if (token) await invoke('save_catalog_token', { url: source, token });
     const data=await snapshot({ source, parts, transfer, checked: Date.now() });
     localStorage.removeItem("booth-resolved-cache");
+    if (!transfer?.detail || source!==current.source) localStorage.removeItem("booth-detail");
     if (!transfer?.resolve || source!==current.source) localStorage.removeItem("booth-resolver");
     return data;
   });

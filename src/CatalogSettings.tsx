@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { clearCatalog, resolverSource, automaticSource, loadCatalog, setAutomaticSource, syncCatalog } from "./catalogStore";
+import { clearCatalog, demandEnabled, resolverSource, automaticSource, loadCatalog, setAutomaticSource, syncCatalog } from "./catalogStore";
 
 const defaultSource = "https://example.org/catalog/manifest.json";
 
 export function CatalogSettings() {
   const [source, setSource] = useState("");
   const [supported,setSupported]=useState(false);
+  const [detail,setDetail]=useState(false);
+  const [demand,setDemand]=useState(false);
   const [resolver,setResolver]=useState("");
   const [token, setToken] = useState("");
   const [saved, setSaved] = useState(false);
@@ -20,6 +22,7 @@ export function CatalogSettings() {
     setActive(data.source);
     setSource(data.source);
     setSupported(!!data.transfer?.resolve);
+    setDetail(!!data.transfer?.detail); setDemand(demandEnabled(data));
     setResolver(resolverSource(data));
     const count = Object.values(data.parts).flat().length;
     const t = data.transfer;
@@ -44,6 +47,7 @@ export function CatalogSettings() {
       if (forget) {
         await invoke("save_catalog_token", { url, token: "" });
         setSaved(false);
+        if (active===url) {localStorage.removeItem("booth-detail");setDemand(false);}
         if (resolver===url) {localStorage.removeItem("booth-resolver");setResolver("");}
         if (auto === url) { setAutomaticSource(""); setAuto(""); }
         setStatus("已移除 Token，保留本地缓存");
@@ -81,6 +85,11 @@ export function CatalogSettings() {
           const next=e.target.checked?url:"";
           localStorage.setItem("booth-resolver",next);setResolver(next);
         }}/>允许向此目录核验缺失商品编号（仅发送数字编号，需已保存 Token）
+      </label>}
+      {detail && !!active && active===url && <label className="delete-sources">
+        <input type="checkbox" checked={demand} disabled={!saved} onChange={e=>{
+          localStorage.setItem("booth-detail",e.target.checked?url:"");setDemand(e.target.checked);
+        }}/>原地纳管或继续任务时允许向此目录发送商品编号以补取详情，失败时直连 BOOTH。封面始终从 BOOTH 下载。
       </label>}
       {active && <details><summary>清空已缓存目录</summary>
         <p>清除本地索引并停止自动更新与核验。保留已保存的凭据和资源。</p>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Run } from "./api";
-import { loadCatalog } from "./catalogStore";
+import { demandEnabled, loadCatalog } from "./catalogStore";
 import { Modal } from "./shared";
 
 interface Task {
@@ -37,7 +37,7 @@ export function TaskCenter({root,busy,run,refresh,close}:Props) {
           const ids=new Set(task.remaining.map(r=>r.id));
           const details=Object.fromEntries(Object.values(saved?.parts??{}).flat()
             .filter(p=>ids.has(p.id)&&p.detail).map(p=>[p.id,p.detail]));
-          await invoke("adopt_products",{root,rows:[],resume:task.id,progress,details,source:saved?.source??""});
+          await invoke("adopt_products",{root,rows:[],resume:task.id,demand:demandEnabled(saved),progress,details,source:saved?.source??""});
         }
       } catch(e){setError(String(e));}
       finally {setStep(undefined); reload(v=>v+1); await refresh();}

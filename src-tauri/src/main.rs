@@ -276,6 +276,7 @@ async fn undo_task(app: AppHandle, root: String, id: String) -> Reply<()> {
 }
 #[tauri::command]
 async fn adopt_products(
+    demand: Option<bool>,
     resume: Option<String>,
     app: AppHandle,
     root: String,
@@ -298,6 +299,7 @@ async fn adopt_products(
             Ok((lib, scan, tasks::Task::start(s, &root, rows, resume)?))
         })?;
         let lib_root = lib.root.clone();
+        let service = std::cell::OnceCell::new();
         let outcome = adoption::apply(
             &mut lib,
             &root,
@@ -305,7 +307,15 @@ async fn adopt_products(
             |id| match details
                 .get(id)
                 .and_then(|d| catalog_fetch::detail(&source, id, d))
-            {
+                .or_else(|| {
+                    if demand != Some(true) {
+                        return None;
+                    }
+                    service
+                        .get_or_init(|| catalog_fetch::Demand::connect(&source))
+                        .as_ref()?
+                        .get(id)
+                }) {
                 Some(product) => Ok(product),
                 None => adoption::request(|| booth::fetch(id)),
             },
