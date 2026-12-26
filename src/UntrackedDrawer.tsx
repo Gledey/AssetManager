@@ -73,7 +73,7 @@ export function UntrackedDrawer({scan, close, create, run, refresh, busy, report
     const {failures,limited,cancelled} = result;
     report(["已纳管并同步 " + (rows.length-failures.length-limited-cancelled) + " 个目录。",
       limited && "因限流暂停 " + limited + " 个目录。", cancelled && "已停止后续 " + cancelled + " 个目录。",
-      failures.length && "失败 " + failures.length + " 个，可在新发现中重试。", ...failures].filter(Boolean).join("\n"));
+      failures.length && "失败 " + failures.length + " 个，可在任务中心重试。", "可从任务中心继续或撤销。", ...failures.slice(0,5)].filter(Boolean).join("\n"));
     await refresh();
   });
   const resolve = (rel: string, ignore = false) => run(async () => {
@@ -91,7 +91,7 @@ export function UntrackedDrawer({scan, close, create, run, refresh, busy, report
       <button className="outline-btn" disabled={stopping} onClick={async () => {
         setStopping(true);
         try { await invoke("stop_adoption"); } catch { setStopping(false); }
-      }}>{stopping ? "当前商品处理完后停止" : "停止后续同步"}</button>
+      }}>{stopping ? "当前商品处理完后停止" : "暂停并保存进度"}</button>
     </section>
   </Modal>;
   return <Modal title="新发现" close={close} busy={busy}>

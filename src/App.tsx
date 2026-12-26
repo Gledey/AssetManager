@@ -10,13 +10,14 @@ import { BoothSyncModal } from "./BoothSyncModal";
 import { AssetGrid, type AdultFilter, type SortKey } from "./AssetGrid";
 import { AssetDetail, EmptyDetail } from "./AssetDetail";
 import { CreateAssetModal } from "./CreateAssetModal";
+import { TaskCenter } from "./TaskCenter";
 import { UntrackedDrawer } from "./UntrackedDrawer";
 import { Modal } from "./shared";
 import { categoryLabel } from "./CategoryTreePicker";
 import type { CategoryHover } from "./useCardDrag";
 import { mergeSources, useFileDrop } from "./useFileDrop";
 
-type Popup = { kind: "sync"; total: number; items: Asset[] } | { kind: "settings" } | { kind: "asset"; existing?: string; sources: string[] } |
+type Popup = {kind:"tasks"} | { kind: "sync"; total: number; items: Asset[] } | { kind: "settings" } | { kind: "asset"; existing?: string; sources: string[] } |
   { kind: "move"; asset: Asset; target: string } | { kind: "discover" } |
   { kind: "category"; action: CategoryAction; path: string };
 
@@ -191,6 +192,7 @@ export default function App() {
               onClick={() => setDescending(!descending)}>{descending ? <ArrowDown /> : <ArrowUp />}</button>
           </div>
           <button className="outline-btn" onClick={() => run(() => refresh(path, detail?.rel_path))}><RefreshCw className={busy ? "animate-spin" : ""} />刷新</button>
+          <button className="outline-btn" disabled={busy} onClick={()=>setPopup({kind:"tasks"})}>任务中心</button>
           {count > 0 && <button className="badge" onClick={() => setPopup({kind: "discover"})}>新发现 ({summary})</button>}
           <button className="primary" onClick={create}><Plus />新建资源</button>
           <ThemeButton mode={theme} change={setTheme} />
@@ -327,6 +329,7 @@ export default function App() {
             close(); if (notice) setWarning(notice); setSearch(""); setAdult("all");
             run(() => refresh(category, rel));
           }} />}
+        {popup?.kind === "tasks" && <TaskCenter root={scan.library_root} run={run} busy={busy} close={close} refresh={()=>refresh()} /> }
         {popup?.kind === "discover" && <UntrackedDrawer key={revision} report={setWarning} scan={scan} run={run} close={close}
           create={existing => setPopup({kind: "asset", existing, sources: []})} refresh={refresh} busy={busy} />}
         {popup?.kind === "category" && <Modal title={labels[popup.action]} close={close}>
