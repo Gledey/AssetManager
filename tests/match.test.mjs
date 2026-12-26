@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import rows from "./fixtures/booth.json" with { type: "json" };
-import { normalize, rank, prepareMatcher } from "../src/boothMatch.ts";
+import { coreName, normalize, rank, prepareMatcher } from "../src/boothMatch.ts";
 
 test("phonetics, translated terms and numeric hints only assist review", () => {
   const match = prepareMatcher(["ミズキ", "サンタドレス", "きょうか", "Shining Jewel"].map((title, i) =>
@@ -60,4 +60,20 @@ test("README references cannot displace explicit corrections, short CJK clues an
  assert.equal(match(clue)[0].id,"100005");
  assert.equal(match(clue,[["snowdress","100003"]])[0].id,"100003");
  assert.equal(match({...clue,names:[]})[0].id,"100004");
+});
+
+test("core name keeps product numbers and ignores avatar editions only at a boundary",()=>{
+  for (const [input,key] of [
+    ["PetalDrape2025_Fullset_v1.0.zip","petaldrape2025"],["Grow_up_Sailor_Tex_Ver.1.zip","growupsailor"],
+    ["Classic_Sailor_Vol.2","classicsailorvol2"],["Snow_for_しなの_v2.0","snow"],
+    ["MayaLand_Maya.zip","mayaland"],["Dress_Shinano",""]
+  ]) assert.equal(coreName(input),key);
+  const products=["【18アバター対応】Blanchir","しなの","『ソルト・ライン』 ‐ Salt Line【21アバター対応】"]
+    .map((title,i)=>({title,shop:"shop",aliases:[],id:String(i+1)}));
+  const primary="Blanchir_for_Shinano_v1.0.0";
+  const c={primary,names:[primary,"しなの"],ids:[]};
+  assert.equal(rank(products,c)[0].id,"1");
+  assert.equal(rank(products,c)[0].confident,true);
+  assert.equal(rank([...products,{...products[0],id:"4"}],c)[0].confident,false);
+  assert.equal(rank(products,{names:["SaltLine"],ids:[]})[0].confident,true);
 });
