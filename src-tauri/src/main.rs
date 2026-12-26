@@ -369,6 +369,7 @@ fn main() {
             booth_clues::batch_clues,
             catalog_fetch::fetch_catalog_part,
             catalog_fetch::resolve_catalog_ids,
+            catalog_fetch::search_catalog_names,
             catalog_fetch::catalog_has_token,
             catalog_fetch::save_catalog_token,
             get_library_root,
