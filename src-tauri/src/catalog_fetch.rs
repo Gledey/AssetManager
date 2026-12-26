@@ -217,3 +217,117 @@ fn authenticated_catalog_smoke_test() {
         .map(|_| ())
         .unwrap();
 }
+
+#[derive(serde::Deserialize)]
+pub struct Descriptor {
+    digest: String,
+    size: usize,
+}
+
+fn detail_digest(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write;
+    let mut digest = String::from("sha256:");
+    for byte in Sha256::digest(data) {
+        write!(&mut digest, "{byte:02x}").unwrap();
+    }
+    digest
+}
+
+fn decode_detail(
+    id: &str,
+    desc: &Descriptor,
+    data: &[u8],
+    now: u64,
+) -> Option<crate::booth::Product> {
+    if data.len() != desc.size || detail_digest(data) != desc.digest {
+        return None;
+    }
+    let raw: serde_json::Value = serde_json::from_slice(data).ok()?;
+    if raw["id"].as_str()? != id
+        || now.checked_sub(raw["fetched"].as_u64()?)? > 86400
+        || !raw["is_adult"].is_boolean()
+        || !raw["tags"].is_array()
+        || !raw["images"].is_array()
+        || raw["name"].as_str()?.trim().is_empty()
+        || raw["shop"]["name"].as_str()?.trim().is_empty()
+    {
+        return None;
+    }
+    if let Some(url) = raw["url"].as_str() {
+        if crate::booth::item_id(url).ok()? != id {
+            return None;
+        }
+    }
+    let product: crate::booth::Product = serde_json::from_value(raw).ok()?;
+    if let Some(src) = product.cover() {
+        let url = Url::parse(src).ok()?;
+        if url.scheme() != "https"
+            || url.host_str() != Some("booth.pximg.net")
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.port().is_some()
+        {
+            return None;
+        }
+    }
+    Some(product)
+}
+
+// Only the configured first-party origin may receive the reader credential.
+// Never forward the token to an image host or follow a redirect.
+pub fn detail(id: &str, desc: &Descriptor) -> Option<crate::booth::Product> {
+    let hash = desc.digest.strip_prefix("sha256:")?;
+    if hash.len() != 64
+        || !hash.bytes().all(|c| c.is_ascii_hexdigit())
+        || !(1..=131072).contains(&desc.size)
+    {
+        return None;
+    }
+    let url = address(&format!(
+        "https://moliyue.xyz/assetmanager/catalog/{hash}.json"
+    ))?;
+    let token = vault::read(&scope(&url)).ok()??;
+    static CLIENT: std::sync::OnceLock<Result<Client, reqwest::Error>> = std::sync::OnceLock::new();
+    let client = CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .redirect(Policy::none())
+                .timeout(Duration::from_secs(8))
+                .build()
+        })
+        .as_ref()
+        .ok()?;
+    let response = client
+        .get(url)
+        .bearer_auth(token)
+        .send()
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    let mut data = Vec::new();
+    response
+        .take(desc.size as u64 + 1)
+        .read_to_end(&mut data)
+        .ok()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    decode_detail(id, desc, &data, now)
+}
+
+#[test]
+fn verify_on_demand_details() {
+    let data=br#"{"id":"123456","fetched":123,"name":"coat","shop":{"name":"shop"},"tags":["VR"],"images":[{"original":"https://booth.pximg.net/1.jpg"}],"is_adult":false}"#;
+    let desc = Descriptor {
+        size: data.len(),
+        digest: detail_digest(data),
+    };
+    assert!(decode_detail("123456", &desc, data, 125).is_some());
+    assert!(decode_detail("123456", &desc, data, 86524).is_none());
+    assert!(decode_detail("123457", &desc, data, 125).is_none());
+    let mut bad = *data;
+    bad[9] = b'9';
+    assert!(decode_detail("123456", &desc, &bad, 125).is_none());
+}

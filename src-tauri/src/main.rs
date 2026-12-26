@@ -236,6 +236,7 @@ async fn adopt_products(
     app: AppHandle,
     root: String,
     rows: Vec<adoption::Row>,
+    details: std::collections::HashMap<String, catalog_fetch::Descriptor>,
     progress: tauri::ipc::Channel<(usize, usize, String)>,
 ) -> Reply<Vec<String>> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -244,7 +245,10 @@ async fn adopt_products(
                 &mut s.library()?,
                 &root,
                 rows,
-                |id| adoption::request(|| booth::fetch(id)),
+                |id| match details.get(id).and_then(|d| catalog_fetch::detail(id, d)) {
+                    Some(product) => Ok(product),
+                    None => adoption::request(|| booth::fetch(id)),
+                },
                 |url, dir| adoption::request(|| booth::download(url, dir)),
                 |index, total, id| {
                     if index > 0 {

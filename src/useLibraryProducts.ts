@@ -12,6 +12,7 @@ import { libraryPlan } from "./libraryPlan";
 export function useLibraryProducts(scan: Scan) {
   const { learned } = useBoothAlias(scan.library_root, "");
   const [matches, setMatches] = useState<Candidate[][]>();
+  const [official, setOfficial] = useState(false);
   const [notice, setNotice] = useState("");
   const dirs = scan.untracked_dirs.filter(d => d.is_dir);
   useEffect(() => {
@@ -22,6 +23,8 @@ export function useLibraryProducts(scan: Scan) {
     worker.onerror = () => { setMatches([]); setNotice("匹配失败，可手动纳管或刷新重试。"); };
     async function preview() {
       const saved = await loadCatalog().catch(() => null);
+      if (!current) return;
+      setOfficial(saved?.source === "https://moliyue.xyz/assetmanager/catalog/manifest.json");
       const products = mergeProducts(scan.assets, saved ? Object.values(saved.parts).flat() : []);
       const groups: Clues[] = dirs.map(d => ({
         ids: [], names: [d.rel_path.split("/").at(-1)!], folder_id: d.folder_id || undefined
@@ -44,5 +47,5 @@ export function useLibraryProducts(scan: Scan) {
     return () => { current = false; worker.terminate(); };
   }, [scan,learned]);
   const known = new Set(scan.assets.map(a => itemId(a.url)).filter(Boolean));
-  return {groups:libraryPlan(dirs, matches ?? [], known), notice, loading:dirs.length > 0 && !matches};
+  return {official, groups:libraryPlan(dirs, matches ?? [], known), notice, loading:dirs.length > 0 && !matches};
 }
