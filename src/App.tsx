@@ -302,7 +302,7 @@ export default function App() {
           </section>
         </Modal>}
         {warning && <Modal title="纳管结果" close={() => setWarning("")}>
-          <p className="break-all">{warning}</p>
+          <p className="break-all max-h-64 overflow-auto">{warning}</p>
           <footer><button className="primary" onClick={() => setWarning("")}>知道了</button></footer>
         </Modal>}
         {popup?.kind === "asset" && <CreateAssetModal deleteSourceDefault={deleteSourceDefault}

@@ -520,3 +520,66 @@ fn adoption_shares_details_and_image_and_preserves_local_cover() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn failed_details_or_cover_leave_directories_retryable() -> Result<()> {
+    let (_tmp, store) = fixture()?;
+    let mut lib = store.library()?;
+    let root = lib.scan()?.library_root;
+    let mut rows = vec![];
+    for id in ["1111111", "2222222", "3333333", "4444444"] {
+        fs::create_dir(lib.root.join(id))?;
+        rows.push(adoption::Row {
+            path: id.to_owned(),
+            id: id.to_owned(),
+        });
+    }
+    let mut seen = vec![];
+    let failures = adoption::apply(
+        &mut lib,
+        &root,
+        rows,
+        |id| {
+            Ok(serde_json::from_str(match id {
+                "1111111" => anyhow::bail!("HTTP 404"),
+                "2222222" => {
+                    r#"{"name":"offline","images":[{"original":"https://example.com/1.jpg"}]}"#
+                }
+                "3333333" => r#"{"name":"wrong","url":"https://shop.booth.pm/items/5555555"}"#,
+                _ => r#"{"name":"no image","tags":["ok"]}"#,
+            })?)
+        },
+        |_, dir| booth::save_image(&b"<html>error page"[..], dir),
+        |i, n, _| {
+            seen.push((i, n));
+            Ok(())
+        },
+    )?;
+    assert_eq!(seen, [(0, 4), (1, 4), (2, 4), (3, 4)]);
+    assert_eq!(failures.len(), 3);
+    let result = lib.scan()?;
+    assert_eq!(result.assets.len(), 1);
+    assert_eq!(result.assets[0].tags, ["ok"]);
+    assert_eq!(result.untracked_dirs.len(), 3);
+    for entry in result.untracked_dirs {
+        assert_eq!(fs::read_dir(lib.root.join(entry.rel_path))?.count(), 0);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a public BOOTH test item with tags and an image"]
+fn public_booth_details_and_cover_smoke() -> Result<()> {
+    let (tmp, store) = fixture()?;
+    let lib = store.library()?;
+    let id = std::env::var("BOOTH_TEST_ID")?;
+    ensure!(id.bytes().all(|b| b.is_ascii_digit()) && !id.is_empty());
+    let product = adoption::request(|| booth::fetch(&id))?;
+    let detail = product.preview(&lib, &id)?;
+    assert_eq!(booth::item_id(&detail.url)?, id);
+    assert!(!detail.name.is_empty() && !detail.tags.is_empty());
+    let cover = adoption::request(|| booth::download(product.cover().unwrap(), tmp.path()))?;
+    assert!(cover.as_file().metadata()?.len() > 12);
+    assert_eq!(fs::read_dir(lib.root)?.count(), 0);
+    Ok(())
+}

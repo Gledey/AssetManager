@@ -13,6 +13,30 @@ pub struct Row {
     pub id: String,
 }
 
+// Retry a transient transport or server failure once. Never retry rate limits.
+pub fn request<T>(mut send: impl FnMut() -> Result<T>) -> Result<T> {
+    match send() {
+        Err(e)
+            if e.downcast_ref::<reqwest::Error>().is_some_and(|err| {
+                err.is_connect()
+                    || err.is_timeout()
+                    || err.is_body()
+                    || err.status().is_some_and(|status| status.is_server_error())
+            }) =>
+        {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            send()
+        }
+        result => result,
+    }
+}
+
+fn rate_limited(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<reqwest::Error>()
+        .and_then(|err| err.status())
+        == Some(reqwest::StatusCode::TOO_MANY_REQUESTS)
+}
+
 fn check_contents(dir: &Path, numbered: bool) -> Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -87,7 +111,16 @@ pub fn apply(
         }
     }
     let total = groups.len();
+    let mut limited = false;
     for (i, (id, items)) in groups.into_iter().enumerate() {
+        if limited {
+            failures.extend(
+                items
+                    .iter()
+                    .map(|r| format!("{} · 服务限流，稍后重试", r.path)),
+            );
+            continue;
+        }
         progress(i, total, &id)?;
         let latest = load(&id).and_then(|p| {
             let fields = p.preview(lib, &id)?;
@@ -100,6 +133,7 @@ pub fn apply(
         let (latest, product) = match latest {
             Ok(data) => data,
             Err(e) => {
+                limited = rate_limited(&e);
                 failures.extend(items.iter().map(|row| format!("{} · {e:#}", row.path)));
                 continue;
             }
@@ -119,7 +153,9 @@ pub fn apply(
                 };
                 if let Some(url) = product.cover().filter(|_| !metadata::has_local_cover(&dir)) {
                     let file = cover.get_or_insert_with(|| {
-                        image(url, &std::env::temp_dir()).context("封面下载失败")
+                        let result = image(url, &std::env::temp_dir()).context("封面下载失败");
+                        limited = result.as_ref().is_err_and(rate_limited);
+                        result
                     });
                     let file = file.as_ref().map_err(|e| anyhow::anyhow!("{e:#}"))?;
                     let dir = validate(lib, &row)?;

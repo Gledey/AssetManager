@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { useLibraryProducts } from "./useLibraryProducts";
 import { adoptionRows } from "./libraryPlan";
 import { api, type Scan, type Run } from "./api";
@@ -25,17 +25,39 @@ export function UntrackedDrawer({scan, close, create, run, refresh, busy, report
   const rows = adoptionRows(chosen,included);
   const pending = groups.filter(g => !g.ready);
   const loose = scan.untracked_dirs.filter(d => !d.is_dir);
+  type Progress = [number,number,string];
+  const [step,setStep] = useState<Progress>();
   const commit = () => run(async () => {
-    const failures = await invoke<string[]>("adopt_products", {root:scan.library_root,rows});
+    const progress = new Channel<Progress>();
+    progress.onmessage = setStep;
+    setStep([0,0,""]);
+    let failures: string[];
+    try {
+      failures = await invoke<string[]>("adopt_products", {root:scan.library_root,rows,progress});
+    } catch (error) {
+      close();
+      await refresh();
+      throw error;
+    }
     close();
-    report("已原地纳管 " + (rows.length - failures.length) + " 个目录，跳过 " + failures.length + " 个。" +
-      (failures.length ? " " + failures.join(" ／ ") : ""));
+    report("已原地纳管并同步 BOOTH 信息 " + (rows.length - failures.length) + " 个目录，跳过 " + failures.length + " 个。" +
+      (failures.length ? "未写入的目录可在新发现中核对后重试。 " + failures.join(" ／ ") : ""));
     await refresh();
   });
   const resolve = (rel: string, ignore = false) => run(async () => {
     await (ignore ? api.ignoreMany([rel]) : api.confirm(rel));
     await refresh();
   });
+  if (step) return <Modal title="原地纳管并同步 BOOTH" busy close={close}>
+    <section role="status" className="space-y-3">
+      {step[1] ? <>
+        <p>正在同步商品 {step[0]} / {step[1]} · #{step[2]}</p>
+        <progress className="w-full" max={step[1]} value={step[0]-1} />
+        <p className="break-all">{chosen.find(g => g.match?.id === step[2])?.match?.title}</p>
+      </> : <p>正在重新检查 {rows.length} 个目录…</p>}
+      <p className="muted">逐件下载商品信息和封面，请保持应用运行。已有本地封面会保留。</p>
+    </section>
+  </Modal>;
   return <Modal title="新发现" close={close} busy={busy}>
     {!confirm && scan.missing_toml_dirs.length > 0 && <h3>资源缺少 _meta.toml</h3>}
     {!confirm && scan.missing_toml_dirs.map(rel => <div key={rel} className="discovery">
@@ -50,10 +72,10 @@ export function UntrackedDrawer({scan, close, create, run, refresh, busy, report
       {notice && <p className="muted break-all">{notice}</p>}
       {loading ? <p role="status">正在匹配商品目录…</p> : <>
         <p>已选 {chosen.length} 组 · {rows.length} 个目录　待核对 {pending.filter(g => !included.has(g.key)).length} 组</p>
-        <p className="muted">在原目录新增 _meta.toml，保存商品名、店铺、链接和检测到的版本。封面和标签可在纳管后同步。不会移动或复制素材。</p>
+        <p className="muted">确认后联网同步 BOOTH 商品名、店铺、链接、发布时间、年龄限制、标签和首图。在原目录新增 _meta.toml 和缺少的封面，保留本地版本和已有封面。下载失败的目录留待重试。</p>
         <div className="flex flex-wrap gap-2 my-3">
           {confirm ? <>
-            <button className="primary" disabled={busy || !rows.length} onClick={commit}>确认写入 {rows.length} 个目录</button>
+            <button className="primary" disabled={busy || !rows.length} onClick={commit}>确认纳管并同步 {rows.length} 个目录</button>
             <button className="outline-btn" disabled={busy} onClick={() => setConfirm(false)}>返回预览</button>
           </> : <>
             <button className="primary" disabled={busy || !rows.length} onClick={() => setConfirm(true)}>原地批量纳管</button>

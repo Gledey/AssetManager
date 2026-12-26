@@ -466,6 +466,7 @@ fn response(request: reqwest::blocking::RequestBuilder) -> Result<Response> {
         200..=299 => Ok(response),
         403 => bail!("HTTP 403，Booth 拒绝访问，请检查商品公开状态或代理"),
         404 => bail!("HTTP 404，商品或图片不存在，请核对链接"),
+        429 | 500..=599 => Err(response.error_for_status().unwrap_err().into()),
         code => bail!("Booth 请求失败，HTTP {code}"),
     }
 }
