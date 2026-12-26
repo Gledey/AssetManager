@@ -233,7 +233,7 @@ async fn create_asset(app: AppHandle, input: CreateAssetInput) -> Reply<booth::C
 
 #[tauri::command(async)]
 fn adopt_products(state: Backend<'_>, root: String, rows: Vec<adoption::Row>) -> Reply<Vec<String>> {
-    run(state, |s| adoption::apply(&mut s.library()?, &root, rows))
+    run(state, |s| adoption::apply(&mut s.library()?, &root, rows, booth::fetch, booth::download, |_,_,_|Ok(())))
 }
 
 fn main() {

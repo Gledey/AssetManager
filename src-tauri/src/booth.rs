@@ -387,7 +387,7 @@ impl Product {
         names
     }
 
-    fn cover(&self) -> Option<&str> {
+    pub(crate) fn cover(&self) -> Option<&str> {
         self.images
             .as_ref()?
             .first()?
