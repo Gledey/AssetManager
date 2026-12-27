@@ -6,6 +6,7 @@ import { posix } from "node:path";
 import ts from "typescript";
 import { modules, registrySource, resolveModules, styleSources } from "../scripts/modules.mjs";
 import { batchClues } from "../src/extensions/booth-picker/api.ts";
+import { assemble, defineExtension, importMethods, matches, menuGroups, routeDrop } from "../src/core/extension.ts";
 import { matchProducts } from "../src/extensions/booth-picker/worker.ts";
 
 const sourceRoot = new URL("../src/", import.meta.url);
@@ -28,6 +29,11 @@ test("every valid module closure registers only its own frontend and style entri
     for (const id of ids) {
       const frontend = enabled.includes(id) && id !== "archive-clues";
       assert.equal(source.includes("/extensions/" + id + "/index.ts"), frontend, input);
+      const service = modules[id].service;
+      if (service) {
+        assert.equal(source.includes("/extensions/" + id + "/service.ts"), frontend);
+        assert.equal(source.includes("export const " + service + " = undefined"), !frontend);
+      }
       assert.equal(css.includes("/extensions/" + id + '"'), frontend, input);
     }
   }
@@ -35,16 +41,43 @@ test("every valid module closure registers only its own frontend and style entri
 
 test("static imports follow the DAG and each command has a single API owner", () => {
   const owners = new Map();
+  const coreImports = [];
   const files = readdirSync(sourceRoot, { recursive: true }).map(s => s.replaceAll("\\", "/"));
   for (const path of files.filter(p => /\.tsx?$/.test(p) && !p.endsWith(".d.ts"))) {
     const ast = ts.createSourceFile(path, read(path), ts.ScriptTarget.Latest, true);
     const owner = path.startsWith("extensions/") ? path.split("/")[1] : "core";
     const dependencies = modules[owner]?.requires ?? [];
+    const isolated = path.startsWith("core/") || path.startsWith("ui/");
+    const bindings = new Set(["picker", "catalog", "batchImport", "adopt", "search", "catalogService", "searchService"]);
+    if (isolated) {
+      for (const id of Object.keys(modules)) assert.ok(!ast.text.includes(id), path + " -> " + id);
+    }
     function visit(node) {
+      if (isolated && ts.isIdentifier(node)) assert.ok(!bindings.has(node.text), path + " -> " + node.text);
+      if (ts.isStringLiteralLike(node) && node.text === "virtual:modules") {
+        const decl = node.parent;
+        assert.ok(ts.isImportDeclaration(decl), path);
+        const imports = decl.importClause?.namedBindings;
+        assert.ok(imports && ts.isNamedImports(imports) && !decl.importClause.name, path);
+        const names = imports.elements.map(n => (n.propertyName ?? n.name).text);
+        if (owner === "core") {
+          coreImports.push(path);
+          assert.equal(path, "core/registry.ts");
+          assert.deepEqual(names, ["extensions"]);
+        } else {
+          const allowed = {
+            catalogService: ["booth-picker", "booth-batch", "booth-adopt"],
+            searchService: ["booth-batch", "booth-adopt"],
+            hasExtension: ["booth-catalog"],
+          };
+          for (const name of names) assert.ok(allowed[name]?.includes(owner), path + " -> " + name);
+        }
+      }
       if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
         const specifier = node.moduleSpecifier.text;
         if (specifier.startsWith(".")) {
           const target = posix.join(posix.dirname(path), specifier);
+          if (isolated) assert.ok(!target.startsWith("extensions/"), path + " -> " + target);
           if (target.startsWith("extensions/") && target !== "extensions/product") {
             const id = target.split("/")[1];
             assert.ok(id === owner || dependencies.includes(id), path + " -> " + target);
@@ -62,12 +95,13 @@ test("static imports follow the DAG and each command has a single API owner", ()
     }
     visit(ast);
   }
+  assert.deepEqual(coreImports, ["core/registry.ts"]);
   assert.equal(owners.size, 34);
   assert.equal([...owners.values()].filter(id => id === "core").length, 22);
   const handler = read("../src-tauri/src/main.rs").split("generate_handler![")[1].split("])")[0];
-  for (const [, feature, name] of handler.matchAll(/#\[cfg\(feature = "([\w-]+)"\)\]\s*extensions::\w+::(\w+)/g)) {
-    assert.equal(owners.get(name), feature, name);
-  }
+  const commands = [...handler.matchAll(/(?:#\[cfg\(feature = "([\w-]+)"\)\]\s*)?(?:extensions::\w+::)?(\w+)\s*(?:,|$)/g)];
+  assert.equal(commands.length, 34);
+  assert.deepEqual(new Map(commands.map(([, feature, name]) => [name, feature ?? "core"])), owners);
   assert.doesNotMatch(read("styles.css"), /\.batch-import|\.scan-depth/);
   assert.match(read("extensions/booth-batch/batch.css"), /\.batch-import/);
 });
@@ -106,7 +140,7 @@ test("batch requests preserve absolute/relative paths, cancel by ID and discard 
 test("adoption without catalog sends empty detail options on start and resume", async t => {
   const hook = registerHooks({
     resolve(id, context, next) {
-      if (id === "virtual:modules") return { shortCircuit: true, url: "data:text/javascript,export const catalog = undefined" };
+      if (id === "virtual:modules") return { shortCircuit: true, url: "data:text/javascript,export const catalogService = undefined" };
       return next(id, context);
     },
   });
@@ -146,4 +180,60 @@ test("worker lifetime ends on success, failure and cancellation", async t => {
   controller.abort();
   await assert.rejects(last, { name: "AbortError" });
   assert.equal(stopped, 3);
+});
+
+test("independent toolbar actions, dialogs and settings sort stably and filter by context", () => {
+  const make = (id, order) => {
+    const slot = { id, order, when: ({ host }) => !host.busy, Component: () => null };
+    return defineExtension({ id, toolbarActions: [slot], modals: [slot], settingsSections: [slot] });
+  };
+  const registry = assemble([make("first"), make("early", 5), make("last", 100)]);
+  for (const slots of [registry.toolbarActions, registry.modals, registry.settingsSections]) {
+    assert.deepEqual(slots.map(s => s.id), ["early", "first", "last"]);
+    assert.equal(slots.filter(s => matches(s, { host: { busy: true } })).length, 0);
+    assert.equal(slots.find(s => s.id === "last" && matches(s, { host: {} })).id, "last");
+  }
+  assert.throws(() => assemble([make("same"), make("same")]), /重复/);
+});
+
+test("context menus suppress empty groups and insert extension items within the open group", () => {
+  const entries = [
+    { id: "remove", group: "danger", order: 1, when: ctx => ctx.empty },
+    { id: "copy", group: "copy" },
+    { id: "root", group: "open", order: 15, when: ctx => ctx.root },
+    { id: "open", group: "open", order: 10 },
+  ];
+  const groups = ctx => menuGroups(entries, ctx).map(group => group.map(item => item.id));
+  assert.deepEqual(groups({}), [["open"], ["copy"]]);
+  assert.deepEqual(groups({ root: true, empty: true }), [["open", "root"], ["copy"], ["remove"]]);
+  assert.deepEqual(menuGroups([], {}), []);
+});
+
+test("a fourth import method participates without changing the shell and can exclude adoption", () => {
+  const builtins = [{ id: "manual", order: 30, supportsAdopt: true },
+    { id: "booth-link", order: 20, supportsAdopt: true }];
+  const { importMethods: extra } = assemble([
+    defineExtension({ id: "fourth", importMethods: [{ id: "custom", order: 25, supportsAdopt: false, when: ctx => ctx.enabled }] }),
+    defineExtension({ id: "booth-picker", importMethods: [{ id: "booth-picker", order: 10, supportsAdopt: true }] }),
+  ]);
+  const methods = ctx => importMethods([...builtins, ...extra], ctx).map(m => m.id);
+  assert.deepEqual(methods({ enabled: true }), ["booth-picker", "booth-link", "custom", "manual"]);
+  assert.deepEqual(methods({ enabled: true, existing: "folder" }), ["booth-picker", "booth-link", "manual"]);
+  assert.deepEqual(methods({ enabled: false }), methods({ existing: "file.zip" }));
+});
+
+test("drop handlers can decline, intercept once, or fall through to the current destination", () => {
+  const log = [];
+  const handler = (id, order, intercept) => ({ id, order, when: ctx => ctx.destination === "main",
+    handle: ctx => { log.push(id); return intercept && ctx.paths.length > 1; } });
+  const { fileDropHandlers } = assemble([{ id: "test", fileDropHandlers: [
+    handler("last", 30, true), handler("pass", 10, false), handler("take", 20, true),
+  ] }]);
+  const drop = (destination, paths) => {
+    routeDrop(fileDropHandlers, { destination, paths }, () => log.push(destination));
+    return log.splice(0);
+  };
+  assert.deepEqual(drop("main", ["a", "b"]), ["pass", "take"]);
+  assert.deepEqual(drop("main", ["a"]), ["pass", "take", "last", "main"]);
+  assert.deepEqual(drop("create", ["a", "b"]), ["create"]);
 });

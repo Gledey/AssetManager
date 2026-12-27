@@ -16,16 +16,28 @@ const css = bundle(/\.css$/);
 const worker = bundle(/^boothWorker-.*\.js$/);
 const exe = process.argv.includes("--web") ? null : readFileSync("src-tauri/target/release/asset-manager.exe");
 assert.ok(js.length && css.length);
+for (const token of ["打开商品总目录", "product_roots"]) {
+  for (const [name, data] of Object.entries({ js, worker, css, exe })) {
+    if (data) assert.ok(!data.includes(token), name + " contains " + token);
+  }
+}
 assert.equal(worker.length > 0, enabled("booth-picker"), "worker chunk");
 assert.equal(js.includes("boothWorker"), enabled("booth-picker"), "worker URL");
 for (const token of [".batch-import", ".scan-depth"]) {
   assert.equal(css.includes(token), enabled("booth-batch"), token);
 }
 for (const [id, marker] of Object.entries({
-  "booth-picker": "本地商品识别", "booth-batch": "批量识别商品", "booth-adopt": "批量任务中心",
+  "booth-picker": "本地商品识别", "booth-batch": "批量识别商品",
   "booth-catalog": "BOOTH 商品数据库", "name-search": "联网补查商品名",
 })) {
   assert.equal(js.includes(marker), enabled(id), marker);
+}
+for (const [id, markers] of Object.entries({
+  "booth-adopt": ["批量任务中心", "重新识别旧版下载库"],
+  "booth-batch": ["松开以批量识别商品", "预览文件夹拆分与识别", "正在检查文件夹结构"],
+  "booth-picker": ["导入成功后在本机记住此素材名称", "数据库识别"],
+})) {
+  for (const marker of markers) assert.equal(js.includes(marker), enabled(id), marker);
 }
 if (!enabled("booth-catalog")) {
   for (const token of ["indexedDB", "booth-resolver", "同步商品数据库", "booth-detail"]) {

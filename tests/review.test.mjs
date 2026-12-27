@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { resolverSource, loadCatalog, syncCatalog } from "../src/extensions/booth-catalog/catalogStore.ts";
 import { duplicateTarget, itemId } from "../src/extensions/booth-picker/boothProducts.ts";
-import { productCards } from "../src/extensions/booth-adopt/libraryPlan.ts";
 
 test("resolver requires both advertised capability and exact source opt-in", t=>{
  const source="https://example.org/asset/manifest.json";
@@ -27,10 +26,9 @@ test("a thrown IndexedDB transaction closes its connection and releases the sync
  } finally {delete globalThis.indexedDB;}
 });
 
-test("short URL and destination conflicts, stable representative and explicit selection",()=>{
+test("short URL and destination conflicts",()=>{
  const assets=["1.0rc1","1.0"].map((version,i)=>({rel_path:"Clothes/"+i,url:"https://booth.pm/items/42",version}));
  assert.equal(duplicateTarget(assets,"42","clothes"),true);
  assert.equal(duplicateTarget(assets,"42","Extras"),false);
- assert.equal(productCards(assets,itemId)[0].version,"1.0");
- assert.equal(productCards(assets,itemId,assets[0].rel_path)[0].version,"1.0rc1");
+ assert.equal(itemId(assets[0].url),"42");
 });

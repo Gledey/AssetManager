@@ -1,12 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { productCards, libraryPlan, adoptionRows } from "../src/extensions/booth-adopt/libraryPlan.ts";
-
-test("card filtering retains alternative locations and distinct offline assets", () => {
-  const assets = ["12345","12345","",""].map((url,i)=>({rel_path:String(i),url}));
-  assert.deepEqual(productCards(assets,x=>x,"1"),assets.slice(1));
-  assert.equal(productCards(assets.slice(0,1),x=>x).length,1);
-});
+import { libraryPlan, adoptionRows } from "../src/extensions/booth-adopt/libraryPlan.ts";
 
 test("one decision per product, no implicit registration of existing or uncertain items", () => {
   const entries = ["12345","12345","23456","34567",null].map((folder_id,i)=>({folder_id,rel_path:String(i),is_dir:true}));

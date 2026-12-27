@@ -48,7 +48,10 @@ test("the virtual registry and Tailwind sources only reference enabled entries",
   const empty = await import("data:text/javascript," + encodeURIComponent(core));
   assert.deepEqual(empty.enabledExtensions, []);
   assert.equal(empty.hasExtension("name-search"), false);
-  assert.deepEqual(empty.extensionRegistry, {});
+  assert.deepEqual(empty.extensions, []);
+  assert.ok(Object.isFrozen(empty.extensions));
+  assert.equal(empty.catalogService, undefined);
+  assert.equal(empty.searchService, undefined);
   const full = registrySource(resolveModules());
   assert.match(full, /import .* from "\/src\/extensions\/name-search\/index.ts"/);
   assert.doesNotMatch(full, /import\(/);
