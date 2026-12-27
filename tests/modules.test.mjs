@@ -1,26 +1,36 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildPlan, modules, registrySource, resolveModules, styleSources } from "../scripts/modules.mjs";
+import { buildPlan, modules, registrySource, resolveModules, rustModules, styleSources } from "../scripts/modules.mjs";
 
-test("omitted modules default to full, lite, core and empty inputs disable defaults", () => {
+test("full includes eight modules, lite only includes web rules and core is empty", () => {
   const full = Object.keys(modules).sort();
-  assert.equal(full.length, 6);
+  assert.equal(full.length, 8);
   for (const preset of [undefined, "full", "extensions"]) {
     assert.deepEqual(resolveModules(preset), full);
   }
-  for (const preset of ["lite", "core", "", "  "]) {
+  const lite = ["auto-category", "title-cleaner"];
+  assert.deepEqual(buildPlan("lite"), {
+    enabled: lite, selection: lite.join(","), cargoFeatures: [], cargoArgs: ["--no-default-features"],
+  });
+  for (const id of lite) {
+    assert.deepEqual(resolveModules(id), [id]);
+    assert.deepEqual(buildPlan(id).cargoFeatures, []);
+    assert.equal(modules[id].rust, false);
+  }
+  for (const preset of ["core", "", "  "]) {
     assert.deepEqual(buildPlan(preset), {
-      enabled: [], selection: "core", cargoArgs: ["--no-default-features"],
+      enabled: [], selection: "core", cargoFeatures: [], cargoArgs: ["--no-default-features"],
     });
   }
 });
 
 test("standalone enables all local extensions and excludes both catalog services", () => {
-  const enabled = ["archive-clues", "booth-adopt", "booth-batch", "booth-picker"];
+  const cargoFeatures = ["archive-clues", "booth-adopt", "booth-batch", "booth-picker"];
+  const enabled = [...cargoFeatures, "auto-category", "title-cleaner"].sort();
   const selection = enabled.join(",");
   assert.deepEqual(buildPlan("standalone"), {
-    enabled, selection, cargoArgs: ["--no-default-features", "--features", selection],
+    enabled, selection, cargoFeatures, cargoArgs: ["--no-default-features", "--features", cargoFeatures.join(",")],
   });
   assert.deepEqual(buildPlan(selection), buildPlan(" standalone "));
   assert.deepEqual(buildPlan("full"), buildPlan("extensions"));
@@ -86,14 +96,15 @@ test("Cargo feature declarations match the build manifest", () => {
   const features = Object.fromEntries([...section.matchAll(/^([\w-]+)\s*=\s*(\[.*\])/gm)]
     .map(([, id, list]) => [id, JSON.parse(list).filter(dep => !dep.startsWith("dep:")).sort()]));
   assert.deepEqual(features.default, ["extensions"]);
-  assert.deepEqual(features.extensions, resolveModules());
+  assert.deepEqual(features.extensions, rustModules(resolveModules()));
   for (const [id, { requires }] of Object.entries(modules)) {
-    assert.deepEqual(features[id], [...requires].sort(), id);
+    if (modules[id].rust === false) assert.equal(features[id], undefined);
+    else assert.deepEqual(features[id], rustModules(requires).sort(), id);
   }
 });
 
 test("the embedded frontend check uses exactly the sorted extension names", () => {
   const script = readFileSync(new URL("../src-tauri/build.rs", import.meta.url), "utf8");
   const names = script.match(/const EXTENSIONS:.*?=\s*\[([\s\S]*?)\];/)?.[1] ?? "";
-  assert.deepEqual([...names.matchAll(/"([\w-]+)"/g)].map(match => match[1]), resolveModules());
+  assert.deepEqual([...names.matchAll(/"([\w-]+)"/g)].map(match => match[1]), buildPlan("full").cargoFeatures);
 });

@@ -4,9 +4,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { posix } from "node:path";
 import ts from "typescript";
-import { modules, registrySource, resolveModules, styleSources } from "../scripts/modules.mjs";
+import { buildPlan, modules, registrySource, resolveModules, styleSources } from "../scripts/modules.mjs";
 import { batchClues } from "../src/extensions/booth-picker/api.ts";
-import { assemble, defineExtension, importMethods, matches, menuGroups, routeDrop } from "../src/core/extension.ts";
+import { assemble, cardTitle, suggestCategory, defineExtension, importMethods, matches, menuGroups, routeDrop } from "../src/core/extension.ts";
 import { matchProducts } from "../src/extensions/booth-picker/worker.ts";
 
 const sourceRoot = new URL("../src/", import.meta.url);
@@ -14,6 +14,7 @@ const read = path => readFileSync(new URL(path, sourceRoot), "utf8");
 
 test("every valid module closure registers only its own frontend and style entries", () => {
   const ids = Object.keys(modules);
+  assert.equal(2 ** ids.length, 256);
   for (let mask = 0; mask < 2 ** ids.length; mask++) {
     const selected = ids.filter((_, i) => mask & (1 << i));
     const input = selected.join(",");
@@ -22,6 +23,10 @@ test("every valid module closure registers only its own frontend and style entri
       continue;
     }
     const enabled = resolveModules(input);
+    const plan = buildPlan(input);
+    const rust = enabled.filter(id => !["auto-category", "title-cleaner"].includes(id));
+    assert.deepEqual(plan.cargoFeatures, rust);
+    assert.deepEqual(plan.cargoArgs, rust.length ? ["--no-default-features", "--features", rust.join(",")] : ["--no-default-features"]);
     const source = registrySource(enabled);
     const css = styleSources(enabled);
     assert.doesNotMatch(css, /\*|@source "\.\/"/);
@@ -48,7 +53,7 @@ test("static imports follow the DAG and each command has a single API owner", ()
     const owner = path.startsWith("extensions/") ? path.split("/")[1] : "core";
     const dependencies = modules[owner]?.requires ?? [];
     const isolated = path.startsWith("core/") || path.startsWith("ui/");
-    const bindings = new Set(["picker", "catalog", "batchImport", "adopt", "search", "catalogService", "searchService"]);
+    const bindings = new Set(["cleanTitle", "cleanCardTitle", "autoCategoryEnabled", "picker", "catalog", "batchImport", "adopt", "search", "catalogService", "searchService"]);
     if (isolated) {
       for (const id of Object.keys(modules)) assert.ok(!ast.text.includes(id), path + " -> " + id);
     }
@@ -78,7 +83,7 @@ test("static imports follow the DAG and each command has a single API owner", ()
         if (specifier.startsWith(".")) {
           const target = posix.join(posix.dirname(path), specifier);
           if (isolated) assert.ok(!target.startsWith("extensions/"), path + " -> " + target);
-          if (target.startsWith("extensions/") && target !== "extensions/product") {
+          if (target.startsWith("extensions/") && !["extensions/product", "extensions/rules.ts"].includes(target)) {
             const id = target.split("/")[1];
             assert.ok(id === owner || dependencies.includes(id), path + " -> " + target);
           }
@@ -125,6 +130,37 @@ test("Rust core owns library writes and only the handler names extension feature
     assert.doesNotMatch(source, /\bfeature\s*=\s*"/, path);
     for (const id of Object.keys(modules)) assert.ok(!source.includes(id), path + " -> " + id);
   }
+});
+
+test("preview has no opinion on the library path in either language", () => {
+  for (const path of ["core/api.ts", "../src-tauri/src/booth.rs"]) {
+    assert.match(read(path), /booth_category/);
+    assert.doesNotMatch(read(path), /category_name|suggested_category|existing_category/);
+  }
+});
+
+test("titles chain by order, aliases bypass transforms and the first active recommendation wins", () => {
+  const asset = { name: "Item", alias: " Alias " };
+  const empty = assemble([]);
+  assert.equal(cardTitle(empty.cardTitleTransforms, {}, asset, false), "Item");
+  assert.equal(suggestCategory(empty.categoryResolvers, {}, {}), undefined);
+  const calls = [];
+  const ext = (id, order, result) => {
+    const slot = { id, order, when: ({ host }) => !host.disabled };
+    return defineExtension({ id,
+      cardTitleTransforms: [{ ...slot, transform: (title, item) => title + id + item.name }],
+      categoryResolvers: [{ ...slot, resolve: input => { calls.push([id, input.paths]); return result; } }],
+    });
+  };
+  const { cardTitleTransforms, categoryResolvers } = assemble([
+    ext("c", 30, "Other"), ext("b", 20, "Clothing"), ext("a", 10, " "),
+  ]);
+  assert.equal(cardTitle(cardTitleTransforms, {}, asset, true), "Alias");
+  assert.equal(cardTitle(cardTitleTransforms, {}, asset, false), "ItemaItembItemcItem");
+  assert.equal(cardTitle(cardTitleTransforms, { disabled: true }, asset, false), "Item");
+  assert.equal(suggestCategory(categoryResolvers, { disabled: true }, {}), undefined);
+  assert.equal(suggestCategory(categoryResolvers, {}, { paths: ["Clothing"] }), "Clothing");
+  assert.deepEqual(calls, [["a", ["Clothing"]], ["b", ["Clothing"]]]);
 });
 
 test("batch requests preserve absolute/relative paths, cancel by ID and discard late results", async t => {
