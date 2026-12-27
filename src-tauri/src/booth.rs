@@ -1,5 +1,6 @@
 use crate::{
     index_store::Library,
+    merge::{recycle, recycle_sources, Source},
     metadata::{CreateAssetInput, UpdateAssetInput},
     version,
 };
@@ -302,22 +303,11 @@ impl Pending {
                 temp = Some(file);
             }
         }
-        let mut recycle = Vec::new();
+        let mut snapshots = Vec::new();
         if input.delete_sources {
             ensure!(input.existing_rel_path.is_none(), "纳管不允许删除源文件");
             for source in &input.sources {
-                let path = Path::new(source);
-                let info = path.symlink_metadata()?;
-                ensure!(
-                    path.is_absolute() && !crate::index_store::link(&info),
-                    "只能回收普通外部来源"
-                );
-                let real = path.canonicalize()?;
-                ensure!(
-                    !real.starts_with(&lib.root) && !lib.root.starts_with(&real),
-                    "不能回收库内来源或库的上级目录"
-                );
-                recycle.push((real, info.modified()?, info.len()));
+                snapshots.push(Source::external(lib, source)?);
             }
         }
         let rel_path = if let Some(existing) = input.existing_rel_path.take() {
@@ -328,25 +318,7 @@ impl Pending {
         };
         drop(temp);
         // Only after the index commit. Never fall back to permanent deletion.
-        let mut source_delete_failures = Vec::new();
-        for (path, modified, len) in recycle {
-            let result = (|| -> Result<()> {
-                let info = path.symlink_metadata()?;
-                ensure!(
-                    !crate::index_store::link(&info)
-                        && path.canonicalize()? == path
-                        && info.modified()? == modified
-                        && info.len() == len,
-                    "来源已变化，保留原件"
-                );
-                trash::delete(dunce::simplified(&path))?;
-                Ok(())
-            })();
-            if let Err(err) = result {
-                source_delete_failures
-                    .push(format!("{}：{err}", dunce::simplified(&path).display()));
-            }
-        }
+        let source_delete_failures = recycle_sources(&snapshots, &mut recycle);
         Ok(CreateResult {
             rel_path,
             source_delete_failures,

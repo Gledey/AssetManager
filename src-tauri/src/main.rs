@@ -7,6 +7,7 @@ mod folder_cover;
 mod host;
 mod index_store;
 mod library;
+mod merge;
 mod metadata;
 mod scanner;
 #[cfg(test)]
@@ -210,6 +211,39 @@ async fn create_asset(app: AppHandle, input: CreateAssetInput) -> Reply<booth::C
     .map_err(|e| format!("创建任务中断：{e}"))?
 }
 
+#[tauri::command]
+async fn check_merge_conflicts(
+    app: AppHandle,
+    root: String,
+    item_id: String,
+    asset_rel_path: String,
+    sources: Vec<String>,
+) -> Reply<Vec<merge::MergeConflict>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        host::with_library(&app, &root, |_, lib| {
+            lib.check_merge_conflicts(&asset_rel_path, &item_id, &sources)
+        })
+    })
+    .await
+    .map_err(|e| format!("合并预检中断：{e}"))?
+}
+
+#[tauri::command]
+async fn merge_into_asset(
+    app: AppHandle,
+    request: merge::MergeRequest,
+) -> Reply<merge::MergeResult> {
+    tauri::async_runtime::spawn_blocking(move || {
+        with_store(&app, |store| {
+            store
+                .library_for(&request.root)?
+                .merge_into_asset(request, merge::recycle)
+        })
+    })
+    .await
+    .map_err(|e| format!("合并任务中断：{e}"))?
+}
+
 fn main() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -219,6 +253,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             fetch_booth_preview,
             import_booth,
+            check_merge_conflicts,
+            merge_into_asset,
             detect_version,
             #[cfg(feature = "booth-picker")]
             extensions::booth_clues::booth_clues,

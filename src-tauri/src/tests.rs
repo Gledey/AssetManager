@@ -607,3 +607,348 @@ fn scan_policies_compose_in_declaration_order() {
     assert!(!policy.boundary("other", false));
     assert!(policy.regroup() && policy.single_package(&[]));
 }
+
+mod merges {
+    use super::*;
+    use crate::merge::{
+        ConflictAction::{self, *},
+        MergeRequest,
+    };
+    use std::path::{Path, PathBuf};
+
+    fn setup() -> Result<(TempDir, Library, PathBuf)> {
+        let (tmp, store) = fixture()?;
+        let lib = store.library()?;
+        let dir = lib.root.join("Dress");
+        fs::create_dir(&dir)?;
+        fs::write(
+            dir.join("_meta.toml"),
+            r#"# keep
+name = "Dress"
+url = "https://booth.pm/items/42"
+version = "1.0" # hand edited
+cover = "photo.png"
+tags = ["VRChat"]
+alias = "备注"
+description = "简介"
+[custom]
+key = 42
+"#,
+        )?;
+        fs::write(dir.join("photo.png"), "image")?;
+        Ok((tmp, lib, dir))
+    }
+
+    fn file(tmp: &TempDir, rel: &str) -> Result<String> {
+        let path = tmp.path().join(rel);
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(&path, rel)?;
+        Ok(path.to_str().unwrap().into())
+    }
+
+    fn plan(
+        lib: &Library,
+        sources: Vec<String>,
+        actions: &[ConflictAction],
+    ) -> Result<MergeRequest> {
+        let conflicts = lib.check_merge_conflicts("Dress", "42", &sources)?;
+        Ok(MergeRequest {
+            root: lib.index.library_root.clone(),
+            asset_rel_path: "Dress".into(),
+            item_id: "42".into(),
+            resolutions: conflicts
+                .iter()
+                .zip(actions)
+                .map(|(c, a)| (c.source.clone(), *a))
+                .collect(),
+            sources,
+            conflicts,
+            version_source: None,
+            delete_sources: false,
+        })
+    }
+
+    fn never(_: &Path) -> Result<()> {
+        panic!("unexpected recycle")
+    }
+
+    #[test]
+    fn merge_protects_metadata_cover_links_and_library_boundaries() -> Result<()> {
+        let (tmp, lib, dir) = setup()?;
+        for name in [
+            "_META.toml",
+            "_COVER.png",
+            "_cover.xyz",
+            "desktop.ini",
+            "PHOTO.PNG",
+        ] {
+            assert!(plan(&lib, vec![file(&tmp, name)?], &[]).is_err());
+        }
+        for path in [
+            dir.clone(),
+            tmp.path().into(),
+            PathBuf::from("relative.zip"),
+        ] {
+            assert!(plan(&lib, vec![path.to_string_lossy().into_owned()], &[]).is_err());
+        }
+        assert!(plan(&lib, vec![], &[]).is_err());
+        let path = file(&tmp, "ok.zip")?;
+        assert!(lib
+            .check_merge_conflicts("../Dress", "42", std::slice::from_ref(&path))
+            .is_err());
+        assert!(lib
+            .check_merge_conflicts("Dress", "99", std::slice::from_ref(&path))
+            .is_err());
+        let alias = tmp.path().join("link.zip");
+        #[cfg(windows)]
+        let link = std::os::windows::fs::symlink_file;
+        #[cfg(not(windows))]
+        let link = std::os::unix::fs::symlink;
+        match link(&path, &alias) {
+            Ok(()) => {
+                assert!(plan(&lib, vec![alias.to_str().unwrap().into()], &[]).is_err());
+                link(&path, &dir.join("ok.zip"))?;
+                assert!(lib
+                    .merge_into_asset(plan(&lib, vec![path], &[Overwrite])?, never)
+                    .is_err());
+            }
+            #[cfg(windows)]
+            Err(e) if e.raw_os_error() == Some(1314) => eprintln!("symlink privilege unavailable"),
+            Err(e) => return Err(e.into()),
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn merge_rejects_junctions_without_symlink_privilege() -> Result<()> {
+        let (tmp, lib, dir) = setup()?;
+        for parent in [tmp.path(), dir.as_path()] {
+            fs::create_dir(parent.join("real"))?;
+            let status = std::process::Command::new("cmd.exe")
+                .current_dir(parent)
+                .args(["/D", "/C", "mklink", "/J", "junction", "real"])
+                .output()?;
+            ensure!(status.status.success(), "无法创建测试联接");
+        }
+        assert!(plan(
+            &lib,
+            vec![tmp.path().join("junction").to_string_lossy().into_owned()],
+            &[]
+        )
+        .is_err());
+        let source = file(&tmp, "incoming/junction")?;
+        assert!(lib
+            .merge_into_asset(plan(&lib, vec![source], &[Overwrite])?, never)
+            .is_err());
+        assert!(dir.join("real").is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn merge_only_updates_a_detected_version() -> Result<()> {
+        let (tmp, lib, dir) = setup()?;
+        let marker = dir.join("_meta.toml");
+        let original = fs::read_to_string(&marker)?;
+        file(&tmp, "Textures/map.png")?;
+        let sources = vec![
+            tmp.path().join("Textures").to_str().unwrap().into(),
+            file(&tmp, "base.zip")?,
+        ];
+        let result = lib.merge_into_asset(plan(&lib, sources, &[])?, never)?;
+        assert_eq!(result.added, ["Textures", "base.zip"]);
+        assert!(dir.join("Textures/map.png").is_file());
+        assert_eq!(fs::read_to_string(&marker)?, original);
+        let mut req = plan(
+            &lib,
+            vec![file(&tmp, "A_v2.zip")?, file(&tmp, "B_v3.1.zip")?],
+            &[],
+        )?;
+        req.version_source = Some(req.sources[1].clone());
+        lib.merge_into_asset(req, never)?;
+        assert_eq!(fs::read_to_string(&marker)?, original.replace("1.0", "3.1"));
+        assert_eq!(fs::read_to_string(dir.join("photo.png"))?, "image");
+        Ok(())
+    }
+
+    #[test]
+    fn merge_numbers_files_dotfiles_folders_and_incoming_duplicates() -> Result<()> {
+        let (tmp, lib, dir) = setup()?;
+        for n in ["FOO.ZIP", "v2.0", ".env"] {
+            fs::write(dir.join(n), "old")?;
+        }
+        file(&tmp, "v2.0/nested")?;
+        let sources = vec![
+            file(&tmp, "a/foo.zip")?,
+            file(&tmp, "b/foo.zip")?,
+            file(&tmp, ".env")?,
+            tmp.path().join("v2.0").to_str().unwrap().into(),
+            file(&tmp, "a/Test")?,
+            file(&tmp, "b/TEST")?,
+        ];
+        let req = plan(&lib, sources, &[Rename; 5])?;
+        assert_eq!(req.conflicts[0].existing_name, "FOO.ZIP");
+        assert!(req.conflicts[3].incoming_is_dir);
+        assert!(req.conflicts[4].existing_stamp.is_none());
+        let merged = lib.merge_into_asset(req, never)?;
+        assert_eq!(merged.renamed.len(), 5);
+        for n in [
+            "foo (1).zip",
+            "foo (2).zip",
+            ".env (1)",
+            "v2.0 (1)/nested",
+            "Test",
+            "TEST (1)",
+        ] {
+            assert!(dir.join(n).is_file(), "{n}");
+        }
+        assert_eq!(fs::read_to_string(dir.join("FOO.ZIP"))?, "old");
+        Ok(())
+    }
+
+    #[test]
+    fn merge_skip_never_recycles_or_changes_selected_version() -> Result<()> {
+        let (tmp, lib, dir) = setup()?;
+        let old = dir.join("Item_v9.zip");
+        fs::write(&old, "old")?;
+        let skipped = file(&tmp, "Item_v9.zip")?;
+        let added = file(&tmp, "Item_v8.zip")?;
+        let mut req = plan(&lib, vec![skipped.clone(), added.clone()], &[Skip])?;
+        req.version_source = Some(skipped.clone());
+        req.delete_sources = true;
+        let result = lib.merge_into_asset(req, |path| {
+            assert_eq!(path, fs::canonicalize(&added)?);
+            ensure!(dir.join("Item_v8.zip").is_file());
+            fs::rename(path, tmp.path().join("recycled"))?;
+            Ok(())
+        })?;
+        assert!(result.source_delete_failures.is_empty());
+        assert_eq!(result.skipped, [skipped.clone()]);
+        assert!(Path::new(&skipped).exists() && !Path::new(&added).exists());
+        assert_eq!(fs::read_to_string(old)?, "old");
+        assert_eq!(lib.get_asset_detail("Dress")?.asset.version, "1.0");
+        Ok(())
+    }
+
+    #[test]
+    fn merge_rejects_stale_or_missing_resolutions_before_any_write() -> Result<()> {
+        let (tmp, lib, dir) = setup()?;
+        let sources = vec![file(&tmp, "first")?, file(&tmp, "second")?];
+        let stale = plan(&lib, sources.clone(), &[])?;
+        fs::write(dir.join("second"), "old")?;
+        assert!(lib.merge_into_asset(stale, never).is_err());
+        assert!(lib
+            .merge_into_asset(plan(&lib, sources.clone(), &[])?, never)
+            .is_err());
+        let changed = plan(&lib, sources, &[Overwrite])?;
+        fs::write(dir.join("second"), "newer")?;
+        assert!(lib.merge_into_asset(changed, never).is_err());
+        assert!(!dir.join("first").exists());
+        assert_eq!(fs::read_to_string(dir.join("second"))?, "newer");
+        Ok(())
+    }
+
+    #[test]
+    fn merge_stages_before_recycling_and_reports_source_changes() -> Result<()> {
+        let (tmp, lib, dir) = setup()?;
+        let old = dir.join("Pack");
+        fs::create_dir(&old)?;
+        fs::write(old.join("old"), "original")?;
+        let source = file(&tmp, "pack")?;
+        let mut req = plan(&lib, vec![source.clone()], &[Overwrite])?;
+        req.delete_sources = true;
+        let result = lib.merge_into_asset(req, |path| {
+            assert_eq!(path, old);
+            fs::rename(path, tmp.path().join("recycled"))?;
+            fs::write(&source, "changed during commit")?;
+            Ok(())
+        })?;
+        assert_eq!(result.overwritten, ["Pack"]);
+        assert_eq!(fs::read_to_string(old)?, "pack");
+        assert_eq!(
+            fs::read_to_string(tmp.path().join("recycled/old"))?,
+            "original"
+        );
+        assert_eq!(result.source_delete_failures.len(), 1);
+        assert_eq!(fs::read_to_string(source)?, "changed during commit");
+        Ok(())
+    }
+
+    #[test]
+    fn merge_requires_recycle_and_never_clobbers_an_occupied_path() -> Result<()> {
+        let (tmp, lib, dir) = setup()?;
+        let name = "locked.zip";
+        let old = dir.join(name);
+        fs::write(&old, "old")?;
+        let input = file(&tmp, name)?;
+        for moved in [false, true] {
+            let mut request = plan(&lib, vec![input.clone()], &[Overwrite])?;
+            request.delete_sources = true;
+            assert!(lib
+                .merge_into_asset(request, |path| {
+                    assert_eq!(path, old);
+                    ensure!(moved, "回收失败");
+                    fs::rename(path, tmp.path().join("saved"))?;
+                    fs::write(path, "occupied")?;
+                    Ok(())
+                })
+                .is_err());
+            assert_eq!(
+                fs::read_to_string(&old)?,
+                if moved { "occupied" } else { "old" }
+            );
+            assert!(Path::new(&input).is_file());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn merge_same_batch_overwrite_and_failed_source_recycle() -> Result<()> {
+        let (tmp, lib, dir) = setup()?;
+        let first = file(&tmp, "a/Dress_v2.zip")?;
+        let last = file(&tmp, "b/Dress_v2.zip")?;
+        let mut req = plan(&lib, vec![first.clone(), last.clone()], &[Overwrite])?;
+        req.delete_sources = true;
+        let saved = tmp.path().join("old");
+        let result = lib.merge_into_asset(req, |path| {
+            if path == dir.join("Dress_v2.zip") {
+                fs::rename(path, &saved)?;
+                Ok(())
+            } else {
+                assert_eq!(path, fs::canonicalize(&last)?);
+                anyhow::bail!("test recycle failure")
+            }
+        })?;
+        assert_eq!(fs::read_to_string(saved)?, "a/Dress_v2.zip");
+        assert_eq!(
+            fs::read_to_string(dir.join("Dress_v2.zip"))?,
+            "b/Dress_v2.zip"
+        );
+        assert_eq!(result.source_delete_failures.len(), 1);
+        assert!(Path::new(&first).exists() && Path::new(&last).exists());
+        assert_eq!(lib.get_asset_detail("Dress")?.asset.version, "2");
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn merge_copy_failure_keeps_all_old_entries() -> Result<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (tmp, lib, dir) = setup()?;
+        fs::write(dir.join("first"), "original")?;
+        let locked = file(&tmp, "locked")?;
+        let req = plan(
+            &lib,
+            vec![file(&tmp, "first")?, locked.clone()],
+            &[Overwrite],
+        )?;
+        let _lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&locked)?;
+        assert!(lib.merge_into_asset(req, never).is_err());
+        assert_eq!(fs::read_to_string(dir.join("first"))?, "original");
+        assert!(!dir.join("locked").exists());
+        Ok(())
+    }
+}

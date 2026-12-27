@@ -41,7 +41,7 @@ fn move_dir(src: &Path, dst: &Path) -> Result<()> {
     fs::rename(src, dst).context("无法移动或重命名，请检查文件占用和访问权限")
 }
 
-fn copy_entry(source: &Path, target: &Path) -> Result<()> {
+pub(crate) fn copy_entry(source: &Path, target: &Path) -> Result<()> {
     vacant(target)?;
     let info = source.symlink_metadata()?;
     ensure!(!link(&info), "不能导入符号链接或目录联接");
