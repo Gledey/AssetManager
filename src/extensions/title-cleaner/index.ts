@@ -5,7 +5,7 @@ import { store } from "./store";
 
 export default defineExtension({
   id: "title-cleaner",
-  settingsSections: [{ id: "title-cleaner", order: 40, Component: Settings }],
+  settingsSections: [{ id: "title-cleaner", title: "标题净化", order: 30, Component: Settings }],
   cardTitleTransforms: [{
     id: "title-cleaner", subscribe: store.subscribe,
     when: () => store.get().enabled,

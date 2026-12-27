@@ -5,7 +5,7 @@ import { store } from "./store";
 
 export default defineExtension({
   id: "auto-category",
-  settingsSections: [{ id: "auto-category", order: 50, Component: Settings }],
+  settingsSections: [{ id: "auto-category", title: "自动分类", order: 40, Component: Settings }],
   categoryResolvers: [{
     id: "auto-category", subscribe: store.subscribe,
     when: () => store.get().enabled,

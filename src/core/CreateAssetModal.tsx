@@ -165,8 +165,8 @@ export function CreateAssetModal({ existing, existingIsDir, forceSingle, categor
       });
     }
     return <Modal title={existing ? "原地纳管资源" : method.title} close={host.closeModal} busy={busy}>
-      <form onSubmit={e => { e.preventDefault(); submit(e.currentTarget); }}>
-        <fieldset data-source-form={existing ? undefined : ""} disabled={busy} className="space-y-4">
+      <form className="min-w-0" onSubmit={e => { e.preventDefault(); submit(e.currentTarget); }}>
+        <fieldset data-source-form={existing ? undefined : ""} disabled={busy} className="min-w-0 space-y-4">
           {existing && <p className="note break-all">待纳管{existingIsDir ? "文件夹" : "散文件"}：{existing}</p>}
           <SegmentedControl label="导入方式" options={methods.map(({ id, label }) => ({ value: id, label }))}
             value={method.id} onChange={value => {
@@ -195,8 +195,8 @@ export function CreateAssetModal({ existing, existingIsDir, forceSingle, categor
             {!existing && renderSlots(controls, ctx)}
             {!existing && <label className="delete-sources"><input type="checkbox" checked={deleteSources}
               onChange={e => setDeleteSources(e.target.checked)} />导入后删除源资源（移入回收站）</label>}
-            <div className="max-h-36 overflow-auto">
-              {versionItems.map(({rel_path: path, name, is_dir}) => <div key={path} className="source-row" data-selected={path === versionSource}>
+            <div className="min-w-0 max-h-36 overflow-auto">
+              {versionItems.map(({rel_path: path, name, is_dir}) => <div key={path} className="source-row min-w-0" data-selected={path === versionSource}>
                 <button type="button" title={"用此项识别版本：" + path} className="item min-w-0"
                   aria-pressed={path === versionSource} onClick={() => chooseVersion(path)}>
                   {is_dir && <FolderOpen />}

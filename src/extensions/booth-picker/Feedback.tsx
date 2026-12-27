@@ -1,6 +1,6 @@
 import type { HostProps } from "../../core/extension";
-import { ActionBar, DisclosureCard, EmptyState, StatusBanner } from "../../ui";
-import {useState} from "react";
+import { ActionBar, EmptyState, SettingsSection, StatusBanner } from "../../ui";
+import {useEffect, useState} from "react";
 import {feedbackKey, readFeedback, recordFeedback, storeFeedback, type Association} from "./recognitionFeedback";
 
 interface Props {
@@ -37,18 +37,21 @@ export function FeedbackSettings({ host: { root } }: HostProps) {
   const [items,setItems]=useState<Association[]>([]);
   const [error,setError]=useState("");
   const [filter,setFilter]=useState("");
-  function refresh(){
-    try{setItems(readFeedback(root));setError("");}catch(e){setError(String(e));}
-  }
+  useEffect(()=>{
+    try{setItems(readFeedback(root));setError("");}
+    catch(e){setItems([]);setError(String(e));}
+  },[root]);
   function forget(key:string,id:string){
     try{
-      storeFeedback(root,readFeedback(root).filter(([k,v])=>k!==key||v!==id));
-      refresh();
+      const next=readFeedback(root).filter(([k,v])=>k!==key||v!==id);
+      storeFeedback(root,next);
+      setItems(next);
+      setError("");
     }catch(e){setError(String(e));}
   }
   const visible = items.filter(([name, id]) => name.includes(filter.toLowerCase()) || id.includes(filter));
-  return <DisclosureCard title="本机识别反馈与别名" onOpen={refresh}>
-    <small>仅保存在此设备，按资源库区分。忘记后下次识别生效。</small>
+  return <SettingsSection title="本机识别反馈与别名">
+    <small className="block mb-2">仅保存在此设备，按资源库区分。忘记后下次识别生效。</small>
     <input type="search" aria-label="查找本机识别记录" placeholder="输入名称或商品编号" value={filter} onChange={e => setFilter(e.target.value)}/>
     <StatusBanner error>{error}</StatusBanner>
     {!visible.length && !error && <EmptyState>{items.length ? "没有匹配记录" : "暂无记录"}</EmptyState>}
@@ -58,5 +61,5 @@ export function FeedbackSettings({ host: { root } }: HostProps) {
         <button type="button" className="text-link" onClick={() => forget(key,id)}>忘记</button>
       </div>)}
     </div>}
-  </DisclosureCard>;
+  </SettingsSection>;
 }

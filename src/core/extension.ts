@@ -16,6 +16,7 @@ interface Slot<C> {
   when?: (context: C) => boolean;
 }
 export type View<C> = Slot<C> & { Component: ComponentType<C> };
+export type SettingsSectionSpec = View<HostProps> & { title?: string };
 export type Effect = Slot<HostProps> & { start: (current: () => CoreHost) => void | (() => void) };
 export type FileDropHandler = Slot<DropContext> & {
   hint?: string;
@@ -113,7 +114,7 @@ export interface ExtensionDefinition {
   effects?: Effect[];
   toolbarActions?: View<HostProps>[];
   modals?: View<ModalProps>[];
-  settingsSections?: View<HostProps>[];
+  settingsSections?: SettingsSectionSpec[];
   assetContextMenu?: MenuItem<AssetMenu>[];
   categoryContextMenu?: MenuItem<CategoryMenu>[];
   gridActions?: View<GridProps>[];
@@ -171,6 +172,22 @@ export function assemble(definitions: readonly ExtensionDefinition[]) {
 
 export function matches<C>(slot: Slot<C>, ctx: C) {
   return !slot.when || slot.when(ctx);
+}
+
+export function settingsPages(slots: SettingsSectionSpec[], ctx: HostProps, selected: string) {
+  const general: SettingsSectionSpec[] = [];
+  const pages: { id: string; title: string; sections: SettingsSectionSpec[] }[] = [
+    { id: "general", title: "常规与资源库", sections: general },
+    { id: "appearance", title: "外观与显示", sections: [] },
+  ];
+  for (const slot of ordered(slots)) {
+    if (!matches(slot, ctx)) continue;
+    const title = slot.title?.trim();
+    if (title) pages.push({ id: "section:" + slot.id, title, sections: [slot] });
+    else general.push(slot);
+  }
+  const active = pages.find(page => page.id === selected) ?? pages[0];
+  return { pages, active };
 }
 
 export function menuGroups<C>(items: MenuItem<C>[], ctx: C) {

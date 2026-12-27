@@ -84,14 +84,14 @@ export function BoothSuggestions({ auto, assets, sources, existing, url, select,
     <input aria-label="商品关键词" placeholder="按素材名称识别，也可输入商品关键词" value={query}
       onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }}
       onChange={e => setQuery(e.target.value)} />
-    <div aria-live="polite">
+    <div aria-live="polite" className="min-w-0">
       {!results ? <small>正在识别…</small> : results.length ? results.map(p =>
-        <button className="item w-full text-left" type="button" key={p.id}
+        <button className="item min-w-0 max-w-full overflow-hidden text-left" type="button" key={p.id}
           onClick={() => select("https://booth.pm/ja/items/" + p.id)}>
           <span className="min-w-0 flex-1">
             <span className="block truncate" title={p.title}>{p.title}</span>
             <small className="block truncate">{p.shop && p.shop + " #" + p.id + " · "}{p.confident && "优先推荐 · "}{p.reason}</small>
-          </span><span className="muted">填入并预览</span>
+          </span><span className="muted shrink-0">填入并预览</span>
         </button>) : <small>{products.length ? "未找到候选，可更换关键词或切换到手填链接。" : directory ? "请先到设置中同步商品数据库，也可切换到手填链接。" : "仅检索当前资源库。库内暂无商品，可切换到手填链接。"}</small>}
     </div>
     {!results && notice && <button type="button" className="text-link" onClick={()=>{skip.current=true;setNotice("已跳过核验");}}>不等核验，先看本地结果</button>}

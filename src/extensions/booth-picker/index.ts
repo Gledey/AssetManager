@@ -6,7 +6,7 @@ import { AliasSession, Suggestions } from "./AliasSession";
 
 export default defineExtension({
   id: "booth-picker",
-  settingsSections: [{ id: "feedback", order: 30, Component: FeedbackSettings }],
+  settingsSections: [{ id: "feedback", title: "本机识别", order: 50, Component: FeedbackSettings }],
   importMethods: [{
     id: "booth-picker", order: 10, label: "数据库识别", supportsAdopt: true,
     title: "Booth 导入", submitLabel: "导入", Component: Suggestions, previewErrors: true,

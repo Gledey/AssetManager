@@ -4,14 +4,15 @@ import { matches, suggestCategory, type Effect } from "./extension";
 import { CoreHostProvider, files, useCoreHost, type CoreHost, type CreateOptions } from "./host";
 import { UntrackedDrawer } from "./UntrackedDrawer";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, FolderOpen, FolderInput, Layers, Monitor, Moon, Plus, RefreshCw, Search, Settings, Sun } from "lucide-react";
+import { ArrowDown, ArrowUp, FolderOpen, FolderInput, Layers, Plus, RefreshCw, Search, Settings } from "lucide-react";
 import { api, categories, parent, type Asset, type Detail, type Scan } from "./api";
 import { SidebarTree, type CategoryAction } from "./SidebarTree";
 import { BoothSyncModal } from "./BoothSyncModal";
 import { AssetGrid, type AdultFilter, type SortKey } from "./AssetGrid";
 import { AssetDetail, EmptyDetail } from "./AssetDetail";
 import { CreateAssetModal } from "./CreateAssetModal";
-import { Modal, SegmentedControl, ToggleRow, SettingsSection } from "../ui";
+import { Modal } from "../ui";
+import { SettingsModal, modes, palettes, type Palette, type Theme } from "./SettingsModal";
 import { categoryLabel } from "./CategoryTreePicker";
 import type { CategoryHover } from "./useCardDrag";
 import { mergeSources, useFileDrop } from "./useFileDrop";
@@ -26,21 +27,6 @@ const discoveries = (s: Scan) => s.untracked_dirs.length + s.missing_toml_dirs.l
 function Brand() {
   return <div className="brand"><span><Layers /></span>AssetManager</div>;
 }
-
-const modes = [
-  { value: "system", label: "跟随系统", Icon: Monitor },
-  { value: "light", label: "浅色", Icon: Sun },
-  { value: "dark", label: "暗色", Icon: Moon },
-] as const;
-const palettes = [
-  { value: "forest", label: "森绿", color: "#288669" },
-  { value: "teal", label: "青蓝绿", color: "#107e87" },
-  { value: "ocean", label: "静蓝", color: "#397bc2" },
-  { value: "iris", label: "暮紫", color: "#8061bc" },
-  { value: "amber", label: "暖琥珀", color: "#bb782c" },
-] as const;
-type Theme = typeof modes[number]["value"];
-type Palette = typeof palettes[number]["value"];
 
 function ThemeButton({ mode, change }: { mode: Theme; change: (next: Theme) => void }) {
   const index = modes.findIndex(item => item.value === mode);
@@ -89,6 +75,7 @@ export default function App() {
   const [detail, setDetail] = useState<Detail>();
   const [query, setSearch] = useState("");
   const [adult, setAdult] = useState<AdultFilter>("all");
+  const [showCardTags, setShowCardTags] = useState(() => localStorage.getItem("showCardTags") === "true");
   const [preferAlias, setPreferAlias] = useState(() => localStorage.getItem("preferAlias") !== "false");
   const [deleteSourceDefault, setDeleteSourceDefault] = useState(() => localStorage.getItem("deleteSourceDefault") === "true");
   const [notice, setNotice] = useState<{ message: string; title: string }>();
@@ -251,7 +238,7 @@ export default function App() {
               await refresh(renamed(path), detail && renamed(detail.rel_path));
             })} />
           <AssetGrid sync={(total, items) => setPopup({kind: "sync", total, items})}
-            preferAlias={preferAlias} libraryRoot={scan.library_root} onHoverCategory={setDropCategory}
+            preferAlias={preferAlias} showTags={showCardTags} libraryRoot={scan.library_root} onHoverCategory={setDropCategory}
             requestMove={(asset, target) => setPopup({kind: "move", asset, target})}
             assets={scan.assets} path={path} select={select} selected={detail?.rel_path}
             view={host.selectAsset} include={include} toggle={setInclude}
@@ -283,49 +270,17 @@ export default function App() {
             })}>确认移动</button>
           </footer>
         </Modal>}
-        {popup?.kind === "settings" && <Modal title="设置" close={close} busy={busy}>
-          <section>
-            <h3>当前资源库</h3>
-            <div className="settings-row">
-              <p className="break-all">{scan.library_root}</p>
-              <button className="outline-btn" disabled={busy} onClick={choose}><FolderOpen />切换库</button>
-            </div>
-            <div className="settings-row">
-              <span>已忽略的未注册项 · {scan.ignored_count}</span>
-              <button className="outline-btn" disabled={busy || !scan.ignored_count} onClick={() => run(async () => {
-                await api.clearIgnored();
-                const result = await api.scan();
-                setScan(result);
-                setRevision(r => r + 1);
-                close();
-              })}>清除忽略列表</button>
-            </div>
-          </section>
-          {renderSlots(registry.settingsSections, { host })}
-          <SettingsSection title="主题模式">
-            <SegmentedControl label="主题模式" options={modes.map(({ value, label, Icon }) => ({
-              value, label: <><Icon />{label}</>,
-            }))} value={theme} onChange={setTheme} />
-            <h3 className="mt-5">配色方案</h3>
-            <div className="palette-options" role="group" aria-label="配色方案">
-              {palettes.map(({ value, label, color }) =>
-                <button key={value} aria-pressed={palette === value} onClick={() => setPalette(value)}>
-                  <span aria-hidden="true" style={{ backgroundColor: color }} />{label}
-                </button>)}
-            </div>
-          </SettingsSection>
-          <SettingsSection title="界面显示">
-            <ToggleRow checked={deleteSourceDefault} onChange={value => {
-              setDeleteSourceDefault(value); localStorage.setItem("deleteSourceDefault", String(value));
-            }}>导入后默认删除源资源（移入回收站）</ToggleRow>
-            <ToggleRow checked={preferAlias} onChange={value => {
-              setPreferAlias(value); localStorage.setItem("preferAlias", String(value));
-            }}>卡片优先显示备注名</ToggleRow>
-            <ToggleRow checked={treeLines} onChange={value => {
-              setTreeLines(value); localStorage.setItem("treeLines", String(value));
-            }}>树状指示线</ToggleRow>
-          </SettingsSection>
-        </Modal>}
+        {popup?.kind === "settings" && <SettingsModal host={host} choose={choose}
+          theme={theme} setTheme={setTheme} palette={palette} setPalette={setPalette}
+          preferAlias={preferAlias} setPreferAlias={setPreferAlias} showCardTags={showCardTags} setShowCardTags={setShowCardTags}
+          treeLines={treeLines} setTreeLines={setTreeLines} setDeleteSourceDefault={setDeleteSourceDefault}
+          clearIgnored={() => run(async () => {
+            await api.clearIgnored();
+            const result = await api.scan();
+            setScan(result);
+            setRevision(r => r + 1);
+            close();
+          })}/>}
         {popup?.kind === "asset" && <CreateAssetModal forceSingle={!!popup.forceSingle} category={popup.category}
           existingIsDir={popup.existing ? scan.untracked_dirs.find(d => d.rel_path === popup.existing)?.is_dir ?? true : undefined}
           existing={popup.existing} paths={paths}
@@ -334,7 +289,7 @@ export default function App() {
             ? { ...current, sources: update(current.sources) } : current)}
           initial={path} />}
         {dialog && ExtensionModal && <ExtensionModal key={dialog.id} {...dialog} />}
-        {popup?.kind === "discover" && <UntrackedDrawer key={revision} report={message => notify(message, { kind: "modal", title: "纳管结果" })} scan={scan} run={run} close={close}
+        {popup?.kind === "discover" && <UntrackedDrawer key={scan.library_root} report={message => notify(message, { kind: "modal", title: "纳管结果" })} scan={scan} run={run} close={close}
           create={existing => host.openCreate({ existing })} refresh={refresh} busy={busy} />}
         {popup?.kind === "category" && <Modal title={labels[popup.action]} close={close}>
           <form onSubmit={e => {

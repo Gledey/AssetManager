@@ -157,7 +157,8 @@ export function RuleScriptEditor<T>({ label, value, defaults, parse, save, help,
     try { save(draft); setFailure(""); }
     catch (e) { setFailure("保存失败，原规则仍生效。" + String(e)); }
   }
-  return <DisclosureCard title={label}>
+  return <section className="rule-editor">
+    <h4>{label}</h4>
     <p>{help}</p>
     <textarea className="rule-script" aria-label={label} aria-invalid={!!error}
       value={draft} spellCheck={false} wrap="off" rows={8} onChange={e => change(e.target.value)} />
@@ -169,7 +170,7 @@ export function RuleScriptEditor<T>({ label, value, defaults, parse, save, help,
       <span className="ml-auto" role="status">{error ? "请修正规则" : dirty ? "校验通过 · 待应用" : "已保存"}</span>
       <button type="button" className="primary" disabled={!dirty || !!error} onClick={apply}>应用</button>
     </ActionBar>
-  </DisclosureCard>;
+  </section>;
 }
 
 export function ProgressPanel({ label, value, total, children }: {

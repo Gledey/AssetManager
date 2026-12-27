@@ -16,6 +16,7 @@ interface Props {
   sync: (total: number, items: Asset[]) => void;
   libraryRoot: string;
   preferAlias: boolean;
+  showTags: boolean;
   onHoverCategory: (row?: CategoryHover) => void;
   requestMove: (asset: Asset, target: string) => void;
   path: string;
@@ -127,11 +128,14 @@ export function AssetGrid(p: Props) {
               {a.is_adult && <span className="adult-badge absolute left-2 bottom-2">R-18</span>}
             </div>
             <div className="p-3">
-              <div className="truncate font-semibold text-sm" title={a.name}>{cardTitle(registry.cardTitleTransforms, host, a, p.preferAlias)}</div>
-              <div className="mt-2 flex items-center gap-1 overflow-hidden h-5">
+              <div className={p.showTags
+                ? "h-5 truncate font-semibold text-sm leading-5"
+                : "h-12 line-clamp-2 whitespace-normal wrap-anywhere font-semibold text-sm leading-6"}
+                title={a.name}>{cardTitle(registry.cardTitleTransforms, host, a, p.preferAlias)}</div>
+              {p.showTags && <div className="mt-2 flex items-center gap-1 overflow-hidden h-5">
                 {a.tags.slice(0,3).map((t,i) => <span key={i} className="tag truncate">{t}</span>)}
                 {!a.tags.length && <small>{a.item_count} 项本体</small>}
-              </div>
+              </div>}
             </div>
           </button>
           <div className="card-actions">

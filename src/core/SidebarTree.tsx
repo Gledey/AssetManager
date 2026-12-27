@@ -153,18 +153,23 @@ export function SidebarTree({ tree, active, select, action, rename, dropCategory
   const host = useCoreHost();
   const context = menu && { host, path: menu.path, empty: menu.empty };
   const entries: MenuItem<CategoryMenu>[] = [
-    { id: "folder", group: "open", label: "在资源管理器中打开", Icon: FolderOpen,
+    { id: "folder", group: "open", label: menu?.path === "" ? "在资源管理器中打开库目录" : "在资源管理器中打开", Icon: FolderOpen,
       action: ({ path }) => run(() => api.explore(path)) },
-    { id: "new", group: "edit", order: 10, label: "新建子分类", Icon: Plus,
+    { id: "new", group: "edit", order: 10, label: "新建子分类", Icon: Plus, when: ({ path }) => !!path,
       action: ({ path }) => action("create", path) },
-    { id: "rename", group: "edit", order: 20, label: "重命名", Icon: Pencil,
+    { id: "rename", group: "edit", order: 20, label: "重命名", Icon: Pencil, when: ({ path }) => !!path,
       action: ({ path }) => setEditing(path) },
-    { id: "delete", group: "danger", label: "删除空分类", Icon: Trash2, when: ({ empty }) => empty,
+    { id: "delete", group: "danger", label: "删除空分类", Icon: Trash2, when: ({ path, empty }) => !!path && empty,
       action: ({ path }) => action("delete", path) },
-    ...registry.categoryContextMenu,
+    ...(menu?.path ? registry.categoryContextMenu : []),
   ];
   return <aside className="sidebar">
-    <button data-drop-category="" data-drop-active={target === ""} className={"tree-row w-full px-3 " + (!active ? "active" : "")} onClick={() => select("")}>
+    <button data-drop-category="" data-drop-active={target === ""} className={"tree-row w-full px-3 " + (!active ? "active" : "")} onClick={() => select("")}
+      onContextMenu={e => {
+        e.preventDefault();
+        stopPress();
+        setMenu({ path: "", empty: false, x: e.clientX, y: e.clientY });
+      }}>
       <LayoutGrid />{target === "" ? "移动到根目录" : "全部资源"}<small className="ml-auto">{total}</small>
     </button>
     <div className="flex justify-between items-center mt-5 mb-2 pl-3">
