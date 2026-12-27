@@ -1,7 +1,7 @@
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { validateProducts } from "../src/boothCatalog.ts";
+import { validateProducts } from "../src/extensions/booth-catalog/boothCatalog.ts";
 
 const [, , input, output] = process.argv;
 const rows = JSON.parse(await readFile(input, "utf8"));

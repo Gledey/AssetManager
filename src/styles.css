@@ -1,5 +1,5 @@
 @import "tailwindcss" source(none);
-@source "./";
+/* module sources */
 
 @layer base {
   :root {
@@ -188,8 +188,7 @@
     margin: auto; color: var(--ink); background: var(--surface); padding: 24px; border: 1px solid var(--line);
     border-radius: 16px; width: 494px; max-height: 90vh; box-shadow: 0 18px 64px #18332729;
   }
-  dialog:has(.batch-import) { width: min(740px, 94vw) }
-  .batch-import select, .scan-depth { width: 100%; min-width: 0; padding: 8px; color: var(--ink); background: var(--canvas); border: 1px solid var(--line); border-radius: 8px }
+  dialog[data-size="wide"] { width: min(740px, 94vw) }
   dialog::backdrop { background: var(--backdrop) }
   footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px }
   * { scrollbar-width: thin; scrollbar-color: var(--scroll) transparent }
@@ -222,9 +221,9 @@
   }
   .toolbar > .brand { flex: 0 0 max(162px, calc(var(--side) - 32px)) }
   .theme-modes, .palette-options {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 9px;
+    display: grid; gap: 4px; margin-top: 9px;
   }
-  .theme-modes { padding: 4px; border-radius: 10px; background: var(--canvas); border: 1px solid var(--line) }
+  .theme-modes { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding: 4px; border-radius: 10px; background: var(--canvas); border: 1px solid var(--line) }
   .palette-options { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px }
   .theme-modes button, .palette-options button {
     border: 1px solid transparent; border-radius: 7px; min-height: 36px; color: var(--secondary);
@@ -262,7 +261,10 @@
   .search { position: relative; flex: 2 1 320px; min-width: 145px; margin-right: auto }
   .search svg { position: absolute; left: 12px; top: 10px; color: var(--muted) }
   .search input[type=search] { padding-left: 38px; background: var(--canvas); border-color: var(--line); height: 37px }
-  .toolbar select { width: 108px }
+  .toolbar select { width: 108px; flex-shrink: 0 }
+  .toolbar .badge { max-width: min(20vw, 264px); min-width: 112px; flex-shrink: 0 }
+  .toolbar .search { min-width: 132px }
+  .toolbar .toolbar-action { flex-shrink: 0 }
   .panes { display: grid; grid-template-columns: var(--side) minmax(0,1fr) var(--info); flex: 1; min-height: 0 }
   .sidebar, .detail { min-width: 0; overflow: auto; background: var(--surface); padding: 20px }
   .sidebar { border-right: 1px solid var(--line); padding-inline: 12px }
@@ -430,8 +432,6 @@
   .part h3 { margin-bottom: 10px }
   .item { display: flex; width: 100%; padding: 7px; font-size: 13px; border-radius: 6px }
   .item svg { color: var(--green) }
-  .discovery { border-bottom: 1px solid var(--line); padding: 14px 0; margin-bottom: 10px; word-break: break-all }
-  .discovery > div { display: flex; gap: 10px; margin-top: 12px }
   .welcome { padding: 26px 32px; background: var(--canvas) }
   .welcome-body { margin: auto; text-align: center; padding-bottom: 6vh }
   .welcome-body h1 { font-weight: 650; font-size: 27px; letter-spacing: .02em; margin: 32px 0 10px }
@@ -443,11 +443,24 @@
   .folder-art i:nth-child(2) { transform: rotate(7deg) translateY(-5px); background: #fffdf8 }
   .folder-art i:nth-child(3) { inset: 12px -4px -1px 2px; transform: skewX(-5deg); background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 58%, white), var(--accent)); border-top: 1px solid var(--ghost); }
   .folder-art svg { position: absolute; left: 47px; top: 34px; width: 31px; height: 31px; color: white }
-  @media (max-width: 1210px) {
+  @media (max-width: 1390px) {
+    .toolbar { gap: 8px; padding-inline: 16px }
+    .toolbar > .brand { flex-basis: 164px }
+    .toolbar .badge { max-width: 240px }
+  }
+  @media (max-width: 1290px) {
     .toolbar { gap: 6px; padding-inline: 14px }
     .toolbar .primary, .toolbar .outline-btn, .toolbar .badge { padding-inline: 9px }
     .toolbar select { width: 98px }
-    .toolbar .search { flex-basis: 270px }
+    .toolbar .search { flex-basis: 240px }
+    .toolbar .toolbar-action span { display: none }
+    .toolbar .badge { max-width: 236px }
+  }
+  @media (max-width: 1120px) {
+    .toolbar > .brand { flex-basis: 28px; font-size: 0; gap: 0 }
+    .toolbar .badge { max-width: 208px }
+  }
+  @media (max-width: 1210px) {
     .sidebar { padding-inline: 8px }
     .cards { gap: 10px; grid-template-columns: repeat(auto-fill,minmax(144px,1fr)) }
     .detail { padding: 15px }

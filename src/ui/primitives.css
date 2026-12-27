@@ -1,0 +1,44 @@
+@layer components {
+  .settings-switch { flex: 0 0 34px }
+  .settings-row:has(input:disabled) { cursor: default; color: var(--muted) }
+  .settings-switch:disabled { opacity: .55; cursor: default }
+  .action-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px }
+  .status-banner, .progress-panel, .empty-state, .disclosure, .list-card {
+    margin-block: 10px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line);
+    color: var(--secondary); background: var(--canvas); font-size: 13px; overflow-wrap: anywhere;
+  }
+  .status-banner, .empty-state { display: flex; gap: 9px; align-items: flex-start }
+  .status-banner { color: var(--green); background: var(--tint); border-color: transparent; white-space: pre-wrap }
+  .status-banner svg { margin-top: 2px }
+  .status-banner[role=alert] { background: var(--dangerBg); color: var(--danger); border-color: var(--dangerLine) }
+  .empty-state { align-items: center; padding: 24px 18px; border-style: dashed }
+  .empty-state svg { color: var(--green); width: 23px; height: 23px }
+  .disclosure { padding: 0 }
+  .disclosure summary { display: flex; align-items: center; gap: 7px; cursor: pointer; color: var(--ink);
+    padding: 10px 12px; font-weight: 550; border-radius: inherit; list-style: none }
+  .disclosure summary:hover { background: var(--hover) }
+  .disclosure summary svg { color: var(--green); width: 15px; transition: transform .15s }
+  .disclosure[open] > summary svg { transform: rotate(90deg) }
+  .disclosure-body { padding: 0 12px 12px; display: grid; gap: 9px; grid-template-columns: minmax(0, 1fr) }
+  .progress-panel > div:first-child { display: flex; align-items: baseline; justify-content: space-between; gap: 12px }
+  .progress-panel strong { color: var(--ink) }
+  .progress-panel progress { display: block; margin: 9px 0; width: 100%; height: 6px; border: none;
+    accent-color: var(--accent); border-radius: 6px; overflow: hidden }
+  .progress-panel progress::-webkit-progress-bar { background: var(--line) }
+  .progress-panel progress::-webkit-progress-value { background: var(--accent); border-radius: 6px }
+  .progress-panel progress:indeterminate { appearance: auto }
+  .list-card { background: var(--surface) }
+  .list-card > label { font-weight: 600; color: var(--ink) }
+  .list-card > small { display: block; margin-block: 5px }
+  .list-card .disclosure:last-child, .list-card .progress-panel:first-child { margin-block: 0 }
+  .list-row { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding-block: 9px; font-size: 13px; overflow-wrap: anywhere }
+  .list-row + .list-row { border-top: 1px solid var(--line) }
+  .list-row .action-bar { margin: 0; flex-shrink: 0 }
+  dialog { max-width: 94vw; overscroll-behavior: contain }
+  dialog > header { gap: 12px }
+  input[type=checkbox] { accent-color: var(--accent) }
+  @media (max-width: 540px) {
+    .list-row { align-items: flex-start; flex-direction: column }
+  }
+}

@@ -1,0 +1,4 @@
+@layer components {
+  .batch-import select, .scan-depth { width: 100%; min-width: 0; padding: 8px; color: var(--ink); background: var(--canvas); border: 1px solid var(--line); border-radius: 8px }
+  .batch-import .batch-row { padding: 12px; background: var(--canvas); border: 1px solid var(--line); border-radius: 10px }
+}
