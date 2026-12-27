@@ -106,6 +106,27 @@ test("static imports follow the DAG and each command has a single API owner", ()
   assert.match(read("extensions/booth-batch/batch.css"), /\.batch-import/);
 });
 
+test("Rust core owns library writes and only the handler names extension features", () => {
+  const root = new URL("../src-tauri/src/", sourceRoot);
+  const files = readdirSync(root, { recursive: true }).map(path => path.replaceAll("\\", "/"));
+  for (const path of files.filter(p => p.endsWith(".rs") && posix.basename(p) !== "tests.rs")) {
+    let source = readFileSync(new URL(path, root), "utf8");
+    if (path.startsWith("extensions/")) {
+      assert.doesNotMatch(source, /\bstore\s*\.\s*0\b|\bmetadata\s*::\s*write\b/, path);
+      assert.doesNotMatch(source, /\.\s*index\s*\.\s*tree\b|\.\s*save\s*\(/, path);
+      assert.doesNotMatch(source, /\bstate\s*::\s*<\s*Mutex\s*<\s*Store\s*>/, path);
+      continue;
+    }
+    if (path === "main.rs") {
+      source = source.replace(/tauri::generate_handler!\[[\s\S]*?\]\)/, "");
+    } else {
+      assert.doesNotMatch(source, /\bextensions\s*::|\bmod\s+extensions\b/, path);
+    }
+    assert.doesNotMatch(source, /\bfeature\s*=\s*"/, path);
+    for (const id of Object.keys(modules)) assert.ok(!source.includes(id), path + " -> " + id);
+  }
+});
+
 test("batch requests preserve absolute/relative paths, cancel by ID and discard late results", async t => {
   const calls = [];
   let finish;

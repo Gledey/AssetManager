@@ -1,4 +1,4 @@
-use super::{adoption, scan::scan_policy, tasks};
+use super::{adoption, scan_policy, tasks};
 use crate::{booth, tests::fixture, Library, UpdateAssetInput};
 use anyhow::{ensure, Result};
 use std::fs;
@@ -349,7 +349,7 @@ fn full_core_full_preserves_categories_and_task_files() -> Result<()> {
     assert_eq!(before[1]["status"], "已完成");
     let task_files = || -> Result<std::collections::BTreeMap<_, _>> {
         let mut files = std::collections::BTreeMap::new();
-        for dir in fs::read_dir(store.0.join("tasks"))? {
+        for dir in fs::read_dir(store.root_dir().join("tasks"))? {
             for entry in fs::read_dir(dir?.path())? {
                 let path = entry?.path();
                 files.insert(path.clone(), fs::read(path)?);
