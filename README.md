@@ -90,7 +90,7 @@ schema_version = 1
 
 ### 环境要求
 - Windows 10 / 11（自带或已安装 WebView2 Runtime）
-- Node.js 20+ 与 `pnpm`
+- 推荐 Node.js 24 LTS 与 `pnpm`，测试使用 Node 原生 TypeScript 支持
 - Rust 工具链（`rustc` / `cargo`）与 Visual Studio C++ 生成工具
 
 ### 安装依赖与启动开发模式
@@ -102,17 +102,38 @@ pnpm tauri dev
 
 *(开发模式下便携数据写入项目目录 `.dev-data/`，已被 `.gitignore` 忽略。)*
 
+### 模块化构建
+
+`pnpm tauri dev` 和 `pnpm tauri build` 默认启用全部扩展。Core 以提交 `0d8d218` 的功能为边界，保留资源库管理、单件 BOOTH 预览与导入、同步、版本识别、文件夹封面和卡片标题净化。商品目录、本机识别、压缩包线索、批量导入、原地批量纳管和联网名称补查可在编译时选配。
+
+```powershell
+pnpm build:modules core                       # 仅构建核心前端
+pnpm desktop:dev 'booth-picker,booth-batch'  # 启动带本机识别和批量导入的桌面版
+pnpm desktop:build core                      # 打包核心版
+pnpm desktop:build full                      # 重新打包全量版
+```
+
+桌面脚本会补齐依赖并同步前后端开关。每次构建会覆盖同一输出位置。切换版本时先退出程序，保留原数据目录。未启用商品目录时仍可手填链接，获取商品详情需要连接 BOOTH。详见[按模块构建](docs/DEVELOPMENT.md#按模块构建)。
+
 ### 类型检查与测试
 
 ```powershell
 # 前端检查与构建
-npx tsc --noEmit
+pnpm exec tsc --noEmit
+node --test tests/*.test.mjs
 pnpm build
+node scripts/audit-modules.mjs --web
 
 # Rust 编译检查与磁盘单元测试
-cd src-tauri
-cargo check
-cargo test
+Push-Location src-tauri
+try {
+    cargo check --locked
+    cargo check --no-default-features --locked
+    cargo test --locked
+    cargo test --no-default-features --locked
+} finally {
+    Pop-Location
+}
 ```
 
 ### 构建绿色便携发布版

@@ -14,7 +14,7 @@ AssetManager 是面向 Windows 11 的本地文件资产管理器。React 在 Web
 资源键是相对库根的路径，移动或重命名会改变键。没有持久 UUID。任何本体格式均可存放。扫描遇到资源标记就停止向下递归。元数据和本体以磁盘为准，索引只保存目录骨架和忽略决定。应用启动及刷新时重新扫描，没有后台文件监听或元数据数据库。
 
 ```text
-React 视图 → src/api.ts → Tauri invoke → main.rs
+React 视图 → 核心或扩展的 api.ts → Tauri invoke → main.rs
                                          ├─ Mutex<Store> → Library → 目录和索引
                                          ├─ Pending → Booth JSON 和临时图片
                                          └─ AppHandle → 封面文件访问授权
@@ -35,14 +35,18 @@ React 视图 → src/api.ts → Tauri invoke → main.rs
 
 ## 文件地图
 ### 前端
-下表文件均在 `src/`，入口 HTML 位于仓库根目录。
+下表默认位于 `src/core/`。`main.tsx`、`styles.css` 和 `virtual-modules.d.ts` 位于 `src/`，入口 HTML 位于仓库根目录。
 
 | 文件 | 职责与主要协作者 |
 | --- | --- |
 | `main.tsx` | 创建 React 根，加载样式并渲染 App |
 | `App.tsx` | 启动读取、切库、扫描、筛选状态、主题、弹窗、移动确认及错误反馈 |
 | `api.ts` | TypeScript 数据契约、命令封装、文件对话框、路径拆分与分类扁平化 |
-| `shared.tsx` | 原生 dialog 封装、上下文菜单、剪贴板反馈、封面、共享字段及标签解析 |
+| `shared.tsx` | 封面、共享字段及标签解析 |
+| `itemId.ts` | 单件 BOOTH 链接解析，供核心与识别功能复用 |
+| `slots.ts` | 组合应用副作用、工具栏、设置、发现摘要和三栏展示策略 |
+| `src/ui/` | 通用对话框、上下文菜单、剪贴板、分段选择、开关、折叠卡片、进度与状态 |
+| `src/extensions/<id>/` | 每个扩展的静态入口、专属 IPC 和功能组件，模块清单见下方构建说明 |
 | `SidebarTree.tsx` | 子树计数、隐藏空分类、独立搜索、折叠、行内改名及拖动目标 |
 | `CategoryTreePicker.tsx` | 从真实路径和虚路径生成可搜索树，管理浮层和原分类标识 |
 | `AssetGrid.tsx` | 计算可见集合、排序、标题选择、卡片快捷操作、右键菜单与同步入口 |
@@ -50,7 +54,7 @@ React 视图 → src/api.ts → Tauri invoke → main.rs
 | `CreateAssetModal.tsx` | Booth、手动、纳管共用表单，合并版本源、封面和分类选择 |
 | `UntrackedDrawer.tsx` | 区分缺标记目录、待定目录与散文件，分派纳管、确认和忽略 |
 | `BoothSyncModal.tsx` | 固定同步范围、确认、串行进度、错误汇总及完成后刷新 |
-| `useBoothPreview.ts` | 商品链接解析、失焦请求、Promise 复用与过期结果隔离 |
+| `useBoothPreview.ts` | 失焦请求、Promise 复用与过期结果隔离 |
 | `useFileDrop.ts` | WebView 外部拖放订阅、接收目标判断、路径合并及解绑 |
 | `useCardDrag.ts` | 指针捕获、阈值、命中检测、幽灵标签及取消清理 |
 | `titleFormat.ts` | 纯展示函数 `cleanCardTitle`，不参与持久化 |
@@ -61,7 +65,8 @@ React 视图 → src/api.ts → Tauri invoke → main.rs
 
 | 文件 | 职责与主要协作者 |
 | --- | --- |
-| `main.rs` | 构建 Tauri、挂载 dialog、注册全部命令、管理共享状态与文件授权 |
+| `main.rs` | 构建 Tauri、挂载 dialog、按特性注册命令、管理共享状态与文件授权 |
+| `extensions/` | `mod.rs` 按特性加载扩展。`scan.rs` 注入商品扫描策略，`commands.rs` 协调纳管与任务，其他模块负责线索、拆分、目录服务及任务持久化 |
 | `index_store.rs` | 数据目录、配置、Tree/Index、原子写入、路径和名称验证 |
 | `scanner.rs` | 遍历分类、与旧骨架比较、并行读取资源、回写新骨架 |
 | `library.rs` | 分类与资源 CRUD、待纳管校验、提交和回滚、打开本体 |
@@ -73,12 +78,13 @@ React 视图 → src/api.ts → Tauri invoke → main.rs
 
 ### 工程配置
 - `index.html` 在 React 挂载前解析主题和配色，避免首次绘制闪烁。
-- `package.json` 定义前端依赖及 `dev`、`build`、`tauri` 脚本。
+- `package.json` 提供 `dev`、`build`、`tauri` 和[按模块构建](#按模块构建)的三个入口。
+- `scripts/modules.mjs` 计算模块依赖、前端入口与样式来源。`scripts/build-modules.mjs` 调用 Vite 或 Tauri，`scripts/audit-modules.mjs` 检查构建产物。
 - `pnpm-lock.yaml` 锁定前端依赖，`pnpm-workspace.yaml` 声明构建脚本许可。
 - `tsconfig.json` 启用严格类型检查，覆盖前端源码与 Vite 配置。
-- `vite.config.ts` 加载 React 和 Tailwind，固定开发端口，忽略 Rust 和开发数据目录。
+- `vite.config.ts` 加载 React 和 Tailwind，生成 `virtual:modules`、动态样式来源和 `dist/modules.txt`。开发服务使用固定端口，忽略 Rust 和开发数据目录。
 - `src-tauri/Cargo.toml` 和 `Cargo.lock` 定义并锁定桌面程序依赖。
-- `src-tauri/build.rs` 调用 `tauri_build::build()`。
+- `src-tauri/build.rs` 校验名称补查依赖，嵌入前端前比对模块清单与 Cargo 特性，再调用 `tauri_build::build()`。
 - `src-tauri/tauri.conf.json` 定义窗口、前端构建、拖放、CSP 和打包策略。
 - `src-tauri/capabilities/default.json` 规定主窗口可用权限。
 - `src-tauri/icons/icon.ico` 是 Windows 程序图标，需随源码保留。
@@ -185,12 +191,15 @@ library_root = "<LIBRARY_ROOT>"
 ```
 - `categories` 是分类名到下一层 Tree 的映射，`assets` 只存当前层资源目录名。
 - 两者为空时允许省略，空分类可表示为 `{}`。
+- 用户创建或确认的分类带 `explicit: true`，旧索引缺省为 false。Core 读写时保留该标记，启用 `booth-adopt` 后重新识别也会保留明确指定的分类。
 - `ignored` 存放库内相对路径，文件和目录均可加入，缺省为空。
 - Rust 使用 `BTreeMap` 和 `BTreeSet` 保持可预测的排序与去重。
 - 索引不包含描述内容、封面字节、资源版本或绝对本体路径。
 - 配置与索引根路径字符串相同时才复用骨架，当前索引版本为 1。
 - 索引损坏会停止覆盖并报错。先备份，再决定是否重新初始化。
 - 切库后的首次成功扫描会覆盖单份索引。切回原库不保证找回旧忽略决定。
+
+同一库切换编译组合时沿用原数据目录。`booth-adopt` 把任务写入与索引同级的 `tasks/<库路径摘要>/`。Core 扫描不会清理任务。切换组合也不需要清空 WebView 的 IndexedDB 商品目录或 localStorage 本机反馈。迁移库路径会改变任务查找位置。
 
 ### 界面偏好
 `localStorage` 值都是字符串。布尔偏好由组件显式转换。
@@ -209,7 +218,7 @@ library_root = "<LIBRARY_ROOT>"
 搜索、排序、折叠集合、弹窗与当前详情属于内存状态。
 
 ## 接口数据
-`src/api.ts` 是前端入口。下列类型描述传输结构，`?` 表示可省略。返回的 Rust `Option::None` 通常为 JSON null。相对路径、时间和计数以磁盘读取结果为准。
+`src/core/api.ts` 是前端入口。下列类型描述传输结构，`?` 表示可省略。返回的 Rust `Option::None` 通常为 JSON null。相对路径、时间和计数以磁盘读取结果为准。
 
 ```ts
 type Fields = {
@@ -224,11 +233,11 @@ type Detail = Asset & {
   items: Entry[], schema_version: number, cover: string | null
   extra_urls: { label: string, url: string }[]
 }
-type Tree = { categories?: Record<string, Tree>, assets?: string[] }
-type Discovery = { rel_path: string, is_dir: boolean, has_direct_files: boolean }
+type Tree = { explicit?: boolean, categories?: Record<string, Tree>, assets?: string[] }
+type Discovery = { rel_path: string, is_dir: boolean, has_direct_files: boolean, folder_id: string | null }
 type Scan = {
   library_root: string, tree: Tree, assets: Asset[], untracked_dirs: Discovery[]
-  missing_toml_dirs: string[], ignored_count: number
+  missing_toml_dirs: string[], ignored_count: number, product_roots: Record<string, string>
 }
 type Patch = Partial<Fields> & { cover_path?: string, clear_cover?: boolean }
 type Origin = {
@@ -249,14 +258,14 @@ Rust 的 `AssetDetail.asset` 使用 Serde 展平，前端直接访问 `detail.na
 `sources` 存外部本体路径，`existing_rel_path` 存库内待纳管路径，两种来源互斥。`booth_item_id` 指向缓存商品，客户端不能直接指定用于下载的图片 URL。`CreateResult.rel_path` 是最终路径，不能拿原始商品名自行拼接。
 
 ## 命令清单
-以 `main.rs` 的 `generate_handler!` 为准，共 22 个应用命令。参数列采用前端 `invoke` 外层键名。对象内部保留 Rust 的 snake_case。`AppHandle` 和 `State` 由 Tauri 注入，前端不传。
+`main.rs` 的 `generate_handler!` 注册 **22 个核心命令 + 按特性启用的 12 个扩展命令**。下表列出核心命令，扩展清单详见下方[按模块构建](#按模块构建)。参数列采用前端 `invoke` 外层键名。对象内部保留 Rust 的 snake_case。`AppHandle` 和 `State` 由 Tauri 注入，前端不传。
 表中为 Promise 成功值，`void` 表示无业务返回。失败通常拒绝为字符串。
 
 | 命令 | 参数 | 成功值 | 职责 |
 | --- | --- | --- | --- |
 | `get_library_root` | 无 | string 或 null | 读取当前库配置 |
 | `set_library_root` | path | void | 校验并保存库路径，前端另行扫描 |
-| `scan_library` | 无 | Scan | 实读元数据，保存骨架并授权封面 |
+| `scan_library` | regroup? | Scan | 实读元数据，保存骨架并授权封面。只有 `booth-adopt` 处理重新归组请求 |
 | `get_asset_detail` | relPath | Detail | 读取单项与本体清单，授权实际封面 |
 | `confirm_as_category` | relPath | void | 将待定目录或缺标记目录确认为分类 |
 | `get_unregistered_items` | relPath | Entry[] | 返回待纳管目录的顶层版本候选 |
@@ -287,6 +296,8 @@ await invoke("update_asset", {
 新增命令时同步检查注册、参数命名、返回序列化、前端封装和错误展示。系统文件选择由 dialog 插件承担，不计入上述应用命令。
 
 ## 扫描和发现
+以下为 Core 的扫描规则。`Library::scan_with` 负责文件访问，Core 使用空策略 `()`。启用 `booth-adopt` 时，`extensions/scan.rs` 提供编号探测、单包目录识别、旧记录归组及按需重新归组策略，详见[原地批量纳管](BOOTH_BATCH.md#资源库内已有下载目录)。
+
 1. `App` 先读当前库配置，空配置进入选择库界面。
 2. 选库时校验目录存在、可读、没有资源标记且不包含程序数据目录。
 3. `Library::walk` 在每层分类读取直接子项，排除系统杂项、忽略路径和链接。
@@ -310,7 +321,7 @@ await invoke("update_asset", {
 ## 商品预览状态机
 ### URL、字段和缓存
 - 主站链接形如 `https://booth.pm/<locale>/items/<id>`，店铺链接形如 `https://<shop>.booth.pm/items/<id>`。
-- 允许查询串、锚点和结尾斜杠。主站缺少语言段的商品路径会被拒绝。
+- 主站与店铺的语言段均可省略，例如 `https://booth.pm/items/1234567`。允许查询串、锚点和结尾斜杠。
 - `itemId` 与 `item_id` 分别校验前后端输入。后端要求 ID 为 ASCII 数字。
 - 仅用 ID 构建 `https://booth.pm/en/items/<id>.json`，保持英文分类名。
 - 客户端使用 HTTPS、系统代理和 15 秒超时。商品请求携带 `adult=confirmed`，不提供账户登录能力。
@@ -344,7 +355,7 @@ await invoke("update_asset", {
 | 手动新建 | 用户表单，可带入预览和首图 | 复制选择列表 | 当前分类或已选推荐 |
 | 原地纳管 | 上述任一表单加 existing | 移动库内原件 | 原件当前父分类 |
 
-`CreateAssetModal` 的 Booth / 手动切换控制元数据来源，纳管也可使用 Booth 预览。两个命令最终经过 `Pending::create`，返回最终资源键和来源回收失败列表。成功后关闭弹窗、清除搜索、恢复全部成人筛选并打开新详情。
+`CreateAssetModal` 默认提供「手填链接」和「本地录入」。启用 `booth-picker` 后增加「数据库识别」，选定商品后复用 BOOTH 预览。单件纳管也可使用这些方式。两个创建命令最终经过 `Pending::create`，返回最终资源键和来源回收失败列表。成功后关闭弹窗、清除搜索、恢复全部成人筛选并打开新详情。库外批量导入与库内批量纳管的流程见[批量导入](BOOTH_BATCH.md)。
 
 ### 分类决策
 - `3D Props` 原样保留，`3D Models (Other)` 和空分类映射为 `Other`。
@@ -520,10 +531,10 @@ Logo=.\_cover.png
 
 ```regex
 (?i)unity\s*20\d\d\.\d+(?:\.\d+[a-z0-9]*)?|sdk\s*\d+(?:\.\d+)*|20\d{2}[-_.]\d{1,2}[-_.]\d{1,2}|\b(?:2k|4k|8k|1024|2048|4096)\b
-(?i)(?:^|[\s_\-(\[【「])(?:ver\.?|version|v)[_\-\s]*(\d+(?:\.\d+){0,3}[a-z]?)
+(?i)(?:^|[\s_\-(\[【「])(?:ver\.?|version|v)[_\-\s]*(\d+(?:\.\d+){0,3}(?:[-_.]?(?:alpha|beta|rc)\d*|[a-z])?)
 [\s_\-](\d+\.\d+(?:\.\d+)?)$
 ```
-- 第一轮遍历所有候选，返回首个显式前缀的捕获组 1，可含一至四段数字和末尾字母。
+- 第一轮遍历所有候选，返回首个显式前缀的捕获组 1，可含一至四段数字和末尾字母，也支持 `alpha`、`beta`、`rc` 等预发布后缀。
 - 第一轮全部未命中才进入第二轮，要求末尾两至三段数字且主版本小于 100。
 - 两轮都失败返回空字符串。保持捕获文本，不做浮点转换。
 - 例如 `Coat_1.02.zip` 与 `Hair_Ver_2.0a.7z` 同时出现时，显式前缀 `2.0a` 优先。
@@ -539,14 +550,58 @@ pnpm tauri dev
 ```
 Tauri 启动前运行 `pnpm dev`，开发服务使用固定端口 1420。只运行 Vite 可以查看部分前端，原生 IPC、文件对话框和拖放需要桌面宿主。改变窗口、原生拖放或权限配置后重新启动桌面应用。迁移检出目录后重新安装依赖，避免旧目录联接和命令脚本继续引用原位置。
 
+### 按模块构建
+
+Core 以 `0d8d218` 的功能为边界，保留单件 BOOTH 流程、标题净化、文件夹封面与版本检测，以及后续的兼容修复。六项扩展在编译时选择。`pnpm build`、`pnpm tauri dev` 和 `pnpm tauri build` 默认全量。需要指定模块时从仓库根使用以下入口，逗号列表在 PowerShell 中加引号。
+
+```powershell
+pnpm build:modules core
+node scripts/audit-modules.mjs --web
+pnpm desktop:dev 'booth-batch,name-search'
+pnpm desktop:build full
+node scripts/audit-modules.mjs
+```
+
+`build:modules` 只构建前端，`desktop:dev` 和 `desktop:build` 同步传入 Vite 与 Cargo。省略参数时读取进程变量 `VITE_MODULES`，未设置时默认全量。单独的 `full` 或 `extensions` 表示全量，`core` 或空字符串表示不启用扩展。自定义列表自动补齐依赖。比如 `booth-batch,name-search` 同时启用 `booth-picker` 和 `booth-catalog`。名称补查至少需要批量导入或原地纳管之一。切换组合后重启开发服务。
+
+Rust 按特性注册 12 个扩展命令。前端核心只调用 `src/core/api.ts` 中的 22 条命令，扩展命令封装在各模块的 `api.ts`。Core 和 UI 不能直接导入扩展。运行时通过 `virtual:modules` 使用构建时选中的静态入口。没有目录服务时，识别使用当前库的已有商品和别名，单件导入、同步和原地纳管仍会访问 BOOTH。
+
+新增前端扩展时，在 `scripts/modules.mjs` 中声明依赖、`entry: true` 和唯一的 `binding`，从 `src/extensions/<id>/index.ts` 导出组件或服务，并在 `src/virtual-modules.d.ts` 补充类型。扩展专属 CSS 由其入口导入，Tailwind 只扫描 core、ui 和启用的前端扩展目录。请让 `main.tsx` 先加载全局样式，以固定 Tailwind 的层叠顺序。
+
+嵌入前端时 `build.rs` 会将 `dist/modules.txt` 与 Cargo 实际启用的六个扩展特性比对，普通 `cargo check` 和测试无需先生成 dist。前端构建后用 `node scripts/audit-modules.mjs --web` 检查 JS、Worker 和样式。Windows 桌面构建后省略 `--web`，同时核对 Release EXE 的命令名及资源标记。静态审计无法代替原生交互测试。
+
+#### Rust 扩展接口
+
+| 特性 | 作用与命令 |
+|---|---|
+| 无扩展 | 保留 22 个核心命令，含单件 BOOTH、版本检测和文件夹封面。扫描忽略 `regroup`，保留分类的 `explicit`，返回空的 `product_roots` 和空编号。 |
+| `booth-picker` | 提供 `booth_clues` 与共享的 `batch_clues`。 |
+| `archive-clues` | 为 picker 提供只读压缩包文件名和说明文档，不增加命令。 |
+| `booth-batch` | 提供 `split_booth_folder`。 |
+| `booth-catalog` | 提供 `fetch_catalog_part`、`resolve_catalog_ids`、`catalog_has_token`、`save_catalog_token`。 |
+| `name-search` | 提供 `search_catalog_names`。 |
+| `booth-adopt` | 注入 `extensions/scan.rs` 的扫描策略，提供 `adopt_products`、`stop_adoption`、`list_tasks`、`undo_task`。关闭 catalog 时，新任务与续作均传 `source: ""`、`details: {}`、`demand: false`，详情回退至 BOOTH 联网请求。 |
+
+`archive-clues`、`booth-batch` 和 `booth-adopt` 各自依赖 `booth-picker`。`booth-catalog` 与 `booth-picker` 可分别使用。仅启用目录时，前端会移除未使用的 `resolve_catalog_ids`。未启用两种批量功能时，前端会移除 `batch_clues`。这些组合的前端调用数可能少于后端注册数。
+
+`batch_clues` 每次最多 128 项。外部来源传 `{paths}`（绝对路径）。库内待纳管项传 `{root, paths}`，其中 root 为扫描返回的 library_root，paths 为以 `/` 分段的库内相对路径。后端核对当前库和父分类，拒绝链接、越界、已注册或已忽略的目标。不要自行拼接 Windows 绝对路径。
+
+每批共用 30 秒协作式预算。可选传入唯一的 `requestId`，取消时通过 Tauri event API 调用 `emit("cancel-batch-clues", requestId)`。取消、超时或校验失败会拒绝整批，成功结果仍按输入顺序返回 `[Clues, string][]`。普通文件 I/O 结束后才能检查取消，前端仍需丢弃过期响应。
+
 ### 最小检查
+推荐使用 Node.js 24 LTS 运行原生 TypeScript 测试。以下命令检查全量前端以及默认和纯 Core 两种 Rust 构建。
+
 ```powershell
 pnpm exec tsc --noEmit
+node --test tests/*.test.mjs
 pnpm build
+node scripts/audit-modules.mjs --web
 Push-Location src-tauri
 try {
-    cargo check
-    cargo test
+    cargo check --locked
+    cargo check --no-default-features --locked
+    cargo test --locked
+    cargo test --no-default-features --locked
 } finally {
     Pop-Location
 }
@@ -559,6 +614,8 @@ try {
 | `preview_cache_virtual_import_and_manual_cover` | 缓存复用、指定第二个版本源、虚分类、索引锁定回滚、字段顺序、首图与 INI 属性 |
 | `legacy_fields_and_move_preserve_metadata` | 旧字段与注释、同步差异、封面字节变化和跳过、移动失败恢复、时间及清除封面 |
 | `scan_stops_at_assets_and_keeps_decisions` | 停止递归、散文件、忽略清空、纳管冲突与回滚、子目录候选和大小写改名 |
+| `core_roundtrip_preserves_explicit_and_legacy_numbered_categories` | Core 读写含显式分类和旧编号分类的索引 |
+| `full_core_full_preserves_categories_and_task_files` | 启用纳管时，在同一临时库切换扫描策略，核对分类、忽略、资源编辑及两种状态的任务文件 |
 
 Windows 专用断言依赖本机文件属性与共享模式。上述测试不验证真实网络、界面手势或资源管理器的缩略图显示。
 
