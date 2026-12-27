@@ -55,7 +55,8 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 | `booth-catalog` | 无 | 是 | `catalogService` | `windows-sys`、`flate2`、`sha2` | 离线目录同步、凭据、编号核验、详情补取（4 命令） |
 | `booth-picker` | 无 | 是 | — | — | 本机商品线索、Worker 匹配、别名与反馈（`booth_clues`、`batch_clues`） |
 | `archive-clues` | `booth-picker` | 否（纯 Rust） | — | `flate2` | 只读压缩包与 UnityPackage 线索提取（0 新增命令） |
-| `booth-batch` | `booth-picker` | 是 | — | — | 外部目录拆分与批量复制导入（`split_booth_folder`） |
+| `batch-import` | 无 | 是 | — | — | 手动批量导入、版本分组、合并、TOML 映射表（`export_batch_mapping`、`import_batch_mapping`） |
+| `booth-batch` | `batch-import`、`booth-picker` | 是 | `batchMatcher` | — | 自动匹配、下载目录拆分（`split_booth_folder`） |
 | `booth-adopt` | `booth-picker` | 是 | — | `sha2` | 目录边界扫描策略、新发现原地批量纳管、任务中心与撤销（4 命令） |
 | `name-search` | `booth-picker`、`booth-catalog`（且需至少启用 `booth-batch` 或 `booth-adopt`） | 是 | `searchService` | — | 联网补查商品名（`search_catalog_names`） |
 
@@ -64,15 +65,15 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 ## 3. 编译期裁剪与双端同步机制
 
 1. **单源依赖闭包（`scripts/modules.mjs`）**：
-   - `resolveModules(input)` 展开预设或自定义列表，补齐依赖、去重并排序。`core` 和空串仅启用核心。`lite` 启用 `auto-category,title-cleaner`。`standalone` 在 `lite` 基础上增加 `archive-clues,booth-adopt,booth-batch,booth-picker`。省略输入、`full` 和 `extensions` 启用全部 8 项。预设不能与扩展名混拼，未知名称、空列表项和缺少消费端的 `name-search` 均会报错。
-   - `buildPlan(input)` 的 `enabled` 和 `selection` 含全部选中模块。`rustModules(enabled)` 排除标记为 `rust: false` 的纯前端扩展，得到 `cargoFeatures`。`cargoArgs` 仅根据这些特性组装。`core` 和 `lite` 都只传 `--no-default-features`，纯前端模块无需在 Cargo 中占位。
+   - `resolveModules(input)` 展开预设或自定义列表，补齐依赖、去重并排序。`core` 和空串仅启用核心。`lite` 启用 `auto-category,batch-import,title-cleaner`。`standalone` 在 `lite` 基础上增加 `archive-clues,booth-adopt,booth-batch,booth-picker`。省略输入、`full` 和 `extensions` 启用全部 9 项。预设不能与扩展名混拼，未知名称、空列表项和缺少消费端的 `name-search` 均会报错。
+   - `buildPlan(input)` 的 `enabled` 和 `selection` 含全部选中模块。`rustModules(enabled)` 排除标记为 `rust: false` 的纯前端扩展，得到 `cargoFeatures`。`cargoArgs` 仅根据这些特性组装。`core` 只传 `--no-default-features`，`lite` 还传 `--features batch-import`，纯前端模块无需在 Cargo 中占位。
    - `registrySource(enabled)` 为 Vite 虚拟模块 `virtual:modules` 生成**纯静态导入**（严禁动态 `import()` 遗留独立 chunk）：
      - `extensions`：仅包含已启用前端扩展的 `ExtensionDefinition` 冻结数组；
      - `enabledExtensions` / `hasExtension(id)`；
-     - 可选服务常量（如 `catalogService`、`searchService`）：启用时 `export * as <service> from ".../service.ts"`，未启用时 `export const <service> = undefined;`。
+     - 可选服务常量（如 `batchMatcher`、`catalogService`、`searchService`）：启用时 `export * as <service> from ".../service.ts"`，未启用时 `export const <service> = undefined;`。
    - `styleSources(enabled)` 替换 `src/styles.css` 中的 `/* module sources */`，仅生成 `core`、`ui` 与已启用前端扩展目录的 Tailwind v4 `@source`，彻底杜绝未启用模块的样式泄漏。
 2. **前后端构建一致性门禁（`src-tauri/build.rs`）**：
-   - Vite 构建产出 `dist/modules.txt`；非开发态嵌入前端资源时，`build.rs` 按 6 项 Rust 白名单提取、去重并排序，再与 Cargo 实际启用的特性比对，不一致直接中止编译。
+   - Vite 构建产出 `dist/modules.txt`；非开发态嵌入前端资源时，`build.rs` 按 7 项 Rust 白名单提取、去重并排序，再与 Cargo 实际启用的特性比对，不一致直接中止编译。
 3. **常用构建与审计命令**：
    ```powershell
    pnpm build:modules core                                       # 仅构建纯 Core 前端
@@ -86,7 +87,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 
 ### Windows x64 便携版发布
 
-`.github/workflows/release.yml` 在单个 Windows 作业中先运行类型检查、Node 测试和三组 Rust 锁定测试。随后依次构建 `lite`（24 条命令）、`standalone`（31 条）和 `full`（36 条）。每次构建后立即核对预设、审计并打包，避免下一次构建覆盖当前 EXE。独立版包含本机识别、压缩包线索、批量导入、原地纳管和任务中心，去掉远程商品数据库和联网名称补查。三个版本获取 BOOTH 商品详情时都需要联网。
+`.github/workflows/release.yml` 在单个 Windows 作业中先运行类型检查、Node 测试和四组 Rust 锁定测试（含零扩展 Core）。随后依次构建 `lite`（26 条命令）、`standalone`（33 条）和 `full`（38 条）。每次构建后立即核对预设、审计并打包，避免下一次构建覆盖当前 EXE。独立版包含本机识别、压缩包线索、批量导入、原地纳管和任务中心，去掉远程商品数据库和联网名称补查。三个版本获取 BOOTH 商品详情时都需要联网。
 
 推送 `v*` 标签或手动触发均生成三份 Actions 构件。仅在 `v*` 标签上发布 GitHub Release。文件名为 `AssetManager-<ref>-windows-x64-<variant>-portable.zip`，分支名中的 `/` 会替换为 `-`。包内只放 `AssetManager.exe` 和仓库中存在的 `README.md`、`LICENSE`。
 
@@ -108,12 +109,14 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 | **弹窗与反馈** | `openModal(id, payload?)`、`closeModal()`、`notify(msg, opts?)`、`finishImport(cat, rel, notice?)` | `notify` 支持 `kind: "toast" | "modal" | "error"`；导入完成后统一调用 `finishImport` 防止刷新报错导致重复提交 |
 
 ### 4.2 IPC 命令单一归属铁律
-- 全部 `invoke(...)` 调用只允许写在所属模块的 `api.ts`（Core 的 24 条位于 `src/core/api.ts`，扩展的 12 条位于各自 `src/extensions/<id>/api.ts`）。
+- 全部 `invoke(...)` 调用只允许写在所属模块的 `api.ts`（Core 的 24 条位于 `src/core/api.ts`，扩展的 14 条位于各自 `src/extensions/<id>/api.ts`）。
 - 禁止在组件或工具文件中裸调 `invoke`；`tests/extensionBoundaries.test.mjs` 会校验全部前端 `invoke` 归属与 `src-tauri/src/main.rs` 的 `generate_handler![]` 1:1 严格一致。
 
 ### 4.3 同商品合并导入
 
-全量共 36 条命令。`check_merge_conflicts` 与 `merge_into_asset` 是所有版本常驻的 Core 命令。`src/core/itemId.ts` 提供 `findDuplicateInCategory` 和 `findOtherDuplicates`，按 BOOTH 编号和完整父路径查找。`CreateAssetModal` 统一显示单件重复提示，识别扩展仅提供候选与别名。手填链接和数据库识别复用 `submitBooth`，手动录入可改名独立新建。
+全量共 38 条命令。`check_merge_conflicts` 与 `merge_into_asset` 是所有版本常驻的 Core 命令。`src/core/itemId.ts` 提供 `findDuplicateInCategory` 和 `findOtherDuplicates`，按 BOOTH 编号和完整父路径查找。`CreateAssetModal` 统一显示单件重复提示，识别扩展仅提供候选与别名。手填链接和数据库识别复用 `submitBooth`，手动录入可改名独立新建。
+
+`batch-import` 注册唯一的 `batch-import:modal`、多项拖放和来源控件。它只从 `virtual:modules` 读取可选 `batchMatcher`，在装配时再解析控件。未启用 `booth-batch` 时直接手填链接，启用后由服务提供目录探测、Worker 匹配与反馈。两条路径共用 [TOML 映射表](BOOTH_BATCH.md#临时-toml-映射表)、版本分组与 `importBatch`。
 
 `src/core/merge.ts` 提供 `prepareMerge` 和 `commitMerge`，复用 `CoreHost.resolveMergeConflicts` 及 `MergeConflictModal`。默认保留两者，可逐项或整批改选。批量扩展先逐组预检，一次收集全部决议，再按组执行。预检和弹窗期间不持有跨请求的库锁。提交时 Rust 重新核对库、商品、来源和冲突。详见[合并写入顺序](DEVELOPMENT.md#合并导入)。
 

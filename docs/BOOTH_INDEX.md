@@ -2,7 +2,7 @@
 
 `booth-catalog` 负责目录同步、凭据、编号核验与详情服务。`booth-picker` 负责本机识别与别名，可单独使用当前库的商品。只启用目录时可以同步，启用识别后才能在新建窗口选取候选。Core 保留手填链接和本地录入。
 
-`archive-clues` 补充压缩包线索。`booth-batch` 用于复制导入，`booth-adopt` 用于原地批量纳管和任务中心。`name-search` 需要目录与识别，并至少启用上述一种批量功能。参见[构建方式](DEVELOPMENT.md#按模块构建)。
+`archive-clues` 补充压缩包线索。`batch-import` 提供手填链接与 TOML 映射表复制导入，`booth-batch` 在此基础上增加目录拆分与自动识别，`booth-adopt` 用于原地批量纳管和任务中心。`name-search` 需要目录与识别，并至少启用上述一种批量功能。参见[构建方式](DEVELOPMENT.md#按模块构建)。
 
 ## 使用方法
 

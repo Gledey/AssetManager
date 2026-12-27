@@ -12,8 +12,8 @@
 
 | 版本 | ZIP 文件名后缀 | 功能 |
 | --- | --- | --- |
-| 精简版 | `-lite-portable.zip` | 资源库管理、单件 BOOTH 导入与同步、版本识别、文件夹封面、卡片标题净化和自动分类识别 |
-| 独立版 | `-standalone-portable.zip` | 在精简版基础上增加本机识别、压缩包线索、批量导入、原地纳管和任务中心，不含远程商品数据库与联网名称补查 |
+| 精简版 | `-lite-portable.zip` | 资源库管理、单件 BOOTH 导入与同步、版本识别、文件夹封面、卡片标题净化、自动分类识别、手填链接与 TOML 映射表批量导入 |
+| 独立版 | `-standalone-portable.zip` | 在精简版基础上增加本机识别、压缩包线索、目录拆分与批量匹配、原地纳管和任务中心，不含远程商品数据库与联网名称补查 |
 | 全量版 | `-full-portable.zip` | 在独立版基础上增加远程商品数据库与联网名称补查 |
 
 三个版本获取或同步 BOOTH 商品详情时都需要联网。切换版本前请退出程序，保留原有的 `data/` 目录。
@@ -28,6 +28,7 @@
 - **Windows 原生文件夹封面**：有封面时自动维护带相对路径 `Logo=.\_cover.<ext>` 的隐藏系统文件 `desktop.ini`，让 Windows 资源管理器大图标直接显示纯净封面，跨分类移动或拷贝硬盘均持续生效。
 
 ### 2. Booth 商品一键导入与同步
+- **批量导入**支持拖入多个文件或文件夹，逐项填写 BOOTH 链接，或[导出空白 TOML 映射表再导入](docs/BOOTH_BATCH.md#临时-toml-映射表)。同商品按编号合组，确认后保留全部来源。独立版和全量版还支持自动拆分目录与识别候选。
 - **数据库识别**支持在「设置 → BOOTH 商品数据库」同步[兼容索引](docs/BOOTH_INDEX.md)。高置信匹配自动预览，其他候选可手选。保留手填链接、本地录入和[文件夹批量导入](docs/BOOTH_BATCH.md)。
 - **失焦预拉取与一键入库**：粘贴 Booth 商品链接（支持 `https://booth.pm/<zh-cn|ja|en>/items/<id>` 与 `https://<shop>.booth.pm/items/<id>`）后自动拉取商品 JSON（走 Windows 系统代理），自动填入名称、规范链接、作者、发布时间、R-18 标记、标签，并在提交时下载首张原图作为封面。
 - **同商品合并导入**时，新文件直接加入同分类已有 BOOTH 商品的资源目录，共用原有描述和封面。重名可逐项或全部选择保留两者、跳过或覆盖。覆盖会先将旧文件或整个旧文件夹移入系统回收站。[查看合并规则](docs/BOOTH_BATCH.md#同商品合并与同名文件)
@@ -118,12 +119,12 @@ pnpm tauri dev
 
 ### 模块化构建
 
-`pnpm tauri dev` 和 `pnpm tauri build` 默认启用全部扩展。Core 保留资源库管理、分类树、单件 BOOTH 预览/导入/同步、版本识别和文件夹封面。卡片标题净化、自动分类识别、本机识别、压缩包线索、批量导入、旧库原地批量纳管、商品目录与联网名称补查均作为独立扩展模块在编译期按需选配。
+`pnpm tauri dev` 和 `pnpm tauri build` 默认启用全部扩展。Core 保留资源库管理、分类树、单件 BOOTH 预览/导入/同步、版本识别和文件夹封面。卡片标题净化、自动分类识别、本机识别、压缩包线索、手动批量导入、批量自动匹配、旧库原地批量纳管、商品目录与联网名称补查均作为独立扩展模块在编译期按需选配。
 
 ```powershell
 pnpm build:modules core                       # 仅构建核心前端
 pnpm desktop:dev 'booth-picker,booth-batch'  # 启动带本机识别和批量导入的桌面版
-pnpm desktop:build lite                      # 精简版，核心加两项前端规则扩展
+pnpm desktop:build lite                      # 精简版，核心加两项前端规则扩展和手动批量导入
 pnpm desktop:build standalone                # 独立版
 pnpm desktop:build full                      # 全量版，等价于 extensions
 ```

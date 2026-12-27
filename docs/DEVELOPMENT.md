@@ -266,7 +266,7 @@ Rust 的 `AssetDetail.asset` 使用 Serde 展平，前端直接访问 `detail.na
 `sources` 存外部本体路径，`existing_rel_path` 存库内待纳管路径，两种来源互斥。`booth_item_id` 指向缓存商品，客户端不能直接指定用于下载的图片 URL。`CreateResult.rel_path` 是最终路径，不能拿原始商品名自行拼接。
 
 ## 命令清单
-`main.rs` 的 `generate_handler!` 注册 **24 个核心命令 + 按特性启用的 12 个扩展命令**，全量共 36 条。下表列出核心命令，扩展清单详见下方[按模块构建](#按模块构建)。参数列采用前端 `invoke` 外层键名。对象内部保留 Rust 的 snake_case。`AppHandle` 和 `State` 由 Tauri 注入，前端不传。
+`main.rs` 的 `generate_handler!` 注册 **24 个核心命令 + 按特性启用的 14 个扩展命令**，全量共 38 条。下表列出核心命令，扩展清单详见下方[按模块构建](#按模块构建)。参数列采用前端 `invoke` 外层键名。对象内部保留 Rust 的 snake_case。`AppHandle` 和 `State` 由 Tauri 注入，前端不传。
 表中为 Promise 成功值，`void` 表示无业务返回。失败通常拒绝为字符串。
 
 | 命令 | 参数 | 成功值 | 职责 |
@@ -560,7 +560,7 @@ Tauri 启动前运行 `pnpm dev`，开发服务使用固定端口 1420。只运�
 
 ### 按模块构建
 
-Core 以 `0d8d218` 的功能为边界，保留单件 BOOTH 流程、文件夹封面与版本检测，以及后续的兼容修复。八项扩展在编译时选择。`pnpm build`、`pnpm tauri dev` 和 `pnpm tauri build` 默认全量。需要指定模块时从仓库根使用以下入口，逗号列表在 PowerShell 中加引号。
+Core 以 `0d8d218` 的功能为边界，保留单件 BOOTH 流程、文件夹封面与版本检测，以及后续的兼容修复。九项扩展在编译时选择。`pnpm build`、`pnpm tauri dev` 和 `pnpm tauri build` 默认全量。需要指定模块时从仓库根使用以下入口，逗号列表在 PowerShell 中加引号。
 
 ```powershell
 pnpm build:modules core
@@ -572,13 +572,13 @@ pnpm desktop:build full
 node scripts/audit-modules.mjs full
 ```
 
-`build:modules` 只构建前端，`desktop:dev` 和 `desktop:build` 同步传入 Vite 与 Cargo。省略参数时读取进程变量 `VITE_MODULES`，未设置时默认全量。预设支持 `core` / 空字符串（不启用扩展）、`lite`（`auto-category,title-cleaner`）、`standalone`（独立版，在精简版基础上增加 `archive-clues,booth-adopt,booth-batch,booth-picker`，不含远程数据库与联网补查）、`full` / `extensions`（全部 8 项）。自定义列表自动补齐依赖，但不可与预设混拼。比如 `booth-batch,name-search` 同时启用 `booth-picker` 和 `booth-catalog`。名称补查至少需要批量导入或原地纳管之一。切换组合后重启开发服务。
+`build:modules` 只构建前端，`desktop:dev` 和 `desktop:build` 同步传入 Vite 与 Cargo。省略参数时读取进程变量 `VITE_MODULES`，未设置时默认全量。预设支持 `core` / 空字符串（不启用扩展）、`lite`（`auto-category,batch-import,title-cleaner`）、`standalone`（独立版，在精简版基础上增加 `archive-clues,booth-adopt,booth-batch,booth-picker`，不含远程数据库与联网补查）、`full` / `extensions`（全部 9 项）。自定义列表自动补齐依赖，但不可与预设混拼。比如 `booth-batch,name-search` 同时启用 `batch-import`、`booth-picker` 和 `booth-catalog`。名称补查至少需要 `booth-batch` 或 `booth-adopt` 之一。切换组合后重启开发服务。
 
-Rust 按特性注册 12 个扩展命令。前端核心只调用 `src/core/api.ts` 中的 24 条命令，扩展命令封装在各模块的 `api.ts`。Core 和 UI 不能直接导入扩展。运行时通过 `virtual:modules` 使用构建时选中的静态入口。没有目录服务时，识别使用当前库的已有商品和别名，单件导入、同步和原地纳管仍会访问 BOOTH。
+Rust 按特性注册 14 个扩展命令。前端核心只调用 `src/core/api.ts` 中的 24 条命令，扩展命令封装在各模块的 `api.ts`。Core 和 UI 不能直接导入扩展。运行时通过 `virtual:modules` 使用构建时选中的静态入口。没有目录服务时，识别使用当前库的已有商品和别名，单件导入、同步和原地纳管仍会访问 BOOTH。
 
 扩展专属 CSS 由其入口导入，Tailwind 只扫描 core、ui 和启用的前端扩展目录。请让 `main.tsx` 先加载全局样式，以固定 Tailwind 的层叠顺序。
 
-嵌入前端时 `build.rs` 会从 `dist/modules.txt` 取出 Rust 模块，按排序去重后与 Cargo 实际启用的六个扩展特性比对，普通 `cargo check` 和测试无需先生成 dist。前端构建后用 `node scripts/audit-modules.mjs --web` 检查 JS、Worker 和样式。Windows 桌面构建后省略 `--web`（可选传入预期预设名如 `lite` / `standalone` / `full`），同时核对 Release EXE 的命令名、版本匹配及资源标记。静态审计无法代替原生交互测试。
+嵌入前端时 `build.rs` 会从 `dist/modules.txt` 取出 Rust 模块，按排序去重后与 Cargo 实际启用的七个扩展特性比对，普通 `cargo check` 和测试无需先生成 dist。前端构建后用 `node scripts/audit-modules.mjs --web` 检查 JS、Worker 和样式。Windows 桌面构建后省略 `--web`（可选传入预期预设名如 `lite` / `standalone` / `full`），同时核对 Release EXE 的命令名、版本匹配及资源标记。静态审计无法代替原生交互测试。
 
 #### Rust 扩展接口
 
@@ -587,12 +587,13 @@ Rust 按特性注册 12 个扩展命令。前端核心只调用 `src/core/api.ts
 | 无扩展 | 保留 24 个核心命令，含单件 BOOTH、版本检测和文件夹封面。扫描忽略 `regroup`，保留分类的 `explicit`，发现项的 `folder_id` 为 `null`。 |
 | `booth-picker` | 提供 `booth_clues` 与共享的 `batch_clues`。 |
 | `archive-clues` | 为 picker 提供只读压缩包文件名和说明文档，不增加命令。 |
-| `booth-batch` | 提供 `split_booth_folder`。 |
+| `batch-import` | `export_batch_mapping` 接收文件标识数组 `items`，返回保存路径。`import_batch_mapping` 无参数，返回 `{file, url}[]`。取消均返回 `null`。由 Rust 阻塞线程调原生对话框选择文件，前端不能指定读写路径。见 [TOML 格式和匹配规则](BOOTH_BATCH.md#临时-toml-映射表)。 |
+| `booth-batch` | 另依赖 `batch-import`，提供 `split_booth_folder`。 |
 | `booth-catalog` | 提供 `fetch_catalog_part`、`resolve_catalog_ids`、`catalog_has_token`、`save_catalog_token`。 |
 | `name-search` | 提供 `search_catalog_names`。 |
 | `booth-adopt` | 注入 `extensions/scan.rs` 的扫描策略，提供 `adopt_products`、`stop_adoption`、`list_tasks`、`undo_task`。关闭 catalog 时，新任务与续作均传 `source: ""`、`details: {}`、`demand: false`，详情回退至 BOOTH 联网请求。 |
 
-`archive-clues`、`booth-batch` 和 `booth-adopt` 各自依赖 `booth-picker`。`booth-catalog` 与 `booth-picker` 可分别使用。仅启用目录时，前端会移除未使用的 `resolve_catalog_ids`。未启用两种批量功能时，前端会移除 `batch_clues`。这些组合的前端调用数可能少于后端注册数。
+`archive-clues`、`booth-batch` 和 `booth-adopt` 各自依赖 `booth-picker`。`booth-catalog` 与 `booth-picker` 可分别使用。仅启用目录时，前端会移除未使用的 `resolve_catalog_ids`。未启用 `booth-batch` 和 `booth-adopt` 时，前端会移除 `batch_clues`。这些组合的前端调用数可能少于后端注册数。
 
 `batch_clues` 每次最多 128 项。外部来源传 `{paths}`（绝对路径）。库内待纳管项传 `{root, paths}`，其中 root 为扫描返回的 library_root，paths 为以 `/` 分段的库内相对路径。后端核对当前库和父分类，拒绝链接、越界、已注册或已忽略的目标。不要自行拼接 Windows 绝对路径。
 
@@ -640,7 +641,7 @@ export default defineExtension({
 
 `importEnhancers` 通过子渲染函数提供附加控件、提交前校验与成功回调。数据库识别和手填链接共用 `submitBooth`，即使失焦预览尚未完成也会在提交前按最终商品和分类复核重复项。只有提交成功后才确认别名。`importSourceControls` 负责来源区下方的操作，首个匹配的 `probe` 可异步探测来源。切换方式、来源或关闭时丢弃旧结果。
 
-`useFileDrop.ts` 维护唯一 WebView2 外部拖放监听。处理器通过 `when({ destination, paths, host })` 选择 `main` 或 `create`，可提供 `hint`。`handle(ctx)` 同步返回 true 表示已接管，返回 false 继续下一个，全部放行时执行核心默认行为。批量预览用 `host.openModal("booth-batch:import", payload)`，返回单件时调用 `host.openCreate({ sources, category, forceSingle: true })` 防止再次自动进入批量。卡片移动继续使用 Pointer Events 和 `data-drop-category`。
+`useFileDrop.ts` 维护唯一 WebView2 外部拖放监听。处理器通过 `when({ destination, paths, host })` 选择 `main` 或 `create`，可提供 `hint`。`handle(ctx)` 同步返回 true 表示已接管，返回 false 继续下一个，全部放行时执行核心默认行为。批量预览用 `host.openModal("batch-import:modal", payload)`，返回单件时调用 `host.openCreate({ sources, category, forceSingle: true })` 防止再次自动进入批量。卡片移动继续使用 Pointer Events 和 `data-drop-category`。
 
 ### 最小检查
 推荐使用 Node.js 24 LTS 运行原生 TypeScript 测试。以下命令检查全量前端以及默认和纯 Core 两种 Rust 构建。
