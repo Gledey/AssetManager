@@ -1,5 +1,7 @@
 // Only extensions with a frontend entry participate in the module and CSS graphs.
 export const modules = {
+  "title-cleaner": { requires: [], entry: true, rust: false },
+  "auto-category": { requires: [], entry: true, rust: false },
   "booth-catalog": { requires: [], entry: true, service: "catalogService" },
   "booth-picker":  { requires: [], entry: true },
   "archive-clues": { requires: ["booth-picker"] },
@@ -9,14 +11,15 @@ export const modules = {
 };
 
 const presets = {
-  lite: [],
-  standalone: ["archive-clues", "booth-adopt", "booth-batch", "booth-picker"],
+  core: [],
+  lite: ["auto-category", "title-cleaner"],
+  standalone: ["archive-clues", "auto-category", "booth-adopt", "booth-batch", "booth-picker", "title-cleaner"],
   full: Object.keys(modules),
 };
 
 export function resolveModules(input) {
   const value = input?.trim() ?? "full";
-  const preset = !value || value === "core" ? "lite" : value === "extensions" ? "full" : value;
+  const preset = !value ? "core" : value === "extensions" ? "full" : value;
   const requested = Object.hasOwn(presets, preset)
     ? presets[preset] : value.split(",").map(id => id.trim());
   const enabled = new Set();
@@ -33,12 +36,17 @@ export function resolveModules(input) {
   return [...enabled].sort();
 }
 
+export function rustModules(enabled) {
+  return enabled.filter(id => modules[id]?.rust !== false);
+}
+
 export function buildPlan(input) {
   const enabled = resolveModules(input);
   const selection = enabled.join(",") || "core";
+  const cargoFeatures = rustModules(enabled);
   const cargoArgs = ["--no-default-features"];
-  if (enabled.length) cargoArgs.push("--features", selection);
-  return { enabled, selection, cargoArgs };
+  if (cargoFeatures.length) cargoArgs.push("--features", cargoFeatures.join(","));
+  return { enabled, selection, cargoFeatures, cargoArgs };
 }
 
 export function registrySource(enabled) {

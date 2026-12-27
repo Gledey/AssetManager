@@ -28,14 +28,21 @@ fn main() {
                 env::var_os(format!("CARGO_FEATURE_{flag}")).is_some()
             })
             .collect();
-        let backend = if enabled.is_empty() {
-            "core".to_owned()
-        } else {
-            enabled.join(",")
+        // Project the web manifest onto the sorted, unique Rust feature list.
+        let selected: Vec<_> = EXTENSIONS
+            .into_iter()
+            .filter(|id| frontend.trim().split(',').any(|part| part.trim() == *id))
+            .collect();
+        let selection = |ids: &[&str]| {
+            if ids.is_empty() {
+                "core".to_owned()
+            } else {
+                ids.join(",")
+            }
         };
         assert_eq!(
-            frontend.trim(),
-            backend,
+            selection(&selected),
+            selection(&enabled),
             "frontend/Cargo module mismatch: rebuild with pnpm desktop:build"
         );
     }

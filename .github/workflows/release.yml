@@ -55,7 +55,7 @@ jobs:
           cargo test --manifest-path src-tauri/Cargo.toml --locked --no-default-features
           if ($LASTEXITCODE -ne 0) { throw "Rust tests failed for lite" }
 
-          $features = node --input-type=module -e "import { buildPlan } from './scripts/modules.mjs'; console.log(buildPlan('standalone').selection)"
+          $features = node --input-type=module -e "import { buildPlan } from './scripts/modules.mjs'; console.log(buildPlan('standalone').cargoFeatures.join(','))"
           if ($LASTEXITCODE -ne 0) { throw "Cannot resolve standalone features" }
           cargo test --manifest-path src-tauri/Cargo.toml --locked --no-default-features --features $features
           if ($LASTEXITCODE -ne 0) { throw "Rust tests failed for standalone" }
@@ -131,7 +131,7 @@ jobs:
           ### Windows x64 便携版
           任选一个 ZIP，解压后运行 AssetManager.exe。
 
-          - **精简版 lite** 提供资源库管理、单件 BOOTH 导入与同步。
+          - **精简版 lite** 提供资源库管理、单件 BOOTH 导入与同步、卡片标题净化和自动分类识别。
           - **独立版 standalone** 增加本机识别、压缩包线索、批量导入、原地纳管和任务中心，不含远程商品数据库和联网名称补查。
           - **全量版 full** 包含全部功能，支持远程商品数据库和联网名称补查。
 
