@@ -1,10 +1,6 @@
 import { coreName, distinctive, normalize, type Candidate, type Clues } from "../booth-picker/boothMatch.ts";
 
-export interface FileMatch {
-  path: string;
-  version: string;
-  matches: Candidate[];
-}
+import type { FileMatch } from "../batch-import/mapping";
 
 export function baseName(path: string) {
   const file = path.split(/[\\/]/).at(-1)!.normalize("NFKC");

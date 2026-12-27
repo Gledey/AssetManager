@@ -13,7 +13,7 @@ export async function detectBatch(sources: string[]) {
 }
 
 export function openBatch({ host, sources, chosen }: ImportContext, paths: string[]) {
-  host.openModal("booth-batch:import", {
+  host.openModal("batch-import:modal", {
     paths, sources, root: sources.length === 1 ? sources[0] : undefined, category: chosen,
   });
 }

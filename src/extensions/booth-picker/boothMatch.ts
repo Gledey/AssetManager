@@ -1,13 +1,8 @@
-import type { Product } from "../product";
+import type { Product, Candidate } from "../product";
 import { readings } from "./boothReadings.ts";
 
 export interface Clues { primary?: string; archive_names?: string[]; product_ids?: string[]; dependency_ids?: string[]; names: string[]; ids: string[]; folder_id?: string; readme_ids?: string[]; query?: string }
-export interface Candidate extends Product {
-  reason: string;
-  titleContained?: boolean;
-  score: number;
-  confident: boolean;
-}
+export type { Candidate } from "../product";
 
 export function normalize(input: string) {
   return input.normalize("NFKC").toLowerCase()

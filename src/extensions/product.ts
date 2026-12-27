@@ -6,3 +6,10 @@ export interface Product {
   shop: string;
   aliases: string[];
 }
+
+export interface Candidate extends Product {
+  reason: string;
+  titleContained?: boolean;
+  score: number;
+  confident: boolean;
+}

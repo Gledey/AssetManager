@@ -1,4 +1,4 @@
-import { compareVersions } from "../booth-picker/compareVersions.ts";
+import { compareVersions } from "./compareVersions.ts";
 export { compareVersions };
 
 export interface VersionItem {
