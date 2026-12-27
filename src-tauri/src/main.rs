@@ -260,6 +260,10 @@ fn main() {
             extensions::booth_clues::booth_clues,
             #[cfg(feature = "booth-picker")]
             extensions::booth_clues::batch_clues,
+            #[cfg(feature = "batch-import")]
+            extensions::batch_mapping::export_batch_mapping,
+            #[cfg(feature = "batch-import")]
+            extensions::batch_mapping::import_batch_mapping,
             #[cfg(feature = "booth-batch")]
             extensions::split::split_booth_folder,
             #[cfg(feature = "booth-catalog")]

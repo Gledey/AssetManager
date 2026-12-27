@@ -25,8 +25,12 @@ for (const token of ["打开商品总目录", "product_roots", "suggested_catego
 }
 assert.equal(worker.length > 0, enabled("booth-picker"), "worker chunk");
 assert.equal(js.includes("boothWorker"), enabled("booth-picker"), "worker URL");
-for (const token of [".batch-import", ".scan-depth"]) {
-  assert.equal(css.includes(token), enabled("booth-batch"), token);
+assert.equal(css.includes(".batch-import"), enabled("batch-import"));
+assert.equal(css.includes(".scan-depth"), enabled("booth-batch"));
+if (!enabled("booth-batch")) {
+  for (const token of ["批量导入商品", "只看未填或异常", "分别批量导入这 "]) {
+    assert.equal(js.includes(token), enabled("batch-import"), token);
+  }
 }
 for (const [id, marker] of Object.entries({
   "title-cleaner": "卡片标题净化", "auto-category": "自动分类识别",
@@ -39,7 +43,8 @@ for (const [id, markers] of Object.entries({
   "title-cleaner": ["默认标题净化脚本", "titleCleanerScript", "cleanTitle"],
   "auto-category": ["默认自动分类脚本", "autoCategoryEnabled", "autoCategoryScript"],
   "booth-adopt": ["批量任务中心", "重新识别旧版下载库"],
-  "booth-batch": ["松开以批量识别商品", "预览文件夹拆分与识别", "正在检查文件夹结构"],
+  "batch-import": ["导出映射表 (.toml)", "导入映射表 (.toml)", "batch-import:modal"],
+  "booth-batch": ["选中高置信项", "松开以批量识别商品", "预览文件夹拆分与识别", "正在检查文件夹结构"],
   "booth-picker": ["导入成功后在本机记住此素材名称", "数据库识别"],
 })) {
   for (const marker of markers) assert.equal(js.includes(marker), enabled(id), marker);
@@ -51,7 +56,7 @@ if (!enabled("booth-catalog")) {
 }
 const handlers = readFileSync("src-tauri/src/main.rs", "utf8").split("generate_handler![")[1].split("])")[0];
 const commands = [...handlers.matchAll(/(?:#\[cfg\(feature = "([\w-]+)"\)\]\s*)?(?:extensions::\w+::)?(\w+)\s*(?:,|$)/g)];
-assert.equal(commands.length, 36);
+assert.equal(commands.length, 38);
 assert.equal(commands.filter(([, feature]) => !feature).length, 24);
 for (const command of ["check_merge_conflicts", "merge_into_asset"]) {
   assert.ok(commands.some(([, feature, name]) => !feature && name === command));

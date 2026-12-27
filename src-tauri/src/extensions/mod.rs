@@ -2,6 +2,8 @@
 mod adoption;
 #[cfg(feature = "archive-clues")]
 mod archive_clues;
+#[cfg(feature = "batch-import")]
+pub(crate) mod batch_mapping;
 #[cfg(feature = "booth-picker")]
 pub(crate) mod booth_clues;
 #[cfg(feature = "booth-catalog")]

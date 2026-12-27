@@ -5,15 +5,16 @@ export const modules = {
   "booth-catalog": { requires: [], entry: true, service: "catalogService" },
   "booth-picker":  { requires: [], entry: true },
   "archive-clues": { requires: ["booth-picker"] },
-  "booth-batch":   { requires: ["booth-picker"], entry: true },
+  "batch-import":  { requires: [], entry: true },
+  "booth-batch":   { requires: ["batch-import", "booth-picker"], entry: true, service: "batchMatcher" },
   "booth-adopt":   { requires: ["booth-picker"], entry: true },
   "name-search":   { requires: ["booth-picker", "booth-catalog"], entry: true, service: "searchService" },
 };
 
 const presets = {
   core: [],
-  lite: ["auto-category", "title-cleaner"],
-  standalone: ["archive-clues", "auto-category", "booth-adopt", "booth-batch", "booth-picker", "title-cleaner"],
+  lite: ["auto-category", "batch-import", "title-cleaner"],
+  standalone: ["archive-clues", "auto-category", "batch-import", "booth-adopt", "booth-batch", "booth-picker", "title-cleaner"],
   full: Object.keys(modules),
 };
 

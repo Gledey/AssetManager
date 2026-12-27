@@ -5,11 +5,12 @@ edition = "2021"
 
 [features]
 default = ["extensions"]
-extensions = ["booth-catalog", "booth-picker", "archive-clues", "booth-batch", "booth-adopt", "name-search"]
+extensions = ["batch-import", "booth-catalog", "booth-picker", "archive-clues", "booth-batch", "booth-adopt", "name-search"]
 booth-catalog = ["dep:windows-sys", "dep:flate2", "dep:sha2"]
 booth-picker = []
 archive-clues = ["booth-picker", "dep:flate2"]
-booth-batch = ["booth-picker"]
+batch-import = []
+booth-batch = ["batch-import", "booth-picker"]
 booth-adopt = ["booth-picker", "dep:sha2"]
 name-search = ["booth-picker", "booth-catalog"]
 
