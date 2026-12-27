@@ -53,7 +53,7 @@ test("static imports follow the DAG and each command has a single API owner", ()
     const owner = path.startsWith("extensions/") ? path.split("/")[1] : "core";
     const dependencies = modules[owner]?.requires ?? [];
     const isolated = path.startsWith("core/") || path.startsWith("ui/");
-    const bindings = new Set(["cleanTitle", "cleanCardTitle", "autoCategoryEnabled", "picker", "catalog", "batchImport", "batchMatcher", "adopt", "search", "catalogService", "searchService"]);
+    const bindings = new Set(["cleanTitle", "cleanCardTitle", "autoCategoryEnabled", "picker", "catalog", "batchImport", "batchMatcher", "adoptMatcher", "adopt", "search", "catalogService", "searchService"]);
     if (isolated) {
       for (const id of Object.keys(modules)) assert.ok(!ast.text.includes(id), path + " -> " + id);
     }
@@ -71,6 +71,7 @@ test("static imports follow the DAG and each command has a single API owner", ()
           assert.deepEqual(names, ["extensions"]);
         } else {
           const allowed = {
+            adoptMatcher: ["batch-import"],
             batchMatcher: ["batch-import"],
             catalogService: ["booth-picker", "booth-batch", "booth-adopt"],
             searchService: ["booth-batch", "booth-adopt"],
@@ -102,17 +103,17 @@ test("static imports follow the DAG and each command has a single API owner", ()
     visit(ast);
   }
   assert.deepEqual(coreImports, ["core/registry.ts"]);
-  assert.equal(owners.size, 38);
+  assert.equal(owners.size, 39);
   for (const cmd of ["export_batch_mapping", "import_batch_mapping"]) assert.equal(owners.get(cmd), "batch-import");
-  assert.equal([...owners.values()].filter(id => id === "core").length, 24);
-  for (const name of ["check_merge_conflicts", "merge_into_asset"]) {
+  assert.equal([...owners.values()].filter(id => id === "core").length, 25);
+  for (const name of ["adopt_booth_group", "check_merge_conflicts", "merge_into_asset"]) {
     assert.equal(owners.get(name), "core");
     assert.ok(read("core/api.ts").includes('"' + name + '"'));
   }
   assert.doesNotMatch(read("extensions/booth-picker/BoothSuggestions.tsx"), /库中已有该商品|duplicate/);
   const handler = read("../src-tauri/src/main.rs").split("generate_handler![")[1].split("])")[0];
   const commands = [...handler.matchAll(/(?:#\[cfg\(feature = "([\w-]+)"\)\]\s*)?(?:extensions::\w+::)?(\w+)\s*(?:,|$)/g)];
-  assert.equal(commands.length, 38);
+  assert.equal(commands.length, 39);
   assert.deepEqual(new Map(commands.map(([, feature, name]) => [name, feature ?? "core"])), owners);
   assert.doesNotMatch(read("styles.css"), /\.batch-import|\.scan-depth/);
   assert.match(read("extensions/batch-import/batch.css"), /\.batch-import/);

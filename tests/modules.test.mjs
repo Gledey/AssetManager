@@ -39,19 +39,18 @@ test("standalone enables all local extensions and excludes both catalog services
 
 test("Cargo and Vite share the same sorted dependency closure", () => {
   assert.deepEqual(resolveModules("booth-batch"), ["batch-import", "booth-batch", "booth-picker"]);
-  for (const id of ["archive-clues", "booth-adopt"]) {
-    assert.deepEqual(resolveModules(id), [id, "booth-picker"]);
-  }
+  assert.deepEqual(resolveModules("archive-clues"), ["archive-clues", "booth-picker"]);
+  assert.deepEqual(resolveModules("booth-adopt"), ["batch-import", "booth-adopt", "booth-picker"]);
   assert.deepEqual(resolveModules("booth-catalog"), ["booth-catalog"]);
   const plan = buildPlan(" booth-adopt,archive-clues, booth-adopt ");
-  assert.equal(plan.selection, "archive-clues,booth-adopt,booth-picker");
+  assert.equal(plan.selection, "archive-clues,batch-import,booth-adopt,booth-picker");
   assert.deepEqual(plan.cargoArgs, ["--no-default-features", "--features", plan.selection]);
   assert.deepEqual(buildPlan(plan.selection), plan);
 });
 
 test("name search needs a consumer and automatically includes catalog and picker", () => {
   for (const id of ["booth-batch", "booth-adopt"]) {
-    assert.deepEqual(resolveModules("name-search," + id), [...(id === "booth-batch" ? ["batch-import"] : []), id, "booth-catalog", "booth-picker", "name-search"]);
+    assert.deepEqual(resolveModules("name-search," + id), ["batch-import", id, "booth-catalog", "booth-picker", "name-search"]);
   }
   for (const input of ["name-search", "name-search,booth-catalog,archive-clues"]) {
     assert.throws(() => resolveModules(input), /booth-batch.*booth-adopt/);
@@ -80,6 +79,7 @@ test("the virtual registry and Tailwind sources only reference enabled entries",
   assert.deepEqual(empty.extensions, []);
   assert.ok(Object.isFrozen(empty.extensions));
   assert.equal(empty.catalogService, undefined);
+  assert.equal(empty.adoptMatcher, undefined);
   assert.equal(empty.batchMatcher, undefined);
   assert.equal(empty.searchService, undefined);
   const full = registrySource(resolveModules());
