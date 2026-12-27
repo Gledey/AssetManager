@@ -6,6 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:modules": "node scripts/build-modules.mjs web",
+    "desktop:build": "node scripts/build-modules.mjs build",
+    "desktop:dev": "node scripts/build-modules.mjs dev",
     "tauri": "tauri"
   },
   "dependencies": {
