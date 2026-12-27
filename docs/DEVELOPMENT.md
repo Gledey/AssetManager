@@ -266,7 +266,7 @@ Rust 的 `AssetDetail.asset` 使用 Serde 展平，前端直接访问 `detail.na
 `sources` 存外部本体路径，`existing_rel_path` 存库内待纳管路径，两种来源互斥。`booth_item_id` 指向缓存商品，客户端不能直接指定用于下载的图片 URL。`CreateResult.rel_path` 是最终路径，不能拿原始商品名自行拼接。
 
 ## 命令清单
-`main.rs` 的 `generate_handler!` 注册 **24 个核心命令 + 按特性启用的 14 个扩展命令**，全量共 38 条。下表列出核心命令，扩展清单详见下方[按模块构建](#按模块构建)。参数列采用前端 `invoke` 外层键名。对象内部保留 Rust 的 snake_case。`AppHandle` 和 `State` 由 Tauri 注入，前端不传。
+`main.rs` 的 `generate_handler!` 注册 **25 个核心命令 + 按特性启用的 14 个扩展命令**，全量共 39 条。下表列出核心命令，扩展清单详见下方[按模块构建](#按模块构建)。参数列采用前端 `invoke` 外层键名。对象内部保留 Rust 的 snake_case。`AppHandle` 和 `State` 由 Tauri 注入，前端不传。
 表中为 Promise 成功值，`void` 表示无业务返回。失败通常拒绝为字符串。
 
 | 命令 | 参数 | 成功值 | 职责 |
@@ -284,7 +284,8 @@ Rust 的 `AssetDetail.asset` 使用 Serde 展平，前端直接访问 `detail.na
 | `delete_category` | relPath | void | 仅删除物理空目录 |
 | `detect_version` | sources, existing? | string | 识别本地版本，无结果为空字符串 |
 | `fetch_booth_preview` | url, fresh? | BoothPreview | 拉取或复用商品，返回原始分类 |
-| `check_merge_conflicts` | assetRelPath, sources, root, itemId | MergeConflict[] | 复核库、商品和外部来源，按来源顺序列出重名及建议名称 |
+| `adopt_booth_group` | root, itemId, relPaths, categoryRelPath, versionSource? | Asset | 将一组库内来源移入商品目录，单文件夹直接改名 |
+| `check_merge_conflicts` | assetRelPath, sources, root, itemId, inLibrary? | MergeConflict[] 或 { conflicts, source_stamps } | 外部返回冲突数组，库内另返回来源快照 |
 | `merge_into_asset` | request: MergeRequest | MergeResult | 复核冲突决议，暂存、合并、更新非空版本并按需回收来源 |
 | `import_booth` | request: Import | CreateResult | 使用缓存商品和版本源完成导入或纳管 |
 | `create_asset` | input: Create | CreateResult | 手动创建或纳管，可引用 Booth 首图 |
@@ -306,7 +307,7 @@ await invoke("update_asset", {
 新增命令时同步检查注册、参数命名、返回序列化、前端封装和错误展示。系统文件选择由 dialog 插件承担，不计入上述应用命令。
 
 ## 扫描和发现
-以下为 Core 的扫描规则。`Library::scan_with` 负责文件访问，Core 使用空策略 `()`。启用 `booth-adopt` 时，`extensions/scan.rs` 通过 `ScanPolicy` 探测编号和目录边界、识别单包目录，并按 `regroup` 请求重新识别历史分类。若子目录已有 `_meta.toml` 或存在待恢复的标记，扫描会保留这些记录，父目录不会成为待纳管项。其他散文件仍在「新发现」中单列，详见[原地批量纳管](BOOTH_BATCH.md#资源库内已有下载目录)。
+以下为 Core 的扫描规则。`Library::scan_with` 负责文件访问，Core 使用空策略 `()`。启用 `booth-adopt` 时，`extensions/scan.rs` 通过 `ScanPolicy` 探测编号和目录边界、识别单包目录，并按 `regroup` 请求重新识别历史分类。若子目录已有 `_meta.toml` 或存在待恢复的标记，扫描会保留这些记录，父目录不会成为待纳管项。其他散文件也进入「新发现」统一工作台，详见[移动纳管](BOOTH_BATCH.md#资源库内已有下载目录)。
 
 1. `App` 先读当前库配置，空配置进入选择库界面。
 2. 选库时校验目录存在、可读、没有资源标记且不包含程序数据目录。
@@ -373,7 +374,7 @@ await invoke("update_asset", {
 - `3D Props` 原样保留，`3D Models (Other)` 和空分类映射为 `Other`。
 - `3D Environments / World` 映射为 `Environments & World`。
 - 其他分类去掉可选前缀 `3D `，斜杠分段以 ` & ` 连接，再清洗目录名。
-- 在完整分类树中忽略大小写匹配整个路径并保留已有拼写。手选优先（含根目录），原地纳管默认保留父目录。关闭推荐、未编译或无命中时沿用当前分类。
+- 在完整分类树中忽略大小写匹配整个路径并保留已有拼写。手选优先（含根目录），单件纳管默认保留父目录。关闭推荐、未编译或无命中时沿用当前分类。
 - 点击节点即时选择。虚分类用内存路径表示，关闭浮层后已选路径仍生效。
 - 未选中的临时分支随浮层关闭丢弃。保存前不会为虚分类建立目录。
 - 详情编辑时 `original` 指向磁盘上的原分类，改选后原分类淡化。
@@ -408,7 +409,11 @@ await invoke("update_asset", {
 
 ### 合并导入
 
-- **目标选择**。外部 BOOTH 导入按商品编号和忽略大小写的完整父路径匹配已有资产。若同分类有多个匹配，取扫描列表中的第一项并显示完整路径。合并至少需要一项来源。仅其他分类有匹配时提示并允许正常新建。库内原地纳管不能走外部合并，同分类冲突时必须改选分类或本地录入。失焦请求尚未完成时点击导入，若随后识别到合并目标，需看到路径后再次点击合并。
+「新发现」使用 `importBatch` 的 adopt 模式。原父分类和商品编号组成分组键，推荐分类优先，未命中时回退各组原分类。新建通过 `adopt_booth_group` 在锁内检查来源，锁外获取缓存商品及缺失首图，再锁内复核。单文件夹复用 `adopt_existing`，散文件或多来源先在库根保留暂存目录，依次移动后复用同一发布事务。失败时逆序移回并恢复索引占位。
+
+库内合并预检用 `inLibrary: true`，提交携带 `in_library: true`、`source_stamps` 和 `delete_sources: false`。相对路径必须经过 pending 校验，文件夹额外检查嵌套标记、链接和忽略后代。复核来源、冲突与决议后逐项同卷移动；跳过留原位。移动合并没有整组回滚，历史任务撤销仅适用于旧版原地纳管。以下复制与来源回收规则针对外部导入。
+
+- **目标选择**。外部 BOOTH 导入按商品编号和忽略大小写的完整父路径匹配已有资产。若同分类有多个匹配，取扫描列表中的第一项并显示完整路径。合并至少需要一项来源。仅其他分类有匹配时提示并允许正常新建。单件纳管不能走外部合并，同分类冲突时必须改选分类或本地录入。失焦请求尚未完成时点击导入，若随后识别到合并目标，需看到路径后再次点击合并。
 - **预检**。`Library::asset` 验证目录，读取标记核对商品编号。来源必须为绝对路径的普通外部文件或目录，拒绝链接、库内及库上级路径、系统项、`_meta.toml`、`_cover.*` 和当前封面。同名按顶层名称忽略大小写比较，覆盖范围为整个条目。预留磁盘项和同批原名，保留两者时文件仅拆最后的扩展名，点文件和文件夹在全名后加序号。
 - **决议**。`MergeRequest` 携带 `root`、`item_id`、`asset_rel_path`、`sources`、原始 `conflicts`、按来源路径索引的 `resolutions`（`overwrite`、`skip`、`rename`）、可选 `version_source` 和 `delete_sources`。锁内重验，缺少决议或冲突快照变化时拒绝写入。允许自动回收时拒绝相互包含的来源。
 - **落位**。先完整复制全部非跳过项到库根同卷临时目录，再次预检后才按顺序移动。覆盖前按真实文件名检查重解析点和旧项快照，调用 `trash::delete` 回收旧文件或整个文件夹。Windows 通过 `MoveFileW` 移入，目标被占用时失败，绝不替换抢占路径的新项。暂存失败不触碰原件。逐项提交并非整批原子事务，落位或版本写入中途失败会保留所有来源，已落位的项目和已回收的旧项需分别核对。
@@ -574,7 +579,7 @@ node scripts/audit-modules.mjs full
 
 `build:modules` 只构建前端，`desktop:dev` 和 `desktop:build` 同步传入 Vite 与 Cargo。省略参数时读取进程变量 `VITE_MODULES`，未设置时默认全量。预设支持 `core` / 空字符串（不启用扩展）、`lite`（`auto-category,batch-import,title-cleaner`）、`standalone`（独立版，在精简版基础上增加 `archive-clues,booth-adopt,booth-batch,booth-picker`，不含远程数据库与联网补查）、`full` / `extensions`（全部 9 项）。自定义列表自动补齐依赖，但不可与预设混拼。比如 `booth-batch,name-search` 同时启用 `batch-import`、`booth-picker` 和 `booth-catalog`。名称补查至少需要 `booth-batch` 或 `booth-adopt` 之一。切换组合后重启开发服务。
 
-Rust 按特性注册 14 个扩展命令。前端核心只调用 `src/core/api.ts` 中的 24 条命令，扩展命令封装在各模块的 `api.ts`。Core 和 UI 不能直接导入扩展。运行时通过 `virtual:modules` 使用构建时选中的静态入口。没有目录服务时，识别使用当前库的已有商品和别名，单件导入、同步和原地纳管仍会访问 BOOTH。
+Rust 按特性注册 14 个扩展命令。前端核心只调用 `src/core/api.ts` 中的 25 条命令，扩展命令封装在各模块的 `api.ts`。Core 和 UI 不能直接导入扩展。运行时通过 `virtual:modules` 使用构建时选中的静态入口。没有目录服务时，识别使用当前库的已有商品和别名，单件导入、同步和原地纳管仍会访问 BOOTH。
 
 扩展专属 CSS 由其入口导入，Tailwind 只扫描 core、ui 和启用的前端扩展目录。请让 `main.tsx` 先加载全局样式，以固定 Tailwind 的层叠顺序。
 
@@ -584,14 +589,14 @@ Rust 按特性注册 14 个扩展命令。前端核心只调用 `src/core/api.ts
 
 | 特性 | 作用与命令 |
 |---|---|
-| 无扩展 | 保留 24 个核心命令，含单件 BOOTH、版本检测和文件夹封面。扫描忽略 `regroup`，保留分类的 `explicit`，发现项的 `folder_id` 为 `null`。 |
+| 无扩展 | 保留 25 个核心命令，含单件 BOOTH、版本检测和文件夹封面。扫描忽略 `regroup`，保留分类的 `explicit`，发现项的 `folder_id` 为 `null`。 |
 | `booth-picker` | 提供 `booth_clues` 与共享的 `batch_clues`。 |
 | `archive-clues` | 为 picker 提供只读压缩包文件名和说明文档，不增加命令。 |
 | `batch-import` | `export_batch_mapping` 接收文件标识数组 `items`，返回保存路径。`import_batch_mapping` 无参数，返回 `{file, url}[]`。取消均返回 `null`。由 Rust 阻塞线程调原生对话框选择文件，前端不能指定读写路径。见 [TOML 格式和匹配规则](BOOTH_BATCH.md#临时-toml-映射表)。 |
 | `booth-batch` | 另依赖 `batch-import`，提供 `split_booth_folder`。 |
 | `booth-catalog` | 提供 `fetch_catalog_part`、`resolve_catalog_ids`、`catalog_has_token`、`save_catalog_token`。 |
 | `name-search` | 提供 `search_catalog_names`。 |
-| `booth-adopt` | 注入 `extensions/scan.rs` 的扫描策略，提供 `adopt_products`、`stop_adoption`、`list_tasks`、`undo_task`。关闭 catalog 时，新任务与续作均传 `source: ""`、`details: {}`、`demand: false`，详情回退至 BOOTH 联网请求。 |
+| `booth-adopt` | 另依赖 `batch-import`，通过 `adoptMatcher` 增强同一个新发现工作台。注入 `extensions/scan.rs` 的扫描策略，提供 `adopt_products`、`stop_adoption`、`list_tasks`、`undo_task`。关闭 catalog 时，新任务与续作均传 `source: ""`、`details: {}`、`demand: false`，详情回退至 BOOTH 联网请求。 |
 
 `archive-clues`、`booth-batch` 和 `booth-adopt` 各自依赖 `booth-picker`。`booth-catalog` 与 `booth-picker` 可分别使用。仅启用目录时，前端会移除未使用的 `resolve_catalog_ids`。未启用 `booth-batch` 和 `booth-adopt` 时，前端会移除 `batch_clues`。这些组合的前端调用数可能少于后端注册数。
 

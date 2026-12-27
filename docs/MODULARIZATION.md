@@ -38,7 +38,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 | 目录 | 职责 | 约束 |
 | :--- | :--- | :--- |
 | `src/ui/` | 跨模块共享基础 UI 原语与 `primitives.css` | 绑定 5 套亮/暗配色 Token，零业务逻辑 |
-| `src/core/` | 核心宿主 `host.ts`、扩展契约 `extension.ts`、装配层 `registry.ts`、24 条核心 `api.ts`、主视图与内置导入方式 | 零具体扩展名硬编码 |
+| `src/core/` | 核心宿主 `host.ts`、扩展契约 `extension.ts`、装配层 `registry.ts`、25 条核心 `api.ts`、主视图与内置导入方式 | 零具体扩展名硬编码 |
 | `src/extensions/<id>/` | 单个前端扩展的完整代码目录 | 必须包含 `index.ts`（默认导出 `defineExtension(...)`）；如有 IPC 必须收口在 `api.ts`；如有被其他扩展可选消费的能力放在 `service.ts`；纯逻辑保留在 `.ts` 供 Node 原生单测直接运行 |
 | `src/extensions/rules.ts` | 规则脚本共用的逐行解析、正则校验与本机存储 | 仅供扩展使用，不注册入口 |
 | `src/extensions/product.ts` | 跨扩展共享的纯类型定义 | 不含运行时代码或 IPC |
@@ -55,9 +55,9 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 | `booth-catalog` | 无 | 是 | `catalogService` | `windows-sys`、`flate2`、`sha2` | 离线目录同步、凭据、编号核验、详情补取（4 命令） |
 | `booth-picker` | 无 | 是 | — | — | 本机商品线索、Worker 匹配、别名与反馈（`booth_clues`、`batch_clues`） |
 | `archive-clues` | `booth-picker` | 否（纯 Rust） | — | `flate2` | 只读压缩包与 UnityPackage 线索提取（0 新增命令） |
-| `batch-import` | 无 | 是 | — | — | 手动批量导入、版本分组、合并、TOML 映射表（`export_batch_mapping`、`import_batch_mapping`） |
+| `batch-import` | 无 | 是 | — | — | 手动批量导入、版本分组、合并、移动纳管与 TOML 映射表（`export_batch_mapping`、`import_batch_mapping`） |
 | `booth-batch` | `batch-import`、`booth-picker` | 是 | `batchMatcher` | — | 自动匹配、下载目录拆分（`split_booth_folder`） |
-| `booth-adopt` | `booth-picker` | 是 | — | `sha2` | 目录边界扫描策略、新发现原地批量纳管、任务中心与撤销（4 命令） |
+| `booth-adopt` | `batch-import`、`booth-picker` | 是 | `adoptMatcher` | `sha2` | 目录边界扫描策略、新发现识别、历史任务中心与撤销（4 命令） |
 | `name-search` | `booth-picker`、`booth-catalog`（且需至少启用 `booth-batch` 或 `booth-adopt`） | 是 | `searchService` | — | 联网补查商品名（`search_catalog_names`） |
 
 ---
@@ -87,7 +87,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 
 ### Windows x64 便携版发布
 
-`.github/workflows/release.yml` 在单个 Windows 作业中先运行类型检查、Node 测试和四组 Rust 锁定测试（含零扩展 Core）。随后依次构建 `lite`（26 条命令）、`standalone`（33 条）和 `full`（38 条）。每次构建后立即核对预设、审计并打包，避免下一次构建覆盖当前 EXE。独立版包含本机识别、压缩包线索、批量导入、原地纳管和任务中心，去掉远程商品数据库和联网名称补查。三个版本获取 BOOTH 商品详情时都需要联网。
+`.github/workflows/release.yml` 在单个 Windows 作业中先运行类型检查、Node 测试和四组 Rust 锁定测试（含零扩展 Core）。随后依次构建 `lite`（27 条命令）、`standalone`（34 条）和 `full`（39 条）。每次构建后立即核对预设、审计并打包，避免下一次构建覆盖当前 EXE。独立版包含本机识别、压缩包线索、批量导入、移动纳管和历史任务中心，去掉远程商品数据库和联网名称补查。三个版本获取 BOOTH 商品详情时都需要联网。
 
 推送 `v*` 标签或手动触发均生成三份 Actions 构件。仅在 `v*` 标签上发布 GitHub Release。文件名为 `AssetManager-<ref>-windows-x64-<variant>-portable.zip`，分支名中的 `/` 会替换为 `-`。包内只放 `AssetManager.exe` 和仓库中存在的 `README.md`、`LICENSE`。
 
@@ -101,7 +101,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 | 类别 | 成员 | 说明 |
 | :--- | :--- | :--- |
 | **只读实时状态** | `scan`、`root`、`activeCategory`、`selectedAsset`、`busy`、`revision`、`deleteSourceDefault` | 首次选库前 `scan` 为 `undefined`，`root` 为 `""` |
-| **核心文件操作** | `api`（24 条核心命令）、`pickFiles(opts)`、`pickCover()` | `pickFiles` 恒返回 `string[]`（取消为空数组）；扩展自有命令必须收口在各自 `api.ts` |
+| **核心文件操作** | `api`（25 条核心命令）、`pickFiles(opts)`、`pickCover()` | `pickFiles` 恒返回 `string[]`（取消为空数组）；扩展自有命令必须收口在各自 `api.ts` |
 | **同名冲突** | `resolveMergeConflicts(plans)` | 按目标资源汇总决议。无冲突直接放行，取消返回 `null`，调用方必须停止写入。 |
 | **分类推荐** | `suggestCategory(preview)` | 按顺序询问可用的分类解析器，未命中返回 `undefined`。单件和批量导入共用此入口 |
 | **事务与刷新** | `run(action)`、`refresh(category?, selection?, regroup?)` | `run` 保证进程内串行互斥与统一错误提示，避免嵌套调用；变更磁盘后按需调用 `refresh` |
@@ -109,14 +109,16 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 | **弹窗与反馈** | `openModal(id, payload?)`、`closeModal()`、`notify(msg, opts?)`、`finishImport(cat, rel, notice?)` | `notify` 支持 `kind: "toast" | "modal" | "error"`；导入完成后统一调用 `finishImport` 防止刷新报错导致重复提交 |
 
 ### 4.2 IPC 命令单一归属铁律
-- 全部 `invoke(...)` 调用只允许写在所属模块的 `api.ts`（Core 的 24 条位于 `src/core/api.ts`，扩展的 14 条位于各自 `src/extensions/<id>/api.ts`）。
+- 全部 `invoke(...)` 调用只允许写在所属模块的 `api.ts`（Core 的 25 条位于 `src/core/api.ts`，扩展的 14 条位于各自 `src/extensions/<id>/api.ts`）。
 - 禁止在组件或工具文件中裸调 `invoke`；`tests/extensionBoundaries.test.mjs` 会校验全部前端 `invoke` 归属与 `src-tauri/src/main.rs` 的 `generate_handler![]` 1:1 严格一致。
 
 ### 4.3 同商品合并导入
 
-全量共 38 条命令。`check_merge_conflicts` 与 `merge_into_asset` 是所有版本常驻的 Core 命令。`src/core/itemId.ts` 提供 `findDuplicateInCategory` 和 `findOtherDuplicates`，按 BOOTH 编号和完整父路径查找。`CreateAssetModal` 统一显示单件重复提示，识别扩展仅提供候选与别名。手填链接和数据库识别复用 `submitBooth`，手动录入可改名独立新建。
+全量共 39 条命令。`adopt_booth_group`、`check_merge_conflicts` 与 `merge_into_asset` 是所有版本常驻的 Core 命令。`src/core/itemId.ts` 提供 `findDuplicateInCategory` 和 `findOtherDuplicates`，按 BOOTH 编号和完整父路径查找。`CreateAssetModal` 统一显示单件重复提示，识别扩展仅提供候选与别名。手填链接和数据库识别复用 `submitBooth`，手动录入可改名独立新建。
 
-`batch-import` 注册唯一的 `batch-import:modal`、多项拖放和来源控件。它只从 `virtual:modules` 读取可选 `batchMatcher`，在装配时再解析控件。未启用 `booth-batch` 时直接手填链接，启用后由服务提供目录探测、Worker 匹配与反馈。两条路径共用 [TOML 映射表](BOOTH_BATCH.md#临时-toml-映射表)、版本分组与 `importBatch`。
+`batch-import` 注册唯一的 `batch-import:modal`、多项拖放和来源控件。它还注册唯一的目录纳管工作台。两种模式复用 `BatchTable` 的映射表、筛选、分页和行编辑，以及 `BatchProgress` 的进度与停止控件。`virtual:modules` 提供可选的 `batchMatcher` 与 `adoptMatcher`，在装配时再解析控件。未启用 `booth-batch` 时直接手填链接，启用后由服务提供目录探测、Worker 匹配与反馈。外部导入两条路径共用 [TOML 映射表](BOOTH_BATCH.md#临时-toml-映射表)、版本分组与 `importBatch`。
+
+「新发现」把文件和文件夹交给 `importBatch` 的移动模式。`groupVersions` 以原分类和商品编号合组，优先推荐分类，未命中回退原分类。Core 用 `adopt_booth_group` 进行移动新建，或以 `in_library: true` 移入已有资源。`adoptMatcher` 仅增加识别、补查与反馈。历史任务中心继续使用 `adopt_products`、暂停和指纹撤销。
 
 `src/core/merge.ts` 提供 `prepareMerge` 和 `commitMerge`，复用 `CoreHost.resolveMergeConflicts` 及 `MergeConflictModal`。默认保留两者，可逐项或整批改选。批量扩展先逐组预检，一次收集全部决议，再按组执行。预检和弹窗期间不持有跨请求的库锁。提交时 Rust 重新核对库、商品、来源和冲突。详见[合并写入顺序](DEVELOPMENT.md#合并导入)。
 
@@ -137,7 +139,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 | `effects` | `start(current: () => CoreHost)` | 根组件生命周期副作用，可返回清理函数；异步回调通过 `current()` 取最新宿主 |
 | `toolbarActions` | `{ host }` | 顶栏「刷新」与「新发现」之间，支持多模块并排共存 |
 | `modals` | `{ host, payload }` | 按 `id` 路由的独立弹窗，通过 `host.openModal(id, payload)` 打开、组件内调用 `host.closeModal()` 关闭 |
-| `settingsSections` | `{ host }` | 设置弹窗中「当前资源库」与「主题模式」之间，按 `order` 排列 |
+| `settingsSections` | `{ host }` | `SettingsSectionSpec` 可提供 `title`。通过 `when` 的有标题条目按 `order` 在「常规与资源库」「外观与显示」之后各占一个子菜单。未提供标题或标题为空白时，内容按顺序追加到常规页底部。当前页失配时回到常规页 |
 | `assetContextMenu` | `{ host, asset }` | 资产卡片右键菜单；支持 `group: "open" \| "copy" \| "edit" \| "extension" \| "danger"`，相邻非空组自动插入分隔线 |
 | `categoryContextMenu` | `{ host, path, empty }` | 左侧分类树节点右键菜单，分组与分隔线规则同上 |
 | `gridActions` | `{ host, visible, sync }` | 资产网格顶部工具条（Core 内置「同步 Booth」同样走此协议） |
@@ -155,7 +157,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 
 ### 规则脚本
 
-两个扩展都通过 `settingsSections` 提供独立开关和可折叠的 `RuleScriptEditor`。`cardTitleTransforms` 与 `categoryResolvers` 可提供 `subscribe(listener)`，返回取消订阅函数。保存时通知已挂载的消费者。未编译时不显示对应设置，也不清除本机偏好。
+两个扩展都通过 `settingsSections` 提供独立开关和直接展开的 `RuleScriptEditor`。`cardTitleTransforms` 与 `categoryResolvers` 可提供 `subscribe(listener)`，返回取消订阅函数。保存时通知已挂载的消费者。未编译时不显示对应设置，也不清除本机偏好。
 
 脚本按行解析，空行与以 `#` 开头的注释行跳过。正则标志仅支持 `i`、`u`。试运行仅使用编辑区草稿和示例数据，不发网络请求、不创建目录。语法错误会显示行号并阻止应用，已保存的无效脚本在读取时回退内置默认值。「恢复默认」先重置草稿，再点「应用」保存。
 
@@ -177,7 +179,7 @@ author ~ Studio && adult = false => Studio/{category}
 * => {category_no_3d}
 ~~~
 
-目标用 `/` 划分子目录。`{category}` 保留原分类名，`{category_no_3d}` 先去掉 `3D ` 前缀。原分类中的斜杠转为 ` & `，无效分类值回退 `Other`。每段替换 Windows 非法字符，拒绝空段、点目录、设备名和保留文件名。优先复用库中大小写无关的完整路径。手选分类（含根目录）始终优先，原地纳管默认留在原父目录，其他导入无推荐时沿用当前分类。
+目标用 `/` 划分子目录。`{category}` 保留原分类名，`{category_no_3d}` 先去掉 `3D ` 前缀。原分类中的斜杠转为 ` & `，无效分类值回退 `Other`。每段替换 Windows 非法字符，拒绝空段、点目录、设备名和保留文件名。优先复用库中大小写无关的完整路径。手选分类（含根目录）始终优先，单件纳管默认留在原父目录，新发现批量纳管优先推荐分类，其他导入无推荐时沿用当前分类。
 
 ### 5.3 典型扩展开发示例
 
@@ -279,7 +281,7 @@ export default defineExtension({
    - 右键菜单：`ContextMenu` + `MenuGroups`（自动边界防溢出与分组分隔线）；
    - 模式切换：`SegmentedControl`（基于 `grid-auto-flow: column` 自动均分任意项数，少于 2 项自动隐藏）；
    - 设置与折叠：`SettingsSection`、`ToggleRow`、`DisclosureCard`；
-   - 脚本编辑器 `RuleScriptEditor` 组合折叠卡片、等宽编辑区、校验提示、预览与操作栏，由调用方提供 `parse`、`preview`、`save` 和默认文本。
+   - 脚本编辑器 `RuleScriptEditor` 直接展示标题、说明、等宽编辑区、校验提示、预览与操作栏，由调用方提供 `parse`、`preview`、`save` 和默认文本。
    - 状态与进度：`StatusBanner`（支持 `error` 态）、`ProgressPanel`、`EmptyState`、`ActionBar`、`useClipboard`。
 2. **禁止裸写非规范样式与硬编码色值**：
    - 所有颜色、圆角、边框与阴影必须绑定 `src/styles.css` 与 `src/ui/primitives.css` 的 CSS 变量，确保 **5 套双模式配色**（`forest`、`teal`、`ocean`、`iris`、`amber`）在浅色/暗色下文字对比度均达标（`> 4.5:1`）。
@@ -313,7 +315,7 @@ export default defineExtension({
 
 不要在回调里重复获取库锁。批量操作先在锁内预扫，再释放锁请求商品和图片，逐项提交时用 `with_library` 复核库与目标。批量纳管还会核对规范化根路径。库内相对路径统一用 `/` 分段，交给 Core 逐段校验。保留 Windows 扩展路径原有分隔符。批量读取应设置超时和协作式取消，例如 `batch_clues` 共用 30 秒预算并响应 `cancel-batch-clues`。
 
-### 7.3 数据与原地纳管
+### 7.3 数据与历史原地纳管
 
 - 新扩展通过 `Store::extension_data_dir(id)` 获取 `<data>/extensions/<id>`，按需创建。ID 长度为 1 至 64，仅用 ASCII 小写字母、数字、连字符和下划线，首字符不能为连字符，避开 Windows 保留名。历史目录用 `Store::scoped_data_dir(name)` 校验单段名称，禁止占用 `config.toml`、`tree_index.json` 或 `extensions`。旧任务继续使用 `<data>/tasks/<sha256>/<id>.json`。
 - `Library::check_adoptable_dir(rel)` 校验待纳管目录、忽略项、链接和嵌套标记。扩展再检查商品编号等业务条件。`adopt_dir_in_place(rel, fields)` 在提交时重新校验，保护已有封面，未指定版本时自动识别。Core 统一通过 `metadata::write` 写入，编辑已有 TOML 时用 `DocumentMut` 保留注释和未知字段。下次扫描将新资源纳入索引。
