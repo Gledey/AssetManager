@@ -1,4 +1,4 @@
-// Run after desktop:build, or pass --web to inspect dist alone.
+// Pass the intended preset to catch stale builds. Use --web to inspect dist alone.
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { buildPlan } from "./modules.mjs";
@@ -6,6 +6,8 @@ import { buildPlan } from "./modules.mjs";
 const selection = readFileSync("dist/modules.txt", "utf8").trim();
 const plan = buildPlan(selection);
 assert.equal(selection, plan.selection);
+const expected = process.argv.slice(2).find(arg => arg !== "--web");
+if (expected) assert.equal(selection, buildPlan(expected).selection, "unexpected build for " + expected);
 const enabled = id => plan.enabled.includes(id);
 const files = readdirSync("dist/assets");
 function bundle(pattern) {

@@ -2,7 +2,7 @@ import { buildPlan } from "./modules.mjs";
 
 const [action, input, ...extra] = process.argv.slice(2);
 if (extra.length || !["web", "build", "dev"].includes(action)) {
-  throw Error("用法: node scripts/build-modules.mjs <web|build|dev> [core|full|扩展列表]");
+  throw Error("用法: node scripts/build-modules.mjs <web|build|dev> [lite|core|standalone|full|扩展列表]");
 }
 const { selection, cargoArgs } = buildPlan(input ?? process.env.VITE_MODULES);
 process.env.VITE_MODULES = selection;

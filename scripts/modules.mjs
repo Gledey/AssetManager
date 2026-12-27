@@ -8,11 +8,17 @@ export const modules = {
   "name-search":   { requires: ["booth-picker", "booth-catalog"], entry: true, service: "searchService" },
 };
 
+const presets = {
+  lite: [],
+  standalone: ["archive-clues", "booth-adopt", "booth-batch", "booth-picker"],
+  full: Object.keys(modules),
+};
+
 export function resolveModules(input) {
   const value = input?.trim() ?? "full";
-  if (!value || value === "core") return [];
-  const requested = value === "full" || value === "extensions"
-    ? Object.keys(modules) : value.split(",").map(id => id.trim());
+  const preset = !value || value === "core" ? "lite" : value === "extensions" ? "full" : value;
+  const requested = Object.hasOwn(presets, preset)
+    ? presets[preset] : value.split(",").map(id => id.trim());
   const enabled = new Set();
   function add(id) {
     if (!Object.hasOwn(modules, id)) throw Error(`未知扩展模块 "${id}"`);

@@ -3,17 +3,27 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildPlan, modules, registrySource, resolveModules, styleSources } from "../scripts/modules.mjs";
 
-test("omitted modules default to full, explicit core and empty inputs disable defaults", () => {
+test("omitted modules default to full, lite, core and empty inputs disable defaults", () => {
   const full = Object.keys(modules).sort();
   assert.equal(full.length, 6);
   for (const preset of [undefined, "full", "extensions"]) {
     assert.deepEqual(resolveModules(preset), full);
   }
-  for (const preset of ["core", "", "  "]) {
+  for (const preset of ["lite", "core", "", "  "]) {
     assert.deepEqual(buildPlan(preset), {
       enabled: [], selection: "core", cargoArgs: ["--no-default-features"],
     });
   }
+});
+
+test("standalone enables all local extensions and excludes both catalog services", () => {
+  const enabled = ["archive-clues", "booth-adopt", "booth-batch", "booth-picker"];
+  const selection = enabled.join(",");
+  assert.deepEqual(buildPlan("standalone"), {
+    enabled, selection, cargoArgs: ["--no-default-features", "--features", selection],
+  });
+  assert.deepEqual(buildPlan(selection), buildPlan(" standalone "));
+  assert.deepEqual(buildPlan("full"), buildPlan("extensions"));
 });
 
 test("Cargo and Vite share the same sorted dependency closure", () => {
@@ -36,8 +46,15 @@ test("name search needs a consumer and automatically includes catalog and picker
   }
 });
 
-test("unknown names, mixed presets and empty elements fail closed", () => {
-  for (const input of ["typo", "constructor", "__proto__", "core,booth-picker", "full,typo", "booth-batch,"]) {
+test("presets cannot be combined with extension lists", () => {
+  for (const preset of ["lite", "core", "standalone", "full", "extensions"]) {
+    assert.throws(() => resolveModules(preset + ",booth-catalog"), /未知扩展/);
+    assert.throws(() => resolveModules("booth-picker," + preset), /未知扩展/);
+  }
+});
+
+test("unknown names and empty elements fail closed", () => {
+  for (const input of ["typo", "constructor", "__proto__", "booth-batch,"]) {
     assert.throws(() => resolveModules(input), /未知扩展/);
   }
 });
