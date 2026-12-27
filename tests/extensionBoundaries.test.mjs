@@ -101,11 +101,16 @@ test("static imports follow the DAG and each command has a single API owner", ()
     visit(ast);
   }
   assert.deepEqual(coreImports, ["core/registry.ts"]);
-  assert.equal(owners.size, 34);
-  assert.equal([...owners.values()].filter(id => id === "core").length, 22);
+  assert.equal(owners.size, 36);
+  assert.equal([...owners.values()].filter(id => id === "core").length, 24);
+  for (const name of ["check_merge_conflicts", "merge_into_asset"]) {
+    assert.equal(owners.get(name), "core");
+    assert.ok(read("core/api.ts").includes('"' + name + '"'));
+  }
+  assert.doesNotMatch(read("extensions/booth-picker/BoothSuggestions.tsx"), /库中已有该商品|duplicate/);
   const handler = read("../src-tauri/src/main.rs").split("generate_handler![")[1].split("])")[0];
   const commands = [...handler.matchAll(/(?:#\[cfg\(feature = "([\w-]+)"\)\]\s*)?(?:extensions::\w+::)?(\w+)\s*(?:,|$)/g)];
-  assert.equal(commands.length, 34);
+  assert.equal(commands.length, 36);
   assert.deepEqual(new Map(commands.map(([, feature, name]) => [name, feature ?? "core"])), owners);
   assert.doesNotMatch(read("styles.css"), /\.batch-import|\.scan-depth/);
   assert.match(read("extensions/booth-batch/batch.css"), /\.batch-import/);

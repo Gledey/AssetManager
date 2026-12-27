@@ -30,8 +30,13 @@ test("quoted separators, regex, first matching rule, AND and any matching tag", 
   assert.equal(run(rules, { is_adult: true }), "Other");
   assert.equal(run(rules, { tags: ["VRChat"] }), "Other");
   assert.equal(run('name = "A && B => C" => "A B"', { name: "a && b => c" }), "A B");
-  assert.equal(run("category = 3d clothing && name ~ /hair/i => Hair"), "Hair");
+  assert.equal(run("category = 3d clothing && name /hair/i => Hair"), "Hair");
   assert.equal(run("author = 'Moon Shop' => Clothing"), "Clothing");
+});
+
+test("leading slashes in literal URL values are not regex delimiters", () => {
+  assert.equal(run("url = /items/123 => Exact", { url: "/items/123" }), "Exact");
+  assert.equal(run("url ~ /items/42 => Partial"), "Partial");
 });
 
 test("invalid conditions, flags and targets produce script line numbers", () => {

@@ -33,7 +33,7 @@ function condition(source: string): [Condition, string] {
   if (rest.startsWith("=>") || rest.startsWith("==")) throw Error("请检查条件运算符和值");
   if (op === "=" || op === "~") rest = rest.slice(1).trimStart();
   else if (op !== "/") throw Error("字段后需使用 =、~ 或 /正则/iu");
-  if (rest.startsWith("/")) {
+  if (op === "/") {
     const regex = /^\/((?:\\.|[^\\/])*)\/([a-z]*)/i.exec(rest);
     if (!regex) throw Error("正则未闭合，内部斜杠请用 \\/ 转义");
     const re = pattern(regex[1], regex[2]);
