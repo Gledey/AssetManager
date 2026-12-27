@@ -563,17 +563,19 @@ Core 以 `0d8d218` 的功能为边界，保留单件 BOOTH 流程、标题净化
 pnpm build:modules core
 node scripts/audit-modules.mjs --web
 pnpm desktop:dev 'booth-batch,name-search'
+pnpm desktop:build lite
+pnpm desktop:build standalone
 pnpm desktop:build full
-node scripts/audit-modules.mjs
+node scripts/audit-modules.mjs full
 ```
 
-`build:modules` 只构建前端，`desktop:dev` 和 `desktop:build` 同步传入 Vite 与 Cargo。省略参数时读取进程变量 `VITE_MODULES`，未设置时默认全量。单独的 `full` 或 `extensions` 表示全量，`core` 或空字符串表示不启用扩展。自定义列表自动补齐依赖。比如 `booth-batch,name-search` 同时启用 `booth-picker` 和 `booth-catalog`。名称补查至少需要批量导入或原地纳管之一。切换组合后重启开发服务。
+`build:modules` 只构建前端，`desktop:dev` 和 `desktop:build` 同步传入 Vite 与 Cargo。省略参数时读取进程变量 `VITE_MODULES`，未设置时默认全量。预设支持 `lite` / `core` / 空字符串（不启用扩展）、`standalone`（独立版，启用 `archive-clues,booth-adopt,booth-batch,booth-picker`，不含远程数据库与联网补查）、`full` / `extensions`（全部 6 项）。自定义列表自动补齐依赖，但不可与预设混拼。比如 `booth-batch,name-search` 同时启用 `booth-picker` 和 `booth-catalog`。名称补查至少需要批量导入或原地纳管之一。切换组合后重启开发服务。
 
 Rust 按特性注册 12 个扩展命令。前端核心只调用 `src/core/api.ts` 中的 22 条命令，扩展命令封装在各模块的 `api.ts`。Core 和 UI 不能直接导入扩展。运行时通过 `virtual:modules` 使用构建时选中的静态入口。没有目录服务时，识别使用当前库的已有商品和别名，单件导入、同步和原地纳管仍会访问 BOOTH。
 
 扩展专属 CSS 由其入口导入，Tailwind 只扫描 core、ui 和启用的前端扩展目录。请让 `main.tsx` 先加载全局样式，以固定 Tailwind 的层叠顺序。
 
-嵌入前端时 `build.rs` 会将 `dist/modules.txt` 与 Cargo 实际启用的六个扩展特性比对，普通 `cargo check` 和测试无需先生成 dist。前端构建后用 `node scripts/audit-modules.mjs --web` 检查 JS、Worker 和样式。Windows 桌面构建后省略 `--web`，同时核对 Release EXE 的命令名及资源标记。静态审计无法代替原生交互测试。
+嵌入前端时 `build.rs` 会将 `dist/modules.txt` 与 Cargo 实际启用的六个扩展特性比对，普通 `cargo check` 和测试无需先生成 dist。前端构建后用 `node scripts/audit-modules.mjs --web` 检查 JS、Worker 和样式。Windows 桌面构建后省略 `--web`（可选传入预期预设名如 `lite` / `standalone` / `full`），同时核对 Release EXE 的命令名、版本匹配及资源标记。静态审计无法代替原生交互测试。
 
 #### Rust 扩展接口
 
