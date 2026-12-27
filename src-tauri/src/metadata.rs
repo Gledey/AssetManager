@@ -57,6 +57,7 @@ pub struct CreateAssetInput {
     pub fields: UpdateAssetInput,
     #[serde(default)]
     pub sources: Vec<String>,
+    pub version_source: Option<String>,
 }
 
 #[derive(Serialize, Debug)]
@@ -130,6 +131,95 @@ fn list(doc: &DocumentMut, key: &str) -> Vec<String> {
         .collect()
 }
 
+#[derive(Serialize, Default, Clone)]
+pub struct ImportedMeta {
+    pub name: String,
+    pub url: String,
+    pub author: String,
+    pub published_at: String,
+    pub version: String,
+    pub is_adult: bool,
+    pub tags: Vec<String>,
+    pub alias: String,
+    pub description: String,
+    pub created_at: String,
+    pub has_local_cover: bool,
+}
+
+pub fn read_direct_meta(dir: &Path) -> Option<(DocumentMut, ImportedMeta)> {
+    use std::io::Read;
+    const LIMIT: u64 = 256 * 1024;
+    if !dir.is_absolute() || !dir.symlink_metadata().is_ok_and(|m| m.is_dir() && !link(&m)) {
+        return None;
+    }
+    let file = dir.join(MARKER);
+    let info = file.symlink_metadata().ok()?;
+    if !info.is_file() || link(&info) || info.len() > LIMIT {
+        return None;
+    }
+    let mut text = String::new();
+    fs::File::open(file).ok()?.take(LIMIT + 1).read_to_string(&mut text).ok()?;
+    if text.len() > LIMIT as usize {
+        return None;
+    }
+    let doc: DocumentMut = text.trim_start_matches('\u{feff}').parse().ok()?;
+    let field = |key| string(&doc, key).unwrap_or_default();
+    let meta = ImportedMeta {
+        name: field("name"),
+        url: field("url"),
+        author: field("author"),
+        published_at: field("published_at"),
+        version: field("version"),
+        is_adult: doc.get("is_adult").and_then(Item::as_bool).unwrap_or(false),
+        tags: list(&doc, "tags"),
+        alias: field("alias"),
+        description: field("description"),
+        created_at: field("created_at"),
+        has_local_cover: has_local_cover(dir),
+    };
+    Some((doc, meta))
+}
+
+fn created(doc: &DocumentMut) -> Option<DateTime<chrono::FixedOffset>> {
+    DateTime::parse_from_rfc3339(doc.get("created_at")?.as_str()?).ok()
+}
+
+pub fn merge_base_docs(docs: Vec<DocumentMut>) -> Option<DocumentMut> {
+    use std::collections::HashSet;
+    let mut docs = docs.into_iter();
+    let mut base = docs.next()?;
+    let mut urls: HashSet<String> = base.get("extra_urls").and_then(Item::as_array_of_tables)
+        .into_iter().flat_map(|tables| tables.iter())
+        .filter_map(|table| Some(table.get("url")?.as_str()?.trim().to_owned())).collect();
+    for doc in docs {
+        for key in ["alias", "description"] {
+            if string(&base, key).is_none_or(|s| s.trim().is_empty()) {
+                if let Some(s) = string(&doc, key).filter(|s| !s.trim().is_empty()) {
+                    set(&mut base, key, Value::from(s));
+                }
+            }
+        }
+        if created(&doc).is_some_and(|date| created(&base).is_none_or(|old| date < old)) {
+            set(&mut base, "created_at", Value::from(string(&doc, "created_at")?));
+        }
+        if let Some(entries) = doc.get("extra_urls").and_then(Item::as_array_of_tables) {
+            for entry in entries.iter() {
+                let Some(url) = entry.get("url").and_then(Item::as_str) else { continue };
+                if url.trim().is_empty() || !urls.insert(url.trim().to_owned()) {
+                    continue;
+                }
+                if !base.contains_key("extra_urls") {
+                    base["extra_urls"] = Item::ArrayOfTables(toml_edit::ArrayOfTables::new());
+                }
+                if let Some(dest) = base["extra_urls"].as_array_of_tables_mut() {
+                    dest.push(entry.clone());
+                }
+            }
+        }
+    }
+    Some(base)
+}
+
 pub(crate) fn image_ext(path: &Path) -> Option<String> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     IMAGES.contains(&ext.as_str()).then_some(ext)
@@ -139,7 +229,7 @@ pub(crate) fn has_local_cover(dir: &Path) -> bool {
     active_cover(dir, &DocumentMut::new()).is_some()
 }
 
-fn active_cover(dir: &Path, doc: &DocumentMut) -> Option<PathBuf> {
+pub(crate) fn active_cover(dir: &Path, doc: &DocumentMut) -> Option<PathBuf> {
     let valid = |p: &Path| {
         image_ext(p).is_some() && p.symlink_metadata().is_ok_and(|m| m.is_file() && !link(&m))
     };
@@ -262,16 +352,22 @@ fn set(doc: &mut DocumentMut, key: &str, mut v: Value) {
 }
 
 pub fn write(dir: &Path, fields: &UpdateAssetInput, new: bool) -> Result<()> {
+    write_with_base(dir, fields, new, None)
+}
+
+pub fn write_with_base(
+    dir: &Path, fields: &UpdateAssetInput, new: bool, base: Option<DocumentMut>,
+) -> Result<()> {
     let marker = dir.join(MARKER);
     let mut doc = if new {
-        DocumentMut::new()
+        base.unwrap_or_default()
     } else {
         document(dir)?
     };
     if new {
-        doc["schema_version"] = value(1);
-        doc["is_adult"] = value(false);
-        doc["tags"] = value(Array::new());
+        if !doc.contains_key("schema_version") { doc["schema_version"] = value(1); }
+        if !doc.contains_key("is_adult") { doc["is_adult"] = value(false); }
+        if !doc.contains_key("tags") { doc["tags"] = value(Array::new()); }
     }
     let mut changed = new;
     for (key, input) in [
@@ -288,9 +384,14 @@ pub fn write(dir: &Path, fields: &UpdateAssetInput, new: bool) -> Result<()> {
         } else {
             ""
         };
-        if let Some(s) = input.as_deref().or(new.then_some(fallback)) {
+        if new && key == "version" && input.as_deref() == Some("")
+            && string(&doc, key).is_some_and(|v| !v.trim().is_empty())
+        {
+            continue;
+        }
+        if let Some(s) = input.as_deref().or((new && !doc.contains_key(key)).then_some(fallback)) {
             ensure!(key != "name" || !s.trim().is_empty(), "请输入资源名称");
-            if new || string(&doc, key).as_deref().unwrap_or_default() != s {
+            if string(&doc, key).as_deref() != Some(s) {
                 set(&mut doc, key, Value::from(s));
                 changed = true;
             }
@@ -335,12 +436,14 @@ pub fn write(dir: &Path, fields: &UpdateAssetInput, new: bool) -> Result<()> {
             set(&mut doc, "cover", Value::from(name));
             changed = true;
         }
-    } else if fields.clear_cover && old.is_some() {
+    } else if fields.clear_cover && (new || old.is_some()) {
         set(&mut doc, "cover", Value::from(""));
         changed = true;
     }
     if new {
-        doc["created_at"] = value(timestamp(SystemTime::now()));
+        if created(&doc).is_none() {
+            set(&mut doc, "created_at", Value::from(timestamp(SystemTime::now())));
+        }
         // A missing key keeps automatic detection enabled for future covers.
         if !doc.contains_key("cover") {
             if let Some(name) = old

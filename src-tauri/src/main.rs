@@ -158,6 +158,13 @@ fn open_url(url: String) -> Reply<()> {
 }
 
 #[tauri::command(async)]
+fn read_meta_info(paths: Vec<String>) -> Reply<Vec<Option<metadata::ImportedMeta>>> {
+    Ok(paths.iter().map(|path| {
+        metadata::read_direct_meta(std::path::Path::new(path)).map(|(_, meta)| meta)
+    }).collect())
+}
+
+#[tauri::command(async)]
 fn detect_version(
     state: Backend<'_>,
     sources: Vec<String>,
@@ -165,7 +172,7 @@ fn detect_version(
 ) -> Reply<String> {
     match existing {
         Some(rel) => run_store(state, |s| version::existing(&mut s.library()?, &rel)),
-        None => Ok(version::detect(&sources)),
+        None => Ok(version::detect_external(&sources)),
     }
 }
 
@@ -336,6 +343,7 @@ fn main() {
             import_booth,
             check_merge_conflicts,
             merge_into_asset,
+            read_meta_info,
             detect_version,
             #[cfg(feature = "booth-picker")]
             extensions::booth_clues::booth_clues,

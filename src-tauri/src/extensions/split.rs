@@ -49,7 +49,9 @@ fn visit_inner(
         }
         return Err("请先选择一个普通文件夹".into());
     }
-    if folder_id(root).is_some() {
+    if folder_id(root).is_some() || root.join(crate::metadata::MARKER)
+        .symlink_metadata().is_ok_and(|m| m.is_file() && !link(&m))
+    {
         items.push(root.to_owned());
         return Ok(());
     }
@@ -155,6 +157,19 @@ pub async fn split_booth_folder(
     })
     .await
     .map_err(|_| "无法列出子项")?
+}
+
+#[test]
+fn marked_directories_are_atomic() -> std::io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("Bundle");
+    fs::create_dir(&dir)?;
+    for name in ["_meta.toml", "one.zip", "two.zip"] {
+        fs::write(dir.join(name), "")?;
+    }
+    assert_eq!(split_dir(&dir, 1).unwrap(), [dir.clone()]);
+    assert_eq!(split_dir(tmp.path(), 3).unwrap(), [dir]);
+    Ok(())
 }
 
 #[test]

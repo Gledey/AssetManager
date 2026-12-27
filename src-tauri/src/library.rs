@@ -444,17 +444,73 @@ impl Library {
         let stage =
             tempfile::tempdir_in(&self.root).context("无法创建导入暂存目录，请检查写入权限")?;
         let dir = stage.path();
-        for source in input.sources {
-            let path = fs::canonicalize(&source).with_context(|| format!("导入失败：{source}"))?;
+        let mut docs = Vec::new();
+        let replace_cover = input.fields.cover_path.is_some() || input.fields.clear_cover;
+        for source in &input.sources {
+            let info = fs::symlink_metadata(source)?;
+            ensure!(!link(&info) && (info.is_file() || info.is_dir()), "请选择普通文件或目录");
+            let path = fs::canonicalize(source).with_context(|| format!("导入失败：{source}"))?;
             let leaf = path.file_name().context("不能导入盘符")?;
             ensure!(
                 !leaf.eq_ignore_ascii_case(MARKER) && !junk(&leaf.to_string_lossy()),
                 "不能将管理文件或系统文件导入为本体"
             );
+            if info.is_dir() {
+                ensure!(!dir.starts_with(&path), "不能将目录导入自身");
+                let direct = metadata::read_direct_meta(&path);
+                if input.sources.len() == 1 {
+                    for child in fs::read_dir(&path)? {
+                        let child = child?;
+                        let leaf = child.file_name();
+                        let name = leaf.to_str().context("文件名编码无效")?;
+                        let meta = child.path().symlink_metadata()?;
+                        ensure!(!link(&meta), "不能导入符号链接或目录联接");
+                        if name.eq_ignore_ascii_case(MARKER) {
+                            ensure!(meta.is_file(), "资源描述必须为普通文件");
+                            ensure!(!input.delete_sources || direct.is_some(),
+                                "原描述无法读取，请关闭删除来源后再导入");
+                            continue;
+                        }
+                        if junk(name) || (replace_cover && meta.is_file()
+                            && name.to_ascii_lowercase().starts_with("_cover.")) {
+                            continue;
+                        }
+                        copy_entry(&child.path(), &dir.join(&leaf))
+                            .with_context(|| format!("复制本体失败：{name}"))?;
+                    }
+                }
+                if let Some((doc, fields)) = direct {
+                    docs.push((input.version_source.as_ref() == Some(source),
+                        crate::booth::item_id(&fields.url).ok(), doc, path.clone()));
+                }
+                if input.sources.len() == 1 {
+                    continue;
+                }
+            }
             copy_entry(&path, &dir.join(leaf))
                 .with_context(|| format!("复制本体失败，请检查重名、文件占用或权限：{source}"))?;
         }
-        metadata::write(dir, &input.fields, true).context("无法写入资源信息或封面")?;
+        // Only combine records for the same product. A lone local record needs no ID.
+        if docs.len() > 1 {
+            docs.retain(|(_, id, _, _)| id.is_some());
+            if docs.windows(2).any(|pair| pair[0].1 != pair[1].1) {
+                docs.clear();
+            }
+        }
+        docs.sort_by_key(|(preferred, _, _, _)| !preferred);
+        if input.sources.len() > 1 && !replace_cover {
+            if let Some((_, _, doc, path)) = docs.first() {
+                if let Some(cover) = metadata::active_cover(path, doc) {
+                    let target = dir.join(cover.file_name().context("无效封面")?);
+                    if !target.try_exists()? {
+                        copy_entry(&cover, &target)?;
+                    }
+                }
+            }
+        }
+        let base = metadata::merge_base_docs(docs.into_iter().map(|(_, _, doc, _)| doc).collect());
+        metadata::write_with_base(dir, &input.fields, true, base)
+            .context("无法写入资源信息或封面")?;
         let placed = self.place_asset(dir, None, &input.category_rel_path, &name);
         #[cfg(windows)]
         if placed.is_err() && dir.exists() {

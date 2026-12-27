@@ -334,7 +334,12 @@ fn batch_rows(
             }
             absolute
         };
-        let version = crate::version::detect(&[absolute.to_string_lossy().into_owned()]);
+        let paths = [absolute.to_string_lossy().into_owned()];
+        let version = if library.is_some() {
+            crate::version::detect(&paths)
+        } else {
+            crate::version::detect_external(&paths)
+        };
         let clues = collect_while(vec![absolute], &|| budget.check().is_ok());
         budget.check()?;
         rows.push((clues, version));

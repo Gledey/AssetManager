@@ -85,6 +85,28 @@ pub fn detect(paths: &[String]) -> String {
     String::new()
 }
 
+pub fn detect_external(paths: &[String]) -> String {
+    use crate::index_store::{junk, link};
+    let [path] = paths else { return detect(paths) };
+    let dir = Path::new(path);
+    if !dir.is_absolute() || !dir.symlink_metadata().is_ok_and(|m| m.is_dir() && !link(&m)) {
+        return detect(paths);
+    }
+    let mut candidates = paths.to_vec();
+    if let Ok(entries) = dir.read_dir() {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if !name.eq_ignore_ascii_case(crate::metadata::MARKER) && !junk(&name.to_string_lossy())
+                && entry.path().symlink_metadata().is_ok_and(|m| !link(&m))
+            {
+                candidates.push(entry.path().to_string_lossy().into_owned());
+            }
+        }
+    }
+    candidates[1..].sort();
+    detect(&candidates)
+}
+
 pub fn existing(lib: &mut Library, rel: &str) -> Result<String> {
     let items = lib.unregistered_items(rel)?;
     let mut paths = vec![lib.root.join(rel).to_string_lossy().into_owned()];

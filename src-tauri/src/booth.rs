@@ -157,12 +157,16 @@ impl Pending {
                 } else {
                     ensure!(request.sources.contains(path), "版本源不在导入列表中");
                 }
-                version::detect(std::slice::from_ref(path))
+                if request.existing_rel_path.is_some() {
+                    version::detect(std::slice::from_ref(path))
+                } else {
+                    version::detect_external(std::slice::from_ref(path))
+                }
             }
             None if request.existing_rel_path.is_some() => {
                 version::existing(lib, request.existing_rel_path.as_deref().unwrap())?
             }
-            None => version::detect(&request.sources),
+            None => version::detect_external(&request.sources),
         };
         let fields = UpdateAssetInput {
             name: Some(preview.name),
@@ -172,7 +176,7 @@ impl Pending {
             is_adult: Some(preview.is_adult),
             version: Some(detected_version),
             tags: Some(preview.tags),
-            description: Some(String::new()),
+            description: None,
             ..Default::default()
         };
         self.create(
@@ -184,6 +188,7 @@ impl Pending {
                 existing_is_dir: request.existing_is_dir,
                 delete_sources: request.delete_sources,
                 sources: request.sources,
+                version_source: request.version_source,
                 fields,
             },
             image,
@@ -290,17 +295,28 @@ impl Pending {
     pub fn create(
         &self,
         lib: &mut Library,
+        input: CreateAssetInput,
+        image: ImageLoader,
+    ) -> Result<CreateResult> {
+        self.create_with_recycle(lib, input, image, recycle)
+    }
+
+    pub(crate) fn create_with_recycle(
+        &self,
+        lib: &mut Library,
         mut input: CreateAssetInput,
         image: ImageLoader,
+        mut recycle_source: impl FnMut(&Path) -> Result<()>,
     ) -> Result<CreateResult> {
         let mut temp = None;
         if input.fields.cover_path.is_none() && !input.fields.clear_cover {
             if let Some(id) = input.booth_item_id.take() {
                 let product = self.cached(&id)?;
-                let src = product.cover().context("Booth 商品缺少首图")?;
-                let file = image(src, &lib.root).context("Booth 封面下载失败")?;
-                input.fields.cover_path = Some(file.path().to_string_lossy().into_owned());
-                temp = Some(file);
+                if let Some(src) = product.cover() {
+                    let file = image(src, &lib.root).context("Booth 封面下载失败")?;
+                    input.fields.cover_path = Some(file.path().to_string_lossy().into_owned());
+                    temp = Some(file);
+                }
             }
         }
         let mut snapshots = Vec::new();
@@ -318,7 +334,7 @@ impl Pending {
         };
         drop(temp);
         // Only after the index commit. Never fall back to permanent deletion.
-        let source_delete_failures = recycle_sources(&snapshots, &mut recycle);
+        let source_delete_failures = recycle_sources(&snapshots, &mut recycle_source);
         Ok(CreateResult {
             rel_path,
             source_delete_failures,

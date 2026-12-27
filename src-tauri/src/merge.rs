@@ -194,6 +194,9 @@ fn available(name: &str, is_dir: bool, reserved: &mut HashSet<String>) -> String
 struct Plan {
     dir: PathBuf,
     sources: Vec<(Source, String)>,
+    inputs: Vec<String>,
+    unpacked_parent: Option<Source>,
+    preserve_marker: bool,
     conflicts: Vec<MergeConflict>,
 }
 
@@ -231,7 +234,36 @@ impl Library {
         let mut reserved: HashSet<_> = occupied.keys().cloned().collect();
         let mut sources = Vec::new();
         let mut unique = HashSet::new();
-        for input in inputs {
+        let mut unpacked_parent = None;
+        let mut preserve_marker = false;
+        let mut inputs = inputs.to_vec();
+        if !in_library && inputs.len() == 1 {
+            let parent = Source::external(self, &inputs[0])?;
+            if parent.is_dir {
+                ensure!(parent.path.file_name().is_some(), "不能导入盘符");
+                inputs.clear();
+                for entry in fs::read_dir(&parent.path)? {
+                    let entry = entry?;
+                    let leaf = entry.file_name();
+                    let name = leaf.to_str().context("文件名编码无效")?;
+                    let key = name.to_lowercase();
+                    let info = entry.path().symlink_metadata()?;
+                    ensure!(!link(&info), "不能合并符号链接或目录联接");
+                    preserve_marker |= key == MARKER;
+                    if key == MARKER || key.starts_with("_cover.") || cover.as_ref() == Some(&key) {
+                        ensure!(info.is_file(), "目录名称与管理文件冲突：{name}");
+                        continue;
+                    }
+                    if !junk(name) {
+                        inputs.push(crate::index_store::display(&entry.path()));
+                    }
+                }
+                ensure!(!inputs.is_empty(), "文件夹内没有可合并的文件");
+                inputs.sort();
+                unpacked_parent = Some(parent);
+            }
+        }
+        for input in &inputs {
             let source = if in_library {
                 let source = Source::pending(self, input)?;
                 let target = dir.canonicalize()?;
@@ -243,6 +275,15 @@ impl Library {
             } else {
                 Source::external(self, input)?
             };
+            // Inspect only original external directories, never unpacked grandchildren.
+            if !in_library && unpacked_parent.is_none() && source.is_dir {
+                let marker = source.path.join(MARKER);
+                match marker.symlink_metadata() {
+                    Ok(info) => preserve_marker |= info.is_file() && !link(&info),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
             ensure!(unique.insert(source.path.clone()), "来源重复：{input}");
             let name = source
                 .path
@@ -263,7 +304,7 @@ impl Library {
             sources.push((source, name));
         }
         let mut conflicts = Vec::new();
-        for ((source, name), input) in sources.iter().zip(inputs) {
+        for ((source, name), input) in sources.iter().zip(&inputs) {
             let key = name.to_lowercase();
             if let Some((existing, is_dir, stamp)) = occupied.get(&key) {
                 conflicts.push(MergeConflict {
@@ -282,6 +323,9 @@ impl Library {
         Ok(Plan {
             dir,
             sources,
+            inputs,
+            unpacked_parent,
+            preserve_marker,
             conflicts,
         })
     }
@@ -378,7 +422,7 @@ impl Library {
             rel_path: rel.clone(),
             ..Default::default()
         };
-        for (i, ((source, name), input)) in plan.sources.iter().zip(&request.sources).enumerate() {
+        for (i, ((source, name), input)) in plan.sources.iter().zip(&plan.inputs).enumerate() {
             let action = request.resolutions.get(input).copied();
             let dest = match action {
                 Some(Skip) => {
@@ -414,7 +458,7 @@ impl Library {
         let mut versions = HashMap::new();
         if moving {
             for (i, _, _, _) in &writes {
-                let path = &request.sources[*i];
+                let path = &plan.inputs[*i];
                 if request.version_source.as_ref().is_none_or(|s| s == path) {
                     versions.insert(*i, version::existing(self, path)?);
                 }
@@ -423,7 +467,7 @@ impl Library {
         let mut landed: HashMap<String, (usize, String)> = HashMap::new();
         for (i, staged, dest, action) in writes {
             let target = plan.dir.join(dest);
-            let input = &request.sources[i];
+            let input = &plan.inputs[i];
             let key = dest.to_lowercase();
             let mut publish = || -> Result<()> {
                 ensure!(self.asset(rel)? == plan.dir, "资源目录已变化");
@@ -475,12 +519,19 @@ impl Library {
         // An earlier input replaced by a later one is not a surviving version or a deletion candidate.
         let mut kept: Vec<_> = landed.into_values().map(|(i, _)| i).collect();
         kept.sort_unstable();
-        let candidates: Vec<_> = kept
+        let mut candidates: Vec<_> = kept
             .iter()
-            .map(|&i| &request.sources[i])
+            .map(|&i| &plan.inputs[i])
             .filter(|s| request.version_source.as_ref().is_none_or(|v| v == *s))
             .cloned()
             .collect();
+        if plan.unpacked_parent.is_some() && !kept.is_empty()
+            && request.version_source.as_ref().is_none_or(|s| s == &request.sources[0])
+        {
+            candidates.clear();
+            candidates.push(request.sources[0].clone());
+            candidates.extend(kept.iter().map(|&i| plan.inputs[i].clone()));
+        }
         let detected = if moving {
             kept.iter()
                 .filter_map(|i| versions.get(i))
@@ -490,7 +541,7 @@ impl Library {
         } else {
             version::detect(&candidates)
         };
-        if !detected.is_empty() {
+        if !plan.preserve_marker && !detected.is_empty() {
             metadata::write(
                 &self.asset(rel)?,
                 &UpdateAssetInput {
@@ -502,8 +553,18 @@ impl Library {
             .context("文件已合并，版本保存失败，请刷新")?;
         }
         if request.delete_sources {
-            result.source_delete_failures =
-                recycle_sources(kept.iter().map(|&i| &plan.sources[i].0), &mut trash);
+            if let Some(parent) = &plan.unpacked_parent {
+                if result.skipped.is_empty() && kept.len() == plan.sources.len() {
+                    if plan.sources.iter().all(|(source, _)| source.snapshot().is_ok()) {
+                        result.source_delete_failures = recycle_sources([parent], &mut trash);
+                    } else {
+                        result.source_delete_failures.push("来源内容已变化，保留整个文件夹".into());
+                    }
+                }
+            } else {
+                result.source_delete_failures =
+                    recycle_sources(kept.iter().map(|&i| &plan.sources[i].0), &mut trash);
+            }
         }
         Ok(result)
     }

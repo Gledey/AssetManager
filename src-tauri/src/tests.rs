@@ -156,6 +156,178 @@ fn preview_cache_virtual_import_and_manual_cover() -> Result<()> {
 }
 
 #[test]
+fn direct_meta_is_bounded_and_never_descends() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("asset");
+    fs::create_dir(&dir)?;
+    let marker = dir.join(metadata::MARKER);
+    fs::write(&marker, "\u{feff}alias = '中文备注'\ndescription = '我的简介'")?;
+    let (_, info) = metadata::read_direct_meta(&dir).unwrap();
+    assert_eq!(info.alias, "中文备注");
+    assert_eq!(info.description, "我的简介");
+    assert!(metadata::read_direct_meta(tmp.path()).is_none());
+    assert!(metadata::read_direct_meta(&marker).is_none());
+    fs::write(&marker, "[invalid")?;
+    assert!(metadata::read_direct_meta(&dir).is_none());
+    fs::write(&marker, vec![b' '; 256 * 1024 + 1])?;
+    assert!(metadata::read_direct_meta(&dir).is_none());
+    Ok(())
+}
+
+#[test]
+fn unpack_external_directory_and_recycle_only_after_publish() -> Result<()> {
+    let (tmp, store) = fixture()?;
+    let mut lib = store.library()?;
+    let folder = tmp.path().join("Pack_v3");
+    fs::create_dir_all(folder.join("nested"))?;
+    fs::write(folder.join("nested/v9.zip"), "nested")?;
+    let path = folder.to_string_lossy().into_owned();
+    assert_eq!(version::detect_external(std::slice::from_ref(&path)), "3");
+    let input = |name: &str, sources| CreateAssetInput {
+        sources,
+        fields: UpdateAssetInput { name: Some(name.into()), ..Default::default() },
+        ..Default::default()
+    };
+    let file = tmp.path().join("single.zip");
+    fs::write(&file, "data")?;
+    let single = file.to_string_lossy().into_owned();
+    let rel = lib.create_asset(input("Single", vec![single.clone()]))?;
+    assert!(lib.root.join(rel).join("single.zip").is_file());
+    let rel = lib.create_asset(input("Mixed", vec![single, path.clone()]))?;
+    assert!(lib.root.join(&rel).join("Pack_v3/nested/v9.zip").is_file());
+    assert!(lib.root.join(rel).join("single.zip").is_file());
+    let mut request = input("Unpacked", vec![path]);
+    request.delete_sources = true;
+    let target = lib.root.join("Unpacked");
+    let result = Pending::default().create_with_recycle(
+        &mut lib, request, |_, _| unreachable!(), |source| {
+            assert_eq!(source, folder.canonicalize()?);
+            assert!(target.join("nested/v9.zip").is_file());
+            assert!(!target.join("Pack_v3").exists());
+            fs::rename(source, tmp.path().join("recycled"))?;
+            Ok(())
+        },
+    )?;
+    assert!(result.source_delete_failures.is_empty());
+    assert!(!folder.exists());
+    Ok(())
+}
+
+#[test]
+fn unpack_booth_refreshes_remote_fields_but_inherits_personal_data() -> Result<()> {
+    let (tmp, store) = fixture()?;
+    let mut lib = store.library()?;
+    let folder = tmp.path().join("source");
+    fs::create_dir(&folder)?;
+    let source = folder.to_string_lossy().into_owned();
+    fs::write(folder.join("file_v2.3.zip"), "body")?;
+    assert_eq!(version::detect_external(std::slice::from_ref(&source)), "2.3");
+    fs::rename(folder.join("file_v2.3.zip"), folder.join("file.zip"))?;
+    fs::write(folder.join("_cover.jpg"), "old")?;
+    fs::write(folder.join("desktop.ini"), "old ini")?;
+    fs::write(folder.join("_meta.toml"), r#"name = "Old" # keep this
+url = "https://booth.pm/items/42"
+author = "Old"
+version = "7.1"
+cover = "_cover.jpg"
+alias = "我的备注"
+description = "个人说明"
+created_at = "2021-01-01T00:00:00Z"
+custom = 27
+[[extra_urls]]
+url = "https://example.org"
+"#)?;
+    let cache = Pending::default();
+    cache.get_or_fetch("42", false, |_| Ok(serde_json::from_value(serde_json::json!({
+        "name":"New", "shop":{"name":"Shop"}, "url":"https://booth.pm/items/42",
+        "images":[{"original":"https://example.org/cover.png"}], "tags":["tag"]
+    }))?))?;
+    let result = cache.import(&mut lib, Import {
+        item_id: "42".into(), category: String::new(), sources: vec![source],
+        existing_rel_path: None, existing_is_dir: None, version_source: None, delete_sources: false,
+    }, |_, root| booth::save_image(&b"\x89PNG\r\n\x1a\nfresh"[..], root))?;
+    let dir = lib.root.join(&result.rel_path);
+    assert!(dir.join("file.zip").is_file() && !dir.join("source").exists());
+    assert!(!dir.join("_cover.jpg").exists());
+    assert!(fs::read(dir.join("_cover.png"))?.ends_with(b"fresh"));
+    assert_ne!(fs::read_to_string(dir.join("desktop.ini")).ok().as_deref(), Some("old ini"));
+    let text = fs::read_to_string(dir.join("_meta.toml"))?;
+    assert!(text.contains("# keep this"));
+    let doc: toml_edit::DocumentMut = text.parse()?;
+    assert_eq!(doc["custom"].as_integer(), Some(27));
+    assert_eq!(doc["cover"].as_str(), Some("_cover.png"));
+    let detail = lib.get_asset_detail(&result.rel_path)?;
+    assert_eq!(detail.extra_urls.len(), 1);
+    let a = detail.asset;
+    assert_eq!(a.name, "New");
+    assert_eq!(a.author, "Shop");
+    assert_eq!(a.tags, ["tag"]);
+    assert_eq!(a.version, "7.1");
+    assert_eq!(a.alias, "我的备注");
+    assert_eq!(a.description, "个人说明");
+    assert_eq!(a.created_at, "2021-01-01T00:00:00Z");
+    Ok(())
+}
+
+#[test]
+fn fallback_cover_does_not_overwrite_a_loose_source() -> Result<()> {
+    let (tmp, store) = fixture()?;
+    let mut lib = store.library()?;
+    let folder = tmp.path().join("Pack");
+    fs::create_dir(&folder)?;
+    fs::write(folder.join("_meta.toml"), "cover = 'photo.png'")?;
+    fs::write(folder.join("photo.png"), "fallback")?;
+    let loose = tmp.path().join("photo.png");
+    fs::write(&loose, "explicit")?;
+    let rel = lib.create_asset(CreateAssetInput {
+        sources: vec![index_store::display(&folder), index_store::display(&loose)],
+        fields: UpdateAssetInput { name: Some("Mixed".into()), ..Default::default() },
+        ..Default::default()
+    })?;
+    let dir = lib.root.join(rel);
+    assert_eq!(fs::read_to_string(dir.join("photo.png"))?, "explicit");
+    assert_eq!(fs::read_to_string(dir.join("Pack/photo.png"))?, "fallback");
+    Ok(())
+}
+
+#[test]
+fn same_product_records_prefer_version_source_and_fill_only_gaps() -> Result<()> {
+    let (tmp, store) = fixture()?;
+    let mut lib = store.library()?;
+    let mut sources = Vec::new();
+    for (name, id) in [("A", 42), ("B", 42), ("C", 77)] {
+        let folder = tmp.path().join(name);
+        fs::create_dir(&folder)?;
+        let extra = if name == "B" {
+            "created_at = '2022-01-01T00:00:00Z'\ndescription = ''"
+        } else {
+            "created_at = '2020-01-01T00:00:00Z'\ndescription = 'details'"
+        };
+        fs::write(folder.join("_meta.toml"), format!(
+            "url = 'https://booth.pm/items/{id}'\nalias = '{name}'\n{extra}\n[[extra_urls]]\nurl='same'\n[[extra_urls]]\nurl='{name}'"
+        ))?;
+        sources.push(folder.to_string_lossy().into_owned());
+    }
+    for (count, name) in [(2, "Pair"), (3, "Mixed")] {
+        let rel = lib.create_asset(CreateAssetInput {
+            version_source: Some(sources[1].clone()), sources: sources[..count].to_vec(),
+            fields: UpdateAssetInput { name: Some(name.into()), ..Default::default() },
+            ..Default::default()
+        })?;
+        let detail = lib.get_asset_detail(&rel)?;
+        if count == 2 {
+            assert_eq!(detail.asset.alias, "B");
+            assert_eq!(detail.asset.description, "details");
+            assert_eq!(detail.asset.created_at, "2020-01-01T00:00:00Z");
+            assert_eq!(detail.extra_urls.len(), 3);
+        } else {
+            assert!(detail.asset.alias.is_empty() && detail.extra_urls.is_empty());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn legacy_fields_and_move_preserve_metadata() -> Result<()> {
     let (_tmp, store) = fixture()?;
     let mut lib = store.library()?;
@@ -887,6 +1059,8 @@ key = 42
             &[]
         )
         .is_err());
+        fs::write(tmp.path().join("real/_meta.toml"), "alias='linked'")?;
+        assert!(metadata::read_direct_meta(&tmp.path().join("junction")).is_none());
         let junction = lib.root.join("alias");
         assert!(std::process::Command::new("cmd.exe")
             .args(["/D", "/C", "mklink", "/J"])
@@ -901,6 +1075,89 @@ key = 42
         let request = plan(&mut lib, vec![source], &[Overwrite])?;
         assert!(lib.merge_into_asset(request, never).is_err());
         assert!(dir.join("real").is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn unpack_merge_resolves_children_and_keeps_parent_on_skip() -> Result<()> {
+        let (tmp, mut lib, dir) = setup()?;
+        let folder = tmp.path().join("Pack");
+        let marker = dir.join("_meta.toml");
+        let original = fs::read_to_string(&marker)?.replace("备注", "").replace("简介", "");
+        fs::write(&marker, &original)?;
+        for name in ["a.zip", "b.zip", "c_v9.zip"] {
+            file(&tmp, &format!("Pack/{name}"))?;
+            fs::write(dir.join(name), "old")?;
+        }
+        fs::write(folder.join("_meta.toml"), "alias='other'\ndescription='other'")?;
+        fs::write(folder.join("_cover.png"), "other")?;
+        fs::write(folder.join("photo.png"), "other")?;
+        let mut req = plan(&mut lib, vec![folder.to_string_lossy().into_owned()],
+            &[Overwrite, Rename, Skip])?;
+        assert_eq!(req.conflicts.len(), 3);
+        assert_eq!(Path::new(&req.conflicts[0].source).file_name().unwrap(), "a.zip");
+        req.delete_sources = true;
+        let result = lib.merge_into_asset(req, |p| {
+            assert_eq!(p, dir.join("a.zip"));
+            fs::rename(p, tmp.path().join("old"))?;
+            Ok(())
+        })?;
+        assert_eq!(result.skipped.len(), 1);
+        assert!(folder.join("c_v9.zip").is_file());
+        assert_eq!(fs::read_to_string(dir.join("a.zip"))?, "Pack/a.zip");
+        assert!(dir.join("b (1).zip").is_file());
+        assert_eq!(fs::read_to_string(dir.join("c_v9.zip"))?, "old");
+        assert_eq!(fs::read_to_string(marker)?, original);
+        assert_eq!(fs::read_to_string(dir.join("photo.png"))?, "image");
+        assert!(!dir.join("_cover.png").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn marked_external_merge_preserves_target_bytes_even_with_new_version() -> Result<()> {
+        for mixed in [false, true] {
+            let (tmp, mut lib, dir) = setup()?;
+            let marker = fs::read(dir.join("_meta.toml"))?;
+            let cover = fs::read(dir.join("photo.png"))?;
+            let folder = tmp.path().join("Pack_v9.0");
+            fs::create_dir(&folder)?;
+            fs::write(folder.join("_meta.toml"), "version = '9.0'")?;
+            fs::write(folder.join("_cover.jpg"), "source cover")?;
+            fs::write(folder.join("model_v9.0.zip"), "new")?;
+            let mut sources = vec![folder.to_string_lossy().into_owned()];
+            if mixed {
+                sources.push(file(&tmp, "extra_v8.zip")?);
+            }
+            let request = plan(&mut lib, sources, &[])?;
+            lib.merge_into_asset(request, never)?;
+            let body = if mixed { "Pack_v9.0/model_v9.0.zip" } else { "model_v9.0.zip" };
+            assert_eq!(fs::read_to_string(dir.join(body))?, "new");
+            assert_eq!(fs::read(dir.join("_meta.toml"))?, marker);
+            assert_eq!(fs::read(dir.join("photo.png"))?, cover);
+            assert!(!dir.join("_cover.jpg").exists());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unpack_merge_recycles_whole_folder_and_detects_version() -> Result<()> {
+        let (tmp, mut lib, dir) = setup()?;
+        let folder = tmp.path().join("Pack_v4");
+        let source = folder.to_string_lossy().into_owned();
+        fs::create_dir(&folder)?;
+        assert!(plan(&mut lib, vec![source.clone()], &[]).is_err());
+        file(&tmp, "Pack_v4/model.zip")?;
+        let mut req = plan(&mut lib, vec![source.clone()], &[])?;
+        req.version_source = Some(source);
+        req.delete_sources = true;
+        let result = lib.merge_into_asset(req, |path| {
+            assert_eq!(path, folder.canonicalize()?);
+            fs::rename(path, tmp.path().join("recycled"))?;
+            Ok(())
+        })?;
+        assert!(result.source_delete_failures.is_empty() && !folder.exists());
+        assert!(dir.join("model.zip").is_file());
+        assert_eq!(lib.get_asset_detail("Dress")?.asset.version, "4");
         Ok(())
     }
 
