@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import rows from "./fixtures/booth.json" with { type: "json" };
-import { coreName, normalize, rank, prepareMatcher } from "../src/boothMatch.ts";
+import { coreName, normalize, rank, prepareMatcher } from "../src/extensions/booth-picker/boothMatch.ts";
 
 test("phonetics, translated terms and numeric hints only assist review", () => {
   const match = prepareMatcher(["ミズキ", "サンタドレス", "きょうか", "Shining Jewel"].map((title, i) =>

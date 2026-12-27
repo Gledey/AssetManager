@@ -42,7 +42,7 @@ pub struct Index {
     pub ignored: BTreeSet<String>,
 }
 
-pub struct Store(pub PathBuf);
+pub struct Store(PathBuf);
 
 pub struct Library {
     pub root: PathBuf,
@@ -67,6 +67,54 @@ fn writable(path: &Path) -> Result<()> {
 }
 
 impl Store {
+    #[cfg(test)]
+    pub(crate) fn new(dir: PathBuf) -> Self {
+        Self(dir)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn root_dir(&self) -> &Path {
+        &self.0
+    }
+
+    #[allow(dead_code)] // Optional host API, also tested without extensions.
+    pub fn library_for(&self, expected_root: &str) -> Result<Library> {
+        let lib = self.library()?;
+        ensure!(
+            lib.index.library_root == expected_root,
+            "资源库已切换，请刷新"
+        );
+        Ok(lib)
+    }
+
+    #[allow(dead_code)]
+    pub fn extension_data_dir(&self, id: &str) -> Result<PathBuf> {
+        ensure!(
+            (1..=64).contains(&id.len())
+                && !id.starts_with('-')
+                && id.bytes().all(|b| b.is_ascii_lowercase()
+                    || b.is_ascii_digit()
+                    || matches!(b, b'-' | b'_'))
+                && clean(id)? == id,
+            "无效的扩展 ID"
+        );
+        let base = data_child(&self.0, "extensions")?;
+        data_child(&base, id)
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn scoped_data_dir(&self, name: &str) -> Result<PathBuf> {
+        ensure!(
+            component(name)
+                && clean(name)? == name
+                && !["config.toml", "tree_index.json", "extensions"]
+                    .iter()
+                    .any(|reserved| name.eq_ignore_ascii_case(reserved)),
+            "无效或保留的数据目录名"
+        );
+        data_child(&self.0, name)
+    }
+
     pub fn resolve() -> Result<Self> {
         if cfg!(debug_assertions) {
             let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -157,6 +205,17 @@ impl Store {
             initial: true,
         })
     }
+}
+
+// Check existing components without creating directories on read.
+fn data_child(parent: &Path, name: &str) -> Result<PathBuf> {
+    let path = parent.join(name);
+    match path.symlink_metadata() {
+        Ok(info) => ensure!(info.is_dir() && !link(&info), "数据目录必须是普通目录"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    Ok(path)
 }
 
 pub fn display(path: &Path) -> String {

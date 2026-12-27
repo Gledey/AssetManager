@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { rank } from "../src/boothMatch.ts";
+import { rank } from "../src/extensions/booth-picker/boothMatch.ts";
 
 test("independent folder clues keep ambiguity, missing names and explicit IDs separate", () => {
   const products = ["11", "22"].map(id => ({ id, title: "Snow Dress", aliases: [], shop: "" }));

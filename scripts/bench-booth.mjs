@@ -1,7 +1,7 @@
-import { rank } from "../src/boothMatch.ts";
+import { rank } from "../src/extensions/booth-picker/boothMatch.ts";
 import { gzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
-import { validateProducts } from "../src/boothCatalog.ts";
+import { validateProducts } from "../src/extensions/booth-catalog/boothCatalog.ts";
 
 const [, , file, cases] = process.argv;
 const rows = file ? JSON.parse(readFileSync(file, "utf8")) :

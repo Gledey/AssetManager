@@ -20,12 +20,12 @@ const ORDER: [&str; 12] = [
     "schema_version",
 ];
 
-fn fixture() -> Result<(TempDir, Store)> {
+pub(crate) fn fixture() -> Result<(TempDir, Store)> {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path().join("资源库");
     fs::create_dir(&root)?;
-    let store = Store(tmp.path().join("data"));
-    fs::create_dir(&store.0)?;
+    let store = Store::new(tmp.path().join("data"));
+    fs::create_dir(store.root_dir())?;
     store.set_root(root.to_str().unwrap())?;
     Ok((tmp, store))
 }
@@ -73,7 +73,7 @@ fn booth_links_categories_and_local_versions() -> Result<()> {
 fn preview_cache_virtual_import_and_manual_cover() -> Result<()> {
     let (_tmp, store) = fixture()?;
     let mut lib = store.library()?;
-    lib.scan()?;
+    lib.scan_with(())?;
     let cache = Pending::default();
     let product = cache.get_or_fetch("42", false, |_| {
         Ok(serde_json::from_value(serde_json::json!({
@@ -110,7 +110,7 @@ fn preview_cache_virtual_import_and_manual_cover() -> Result<()> {
         sources: sources.to_vec(),
         version_source: Some(sources[1].clone()),
     };
-    let index = store.0.join("tree_index.json");
+    let index = store.root_dir().join("tree_index.json");
     let before = fs::read(&index)?;
     #[cfg(windows)]
     {
@@ -176,7 +176,7 @@ fn legacy_fields_and_move_preserve_metadata() -> Result<()> {
     let file = dir.join("_meta.toml");
     fs::write(&file,format!("# 手写\naliases = ['旧']\nschema_version = 1\ndescription = ''\ntags = []\ncover = 'cover.png'\nname = '旧资源'\nurl = ''\ncreated_at = '{created}'\nupdated_at = '{created}'\n\n{extra}"))?;
     fs::write(dir.join("cover.png"), b"image")?;
-    let a = lib.scan()?.assets.pop().unwrap();
+    let a = lib.scan_with(())?.assets.pop().unwrap();
     assert!(
         a.author.is_empty() && a.version.is_empty() && a.published_at.is_empty() && !a.is_adult
     );
@@ -241,7 +241,7 @@ fn legacy_fields_and_move_preserve_metadata() -> Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        let index = store.0.join("tree_index.json");
+        let index = store.root_dir().join("tree_index.json");
         let before = fs::read(&index)?;
         let _lock = fs::OpenOptions::new()
             .read(true)
@@ -291,7 +291,7 @@ fn scan_stops_at_assets_and_keeps_decisions() -> Result<()> {
     fs::write(dir.join("内容/_meta.toml"), "invalid TOML")?;
     fs::write(dir.join("Thumbs.db"), "")?;
     fs::write(lib.root.join("分类/散件_v2.zip"), b"body")?;
-    let first = lib.scan()?;
+    let first = lib.scan_with(())?;
     assert!(
         first.untracked_dirs.len() == 1
             && !first.untracked_dirs[0].is_dir
@@ -301,12 +301,12 @@ fn scan_stops_at_assets_and_keeps_decisions() -> Result<()> {
     fs::remove_file(dir.join("_meta.toml"))?;
     fs::create_dir(lib.root.join("忽略"))?;
     fs::create_dir(lib.root.join("新分类"))?;
-    let diff = lib.scan()?;
+    let diff = lib.scan_with(())?;
     assert_eq!(diff.untracked_dirs.len(), 3);
     lib.ignore_dirs(&["忽略".into(), "分类/散件_v2.zip".into()])?;
-    assert_eq!(lib.scan()?.ignored_count, 2);
+    assert_eq!(lib.scan_with(())?.ignored_count, 2);
     lib.clear_ignored()?;
-    assert_eq!(lib.scan()?.untracked_dirs.len(), 3);
+    assert_eq!(lib.scan_with(())?.untracked_dirs.len(), 3);
     let input = |name: &str| CreateAssetInput {
         category_rel_path: "分类".into(),
         fields: UpdateAssetInput {
@@ -318,7 +318,7 @@ fn scan_stops_at_assets_and_keeps_decisions() -> Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        let index = store.0.join("tree_index.json");
+        let index = store.root_dir().join("tree_index.json");
         let before = fs::read(&index)?;
         let _lock = fs::OpenOptions::new()
             .read(true)
@@ -345,359 +345,275 @@ fn scan_stops_at_assets_and_keeps_decisions() -> Result<()> {
     assert!(saved.tree.categories["分类"].assets.contains("Coat"));
     assert!(saved.ignored.contains("分类/Coat/临时"));
     lib.confirm_as_category("新分类")?;
-    let next = store.library()?.scan()?;
+    let next = store.library()?.scan_with(())?;
     assert!(next.untracked_dirs.is_empty() && next.tree.categories.contains_key("新分类"));
     assert_eq!(next.missing_toml_dirs, ["分类/外套"]);
     Ok(())
 }
 
 #[test]
-fn product_scan_keeps_legacy_records_and_explicit_categories() -> Result<()> {
+fn core_roundtrip_preserves_explicit_and_legacy_numbered_categories() -> Result<()> {
     let (_tmp, store) = fixture()?;
     let mut lib = store.library()?;
-    let dir = lib.root.join("1234567 coat");
-    fs::create_dir_all(dir.join("Textures"))?;
-    fs::write(dir.join("Textures/1.png"), "data")?;
-    let old = lib
-        .index
-        .tree
-        .categories
-        .entry("1234567 coat".into())
-        .or_default();
-    old.categories.entry("Textures".into()).or_default();
-    lib.initial = false;
-    assert!(lib.scan()?.tree.categories.contains_key("1234567 coat"));
-    let preview = lib.scan_with_regroup(true)?;
-    assert_eq!(preview.untracked_dirs.len(), 1);
-    assert_eq!(
-        preview.untracked_dirs[0].folder_id.as_deref(),
-        Some("1234567")
-    );
-    assert!(preview.tree.categories.is_empty());
-    assert!(!dir.join("_meta.toml").exists());
-    for version in ["v1", "v2"] {
-        fs::create_dir(dir.join(version))?;
-        fs::write(
-            dir.join(version).join("_meta.toml"),
-            "url = 'https://booth.pm/ja/items/1234567'",
-        )?;
+    let explicit = "1234567 category";
+    let legacy = "2345678 old";
+    for dir in [explicit, legacy, "single"] {
+        fs::create_dir(lib.root.join(dir))?;
+        fs::write(lib.root.join(dir).join("one.zip"), "data")?;
     }
-    let existing = lib.scan()?;
-    assert_eq!(existing.assets.len(), 2);
-    assert_eq!(existing.product_roots.len(), 2);
-    assert!(existing.untracked_dirs.is_empty());
-    fs::create_dir(lib.root.join("7654321 category"))?;
-    lib.confirm_as_category("7654321 category")?;
-    assert!(store
-        .library()?
-        .scan()?
-        .tree
-        .categories
-        .contains_key("7654321 category"));
-    Ok(())
-}
-
-fn test_adoption(
-    lib: &mut Library,
-    root: &str,
-    rows: Vec<adoption::Row>,
-    load: impl FnMut(&str) -> Result<booth::Product>,
-    image: impl FnMut(&str, &std::path::Path) -> Result<tempfile::NamedTempFile>,
-    mut progress: impl FnMut(usize, usize, &str) -> Result<()>,
-) -> Result<Vec<String>> {
-    let scan = lib.scan()?;
-    Ok(adoption::apply(
-        lib,
-        root,
-        rows,
-        load,
-        image,
-        |i, n, id| progress(i, n, id).is_ok(),
-        |lib, row, fields| adoption::write_row(lib, root, row, fields),
-        scan,
-    )?
-    .failures)
-}
-
-#[test]
-fn adopt_in_place_rechecks_and_never_overwrites() -> Result<()> {
-    let apply = |lib: &mut Library, root: &str, rows| {
-        test_adoption(
-            lib,
-            root,
-            rows,
-            |_| Ok(serde_json::from_str(r#"{"name":"coat"}"#)?),
-            |_, _| panic!("no image"),
-            |_, _, _| Ok(()),
-        )
-    };
-    let (_tmp, store) = fixture()?;
-    let mut lib = store.library()?;
-    let dir = lib.root.join("1234567 V1");
-    fs::create_dir_all(dir.join("Assets"))?;
-    fs::write(dir.join("Assets/data"), b"original")?;
-    fs::create_dir(lib.root.join("1234567 V2"))?;
-    fs::create_dir(lib.root.join("2222222 stale"))?;
-    let root = lib.scan()?.library_root;
-    let row = |path: &str, id: &str| adoption::Row {
-        path: path.into(),
-        id: id.into(),
-    };
-    assert!(apply(&mut lib, "other", vec![row("1234567 V1", "1234567")]).is_err());
-    fs::write(
-        lib.root.join("2222222 stale/_meta.toml"),
-        "name = 'existing'",
-    )?;
-    let failures = apply(
-        &mut lib,
-        &root,
-        vec![
-            row("../outside", "1"),
-            row("2222222 stale", "2222222"),
-            row("1234567 V2", "9999999"),
-            row("1234567 V1", "1234567"),
-            row("1234567 V1", "1234567"),
-        ],
-    )?;
-    assert_eq!(failures.len(), 4);
-    assert_eq!(fs::read(dir.join("Assets/data"))?, b"original");
-    assert_eq!(
-        fs::read_to_string(lib.root.join("2222222 stale/_meta.toml"))?,
-        "name = 'existing'"
-    );
-    let original = fs::read(dir.join("_meta.toml"))?;
-    fs::create_dir_all(lib.root.join("new/shop/3333333 coat/Textures"))?;
-    assert!(lib
-        .scan()?
+    // Neither first scan nor a later refresh may fold single packages in Core.
+    let first = lib.scan_with(())?;
+    assert_eq!(first.tree.categories.len(), 3);
+    let index = store.root_dir().join("tree_index.json");
+    let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&index)?)?;
+    saved["tree"]["categories"][explicit]["explicit"] = true.into();
+    assert!(saved["tree"]["categories"][legacy]
+        .get("explicit")
+        .is_none());
+    fs::write(&index, serde_json::to_vec(&saved)?)?;
+    fs::create_dir_all(lib.root.join("untracked/3456789 nested"))?;
+    fs::create_dir(lib.root.join("4567890 new"))?;
+    let mut current = store.library()?;
+    let scan = current.scan_with(())?;
+    assert!(scan.untracked_dirs.iter().all(|d| d.folder_id.is_none()));
+    assert!(scan
         .untracked_dirs
         .iter()
-        .any(|d| d.rel_path == "new/shop/3333333 coat"));
+        .any(|d| d.rel_path == "untracked"));
+    assert!(scan
+        .untracked_dirs
+        .iter()
+        .any(|d| d.rel_path == "4567890 new"));
     assert_eq!(
-        apply(
-            &mut lib,
-            &root,
-            vec![row("1234567 V1", "1234567"), row("1234567 V2", "1234567")]
-        )?
-        .len(),
-        1
+        serde_json::from_slice::<serde_json::Value>(&fs::read(index)?)?,
+        saved
     );
-    assert_eq!(original, fs::read(dir.join("_meta.toml"))?);
-    assert_eq!(store.library()?.scan()?.assets.len(), 3);
     Ok(())
 }
 
 #[test]
-fn adoption_shares_details_and_image_and_preserves_local_cover() -> Result<()> {
-    let (_tmp, store) = fixture()?;
-    let mut lib = store.library()?;
-    let root = lib.scan()?.library_root;
-    let mut rows = vec![];
-    for v in 1..=3 {
-        let path = format!("1234567 coat v{v}.0");
-        let dir = lib.root.join(&path);
-        fs::create_dir(&dir)?;
-        if v == 3 {
-            fs::write(dir.join("cover.png"), b"mine")?;
-        }
-        rows.push(adoption::Row {
-            path,
-            id: "1234567".into(),
-        });
-    }
-    let mut calls = (0, 0);
-    let failures = test_adoption(
-        &mut lib,
-        &root,
-        rows,
-        |id| {
-            assert_eq!(id, "1234567");
-            calls.0 += 1;
-            Ok(serde_json::from_str(
-                r#"{"name":"Coat","shop":{"name":"Shop"},"url":"https://shop.booth.pm/items/1234567","tags":["New",{"name":" New "},"VRChat"],"is_adult":true,"published_at":"2025-01-01","images":[{"original":"https://example.com/1.png"}]}"#,
-            )?)
-        },
-        |_, dir| {
-            calls.1 += 1;
-            booth::save_image(&b"\x89PNG\r\n\x1a\nmock"[..], dir)
-        },
-        |_, _, _| Ok(()),
-    )?;
-    assert!(failures.is_empty(), "{failures:?}");
-    assert_eq!(calls, (1, 1));
-    let scan = lib.scan()?;
-    assert_eq!(scan.assets.len(), 3);
-    for a in scan.assets {
-        assert_eq!(a.name, "Coat");
-        assert_eq!(a.author, "Shop");
-        assert_eq!(a.tags, ["New", "VRChat"]);
-        assert_eq!(a.published_at, "2025-01-01");
-        assert!(a.is_adult);
-        assert_eq!(a.url, "https://shop.booth.pm/items/1234567");
-        assert!(!a.version.is_empty());
-        let bytes = fs::read(a.cover_path.unwrap())?;
-        if a.version == "3.0" {
-            assert_eq!(bytes, b"mine");
-        } else {
-            assert!(bytes.starts_with(b"\x89PNG"));
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn failed_details_or_cover_leave_directories_retryable() -> Result<()> {
-    let (_tmp, store) = fixture()?;
-    let mut lib = store.library()?;
-    let root = lib.scan()?.library_root;
-    let mut rows = vec![];
-    for id in ["1111111", "2222222", "3333333", "4444444"] {
-        fs::create_dir(lib.root.join(id))?;
-        rows.push(adoption::Row {
-            path: id.to_owned(),
-            id: id.to_owned(),
-        });
-    }
-    let mut seen = vec![];
-    let failures = test_adoption(
-        &mut lib,
-        &root,
-        rows,
-        |id| {
-            Ok(serde_json::from_str(match id {
-                "1111111" => anyhow::bail!("HTTP 404"),
-                "2222222" => {
-                    r#"{"name":"offline","images":[{"original":"https://example.com/1.jpg"}]}"#
-                }
-                "3333333" => r#"{"name":"wrong","url":"https://shop.booth.pm/items/5555555"}"#,
-                _ => r#"{"name":"no image","tags":["ok"]}"#,
-            })?)
-        },
-        |_, dir| booth::save_image(&b"<html>error page"[..], dir),
-        |i, n, _| {
-            seen.push((i, n));
-            Ok(())
-        },
-    )?;
-    assert_eq!(seen, [(0, 4), (1, 4), (2, 4), (3, 4)]);
-    assert_eq!(failures.len(), 3);
-    let result = lib.scan()?;
-    assert_eq!(result.assets.len(), 1);
-    assert_eq!(result.assets[0].tags, ["ok"]);
-    assert_eq!(result.untracked_dirs.len(), 3);
-    for entry in result.untracked_dirs {
-        assert_eq!(fs::read_dir(lib.root.join(entry.rel_path))?.count(), 0);
-    }
-    Ok(())
-}
-
-#[test]
-#[ignore = "requires a public BOOTH test item with tags and an image"]
-fn public_booth_details_and_cover_smoke() -> Result<()> {
+fn store_scopes_data_and_rejects_stale_libraries() -> Result<()> {
     let (tmp, store) = fixture()?;
-    let lib = store.library()?;
-    let id = std::env::var("BOOTH_TEST_ID")?;
-    ensure!(id.bytes().all(|b| b.is_ascii_digit()) && !id.is_empty());
-    let product = adoption::request(|| booth::fetch(&id))?;
-    let detail = product.preview(&lib, &id)?;
-    assert_eq!(booth::item_id(&detail.url)?, id);
-    assert!(!detail.name.is_empty() && !detail.tags.is_empty());
-    let cover = adoption::request(|| booth::download(product.cover().unwrap(), tmp.path()))?;
-    assert!(cover.as_file().metadata()?.len() > 12);
-    assert_eq!(fs::read_dir(lib.root)?.count(), 0);
-    Ok(())
-}
-
-#[test]
-fn stop_and_rate_limit_skip_remaining_network_requests() -> Result<()> {
-    for limited in [true, false] {
-        let (_tmp, store) = fixture()?;
-        let mut lib = store.library()?;
-        let root = lib.index.library_root.clone();
-        let mut rows = vec![];
-        for id in ["1234567", "1234568", "1234569"] {
-            fs::create_dir(lib.root.join(id))?;
-            rows.push(adoption::Row {
-                id: id.into(),
-                path: id.into(),
-            });
-        }
-        let scan = lib.scan()?;
-        let mut calls = 0;
-        let result = adoption::apply(
-            &mut lib,
-            &root,
-            rows,
-            |_| {
-                calls += 1;
-                Err(booth::HttpStatus(429).into())
-            },
-            |_, _| panic!(),
-            |_, _, _| limited,
-            |_, _, _| panic!(),
-            scan,
-        )?;
-        assert_eq!(calls, usize::from(limited));
-        assert_eq!(result.limited, if limited { 2 } else { 0 });
-        assert_eq!(result.cancelled, if limited { 0 } else { 3 });
-        assert_eq!(lib.scan()?.untracked_dirs.len(), 3);
-    }
-    Ok(())
-}
-
-#[test]
-fn resume_task_and_undo_only_unchanged_outputs() -> Result<()> {
-    let (_tmp, store) = fixture()?;
-    let mut lib = store.library()?;
-    let rows: Vec<_> = (1..=3)
-        .map(|v| adoption::Row {
-            path: format!("1234567 coat v{v}"),
-            id: "1234567".into(),
-        })
-        .collect();
-    for row in &rows {
-        let dir = lib.root.join(&row.path);
-        fs::create_dir(&dir)?;
-        fs::write(dir.join("original.zip"), b"keep")?;
-    }
-    let local = lib.root.join(&rows[1].path).join("cover.png");
-    fs::write(&local, b"mine")?;
-    let root = lib.scan()?.library_root;
-    let cover = booth::save_image(&b"\x89PNG\r\n\x1a\nmock"[..], _tmp.path())?;
-    let input = || UpdateAssetInput {
-        name: Some("coat".into()),
-        url: Some("https://booth.pm/items/1234567".into()),
-        cover_path: Some(cover.path().to_string_lossy().into()),
-        ..Default::default()
-    };
-    let mut j = tasks::Task::start(&store, &root, rows.clone(), None)?;
-    j.commit(&mut lib, &rows[0], input())?;
-    let id = j.id.clone();
-    drop(j);
-    lib.scan()?;
-    assert!(tasks::Task::start(&store, &root, vec![], Some("../invalid".into())).is_err());
-    let mut j = tasks::Task::start(&store, &root, vec![], Some(id.clone()))?;
-    assert_eq!(j.pending().len(), 2);
-    for row in j.pending() {
-        j.commit(&mut lib, &row, input())?;
-    }
-    j.finish(&Default::default())?;
-    assert_eq!(lib.scan()?.assets.len(), 3);
-    let changed = lib.root.join(&rows[2].path).join("_cover.png");
-    fs::write(&changed, b"edited")?;
-    tasks::Task::undo(&store, &mut lib, &id)?;
-    let scan = lib.scan()?;
-    assert_eq!(scan.assets.len(), 1);
-    assert!(scan.missing_toml_dirs.is_empty());
-    assert_eq!(fs::read(local)?, b"mine");
-    assert_eq!(fs::read(changed)?, b"edited");
-    assert!(!lib.root.join(&rows[0].path).join("_cover.png").exists());
-    assert_eq!(tasks::list(&store, &root)?[0]["done"], 1);
-    assert!(tasks::Task::start(&store, &root, vec![], Some(id)).is_err());
-    for row in rows {
+    let base = store.root_dir();
+    for id in ["my-mod_2", "_local", &"a".repeat(64)] {
         assert_eq!(
-            fs::read(lib.root.join(row.path).join("original.zip"))?,
-            b"keep"
+            store.extension_data_dir(id)?,
+            base.join("extensions").join(id)
         );
     }
+    assert!(!base.join("extensions").exists());
+    for id in [
+        "",
+        "-bad",
+        "Upper",
+        "two words",
+        "模块",
+        "a.b",
+        "../escape",
+        r"a",
+        "C:",
+        &"a".repeat(65),
+    ] {
+        assert!(store.extension_data_dir(id).is_err(), "{id}");
+    }
+    assert_eq!(store.scoped_data_dir("tasks")?, base.join("tasks"));
+    for name in [
+        "",
+        ".",
+        "..",
+        "../x",
+        "a/b",
+        r"a",
+        "C:",
+        "nul",
+        "config.toml",
+        "TREE_INDEX.JSON",
+        "Extensions",
+        "extensions.",
+        "config.toml ",
+    ] {
+        assert!(store.scoped_data_dir(name).is_err(), "{name}");
+    }
+    let root = store.get_root()?.unwrap();
+    store.library_for(&root)?;
+    let other = tmp.path().join("另一个库");
+    fs::create_dir(&other)?;
+    store.set_root(other.to_str().unwrap())?;
+    assert!(store.library_for(&root).is_err());
     Ok(())
+}
+
+#[test]
+fn in_place_rejects_nested_assets_and_ignored_descendants() -> Result<()> {
+    let (_tmp, store) = fixture()?;
+    let mut lib = store.library()?;
+    let outer = lib.root.join("outer");
+    fs::create_dir_all(outer.join("a/b"))?;
+    let nested = outer.join("a/b/_meta.toml");
+    fs::write(&nested, "# keep")?;
+    assert!(lib.adopt_dir_in_place("outer", Default::default()).is_err());
+    assert_eq!(fs::read_to_string(&nested)?, "# keep");
+    fs::remove_file(nested)?;
+    lib.index.ignored.insert("outer/a/b".into());
+    assert!(lib.adopt_dir_in_place("outer", Default::default()).is_err());
+    assert!(!outer.join("_meta.toml").exists());
+    Ok(())
+}
+
+#[test]
+fn in_place_preserves_local_cover_and_explicit_version() -> Result<()> {
+    let (_tmp, store) = fixture()?;
+    let mut lib = store.library()?;
+    let dir = lib.root.join("local");
+    fs::create_dir(&dir)?;
+    fs::write(dir.join("cover.png"), b"mine")?;
+    let result = lib.adopt_dir_in_place(
+        "local",
+        UpdateAssetInput {
+            version: Some("chosen".into()),
+            cover_path: Some("unused.jpg".into()),
+            ..Default::default()
+        },
+    )?;
+    assert!(result.cover.is_none());
+    assert_eq!(lib.get_asset_detail("local")?.asset.version, "chosen");
+    lib.unadopt_dir_in_place("local", None, |_, cover| {
+        assert!(cover.is_none());
+        Ok(())
+    })?;
+    assert_eq!(fs::read(dir.join("cover.png"))?, b"mine");
+    Ok(())
+}
+
+#[test]
+fn in_place_verifies_before_removing_only_created_files() -> Result<()> {
+    let (tmp, store) = fixture()?;
+    let mut lib = store.library()?;
+    let dir = lib.root.join("coat");
+    fs::create_dir(&dir)?;
+    fs::write(dir.join("coat_v2.3.zip"), b"original")?;
+    let source = tmp.path().join("sample.PNG");
+    fs::write(&source, b"image")?;
+    let asset = lib.adopt_dir_in_place(
+        "coat",
+        UpdateAssetInput {
+            cover_path: Some(source.to_string_lossy().into_owned()),
+            ..Default::default()
+        },
+    )?;
+    assert_eq!(asset.dir, dir);
+    assert_eq!(asset.marker, dir.join("_meta.toml"));
+    let (name, file) = asset.cover.unwrap();
+    assert_eq!(name, "_cover.png");
+    assert_eq!(file, dir.join(&name));
+    assert_eq!(lib.scan_with(())?.assets[0].version, "2.3");
+    let index = store.root_dir().join("tree_index.json");
+    let before = fs::read(&index)?;
+    let marker = fs::read(&asset.marker)?;
+    for invalid in ["../_cover.png", "cover.png", "_cover.txt", "_cover.a.png"] {
+        assert!(lib
+            .unadopt_dir_in_place("coat", Some(invalid), |_, _| panic!("invalid path"))
+            .is_err());
+    }
+    let mut called = false;
+    assert!(lib
+        .unadopt_dir_in_place("coat", Some(&name), |path, cover| {
+            called = true;
+            assert_eq!(path, asset.marker);
+            assert_eq!(cover, Some(file.as_path()));
+            anyhow::bail!("changed")
+        })
+        .is_err());
+    assert!(called);
+    assert_eq!(fs::read(&index)?, before);
+    assert_eq!(fs::read(&asset.marker)?, marker);
+    assert_eq!(fs::read(&file)?, b"image");
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let lock =
+            |path: &std::path::Path| fs::OpenOptions::new().read(true).share_mode(1).open(path);
+        let locked_index = lock(&index)?;
+        assert!(lib
+            .unadopt_dir_in_place("coat", Some(&name), |_, _| Ok(()))
+            .is_err());
+        assert!(lib.index.tree.assets.contains("coat"));
+        assert_eq!(fs::read(&asset.marker)?, marker);
+        drop(locked_index);
+        let _lock = lock(&file)?;
+        assert!(lib
+            .unadopt_dir_in_place("coat", Some(&name), |_, _| Ok(()))
+            .is_err());
+        assert_eq!(fs::read(&asset.marker)?, marker);
+        assert_eq!(fs::read(&index)?, before);
+        assert!(lib.index.tree.assets.contains("coat"));
+    }
+    lib.unadopt_dir_in_place("coat", Some(&name), |_, _| Ok(()))?;
+    assert!(!asset.marker.exists() && !file.exists());
+    assert!(!store.library()?.index.tree.assets.contains("coat"));
+    assert_eq!(fs::read(dir.join("coat_v2.3.zip"))?, b"original");
+
+    // Undoing an in-place adoption before the first rescan skips rewriting tree_index.json.
+    let unindexed = lib.adopt_dir_in_place("coat", UpdateAssetInput::default())?;
+    let saved = fs::read(&index)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&index)?;
+        lib.unadopt_dir_in_place("coat", None, |_, _| Ok(()))?;
+    }
+    #[cfg(not(windows))]
+    lib.unadopt_dir_in_place("coat", None, |_, _| Ok(()))?;
+    assert!(!unindexed.marker.exists());
+    assert_eq!(fs::read(&index)?, saved);
+    Ok(())
+}
+
+#[test]
+fn scan_policies_compose_in_declaration_order() {
+    use scanner::{Discovery, ScanPolicy};
+    use std::path::Path;
+    struct A;
+    struct B;
+    impl ScanPolicy for A {
+        const PROBE_DEPTH: u8 = 2;
+        fn folder_id(&self, path: &Path) -> Option<String> {
+            path.ends_with("both").then(|| "first".into())
+        }
+        fn boundary(&self, name: &str, _: bool) -> bool {
+            name == "file"
+        }
+        fn regroup(&self) -> bool {
+            true
+        }
+    }
+    impl ScanPolicy for B {
+        const PROBE_DEPTH: u8 = 4;
+        fn folder_id(&self, _: &Path) -> Option<String> {
+            Some("second".into())
+        }
+        fn boundary(&self, _: &str, directory: bool) -> bool {
+            directory
+        }
+        fn single_package(&self, _: &[Discovery]) -> bool {
+            true
+        }
+    }
+    assert_eq!(<(A, B)>::PROBE_DEPTH, 4);
+    assert_eq!(<(B, A)>::PROBE_DEPTH, 4);
+    let policy = (A, B);
+    assert_eq!(
+        policy.folder_id(Path::new("both")).as_deref(),
+        Some("first")
+    );
+    assert_eq!(
+        policy.folder_id(Path::new("other")).as_deref(),
+        Some("second")
+    );
+    assert!(policy.boundary("file", false) && policy.boundary("other", true));
+    assert!(!policy.boundary("other", false));
+    assert!(policy.regroup() && policy.single_package(&[]));
 }

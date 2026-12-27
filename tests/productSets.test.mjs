@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { groupCandidates, productSets, fileClues } from "../src/productSets.ts";
-import { prepareMatcher } from "../src/boothMatch.ts";
+import { groupCandidates, productSets, fileClues } from "../src/extensions/booth-batch/productSets.ts";
+import { prepareMatcher } from "../src/extensions/booth-picker/boothMatch.ts";
 
 test("different avatar editions with one shared title are reviewed once, not auto-approved", () => {
   const match = prepareMatcher([{id:"77", title:"SnowDress", shop:"", aliases:[]}]);

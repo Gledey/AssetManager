@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {recordFeedback,readFeedback,feedbackKey,storeFeedback} from "../src/recognitionFeedback.ts";
-import {prepareMatcher} from "../src/boothMatch.ts";
-import {rerank} from "../src/nameSearch.ts";
+import {recordFeedback,readFeedback,feedbackKey,storeFeedback} from "../src/extensions/booth-picker/recognitionFeedback.ts";
+import {prepareMatcher} from "../src/extensions/booth-picker/boothMatch.ts";
+import {rerank} from "../src/extensions/name-search/nameSearch.ts";
 
 test("explicit feedback transfers across avatar editions only within one library",()=>{
   const memory=new Map();

@@ -1,8 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolveFolderIds } from "../src/resolveFolderIds.ts";
+import { resolveFolderIds } from "../src/extensions/booth-catalog/resolveFolderIds.ts";
 
-const source = "https://moliyue.xyz/assetmanager/catalog/manifest.json";
+test.beforeEach(t => {
+  const cache = new Map();
+  globalThis.localStorage = { getItem: k => cache.get(k) ?? null, setItem: (k, v) => cache.set(k, v) };
+  t.after(() => { delete globalThis.localStorage; });
+});
+
+const source = "https://example.org/catalog/manifest.json";
 const clues = ["123456", "123456", "700000", "999999"].map(folder_id =>
   ({folder_id, names:["private path"], ids:[]}));
 
@@ -16,6 +22,10 @@ test("send missing IDs only and ignore unsolicited or unavailable data", async (
     });
   assert.deepEqual(calls, [{url:source, ids:["123456","999999"]}]);
   assert.deepEqual(result, [{id:"123456",title:"Item",shop:"Shop",aliases:[]}]);
+  const cached = await resolveFolderIds(source, [clues[0]], [], () => true, () => {},
+    async () => { calls.push("unexpected request"); return {}; });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(cached, result);
 });
 
 test("disabled and insecure sources never receive local identifiers", async () => {

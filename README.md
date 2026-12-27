@@ -6,6 +6,18 @@
 
 ---
 
+## 下载 Windows x64 便携版
+
+在 GitHub Releases 中按文件名末尾的版本标识选择一个 ZIP，解压到资源库之外的可写目录，运行 `AssetManager.exe`。
+
+| 版本 | ZIP 文件名后缀 | 功能 |
+| --- | --- | --- |
+| 精简版 | `-lite-portable.zip` | 资源库管理、单件 BOOTH 导入与同步、版本识别和文件夹封面 |
+| 独立版 | `-standalone-portable.zip` | 在精简版基础上增加本机识别、压缩包线索、批量导入、原地纳管和任务中心，不含远程商品数据库与联网名称补查 |
+| 全量版 | `-full-portable.zip` | 在独立版基础上增加远程商品数据库与联网名称补查 |
+
+三个版本获取或同步 BOOTH 商品详情时都需要联网。切换版本前请退出程序，保留原有的 `data/` 目录。
+
 ## 核心特性
 
 ### 1. 纯文件系统架构与绿色便携
@@ -90,7 +102,7 @@ schema_version = 1
 
 ### 环境要求
 - Windows 10 / 11（自带或已安装 WebView2 Runtime）
-- Node.js 20+ 与 `pnpm`
+- 推荐 Node.js 24 LTS 与 `pnpm`，测试使用 Node 原生 TypeScript 支持
 - Rust 工具链（`rustc` / `cargo`）与 Visual Studio C++ 生成工具
 
 ### 安装依赖与启动开发模式
@@ -102,17 +114,39 @@ pnpm tauri dev
 
 *(开发模式下便携数据写入项目目录 `.dev-data/`，已被 `.gitignore` 忽略。)*
 
+### 模块化构建
+
+`pnpm tauri dev` 和 `pnpm tauri build` 默认启用全部扩展。Core 以提交 `0d8d218` 的功能为边界，保留资源库管理、单件 BOOTH 预览与导入、同步、版本识别、文件夹封面和卡片标题净化。商品目录、本机识别、压缩包线索、批量导入、原地批量纳管和联网名称补查可在编译时选配。
+
+```powershell
+pnpm build:modules core                       # 仅构建核心前端
+pnpm desktop:dev 'booth-picker,booth-batch'  # 启动带本机识别和批量导入的桌面版
+pnpm desktop:build lite                      # 精简版，等价于 core
+pnpm desktop:build standalone                # 独立版
+pnpm desktop:build full                      # 全量版，等价于 extensions
+```
+
+桌面脚本会补齐依赖并同步前后端开关。每次构建会覆盖同一输出位置。推送 `v*` 标签时，Release 工作流会依次测试、构建、审计并发布这三个便携包。详见[模块化架构标准与扩展开发规范](docs/MODULARIZATION.md)与[按模块构建](docs/DEVELOPMENT.md#按模块构建)。
+
 ### 类型检查与测试
 
 ```powershell
 # 前端检查与构建
-npx tsc --noEmit
+pnpm exec tsc --noEmit
+node --test tests/*.test.mjs
 pnpm build
+node scripts/audit-modules.mjs --web
 
 # Rust 编译检查与磁盘单元测试
-cd src-tauri
-cargo check
-cargo test
+Push-Location src-tauri
+try {
+    cargo check --locked
+    cargo check --no-default-features --locked
+    cargo test --locked
+    cargo test --no-default-features --locked
+} finally {
+    Pop-Location
+}
 ```
 
 ### 构建绿色便携发布版

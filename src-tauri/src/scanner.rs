@@ -18,9 +18,6 @@ pub struct Discovery {
 #[derive(Default, Serialize)]
 pub struct ScanResult {
     pub library_root: String,
-    #[serde(skip)]
-    legacy: Vec<(String, String, std::ops::Range<usize>)>,
-    pub product_roots: std::collections::BTreeMap<String, String>,
     pub tree: Tree,
     pub assets: Vec<Asset>,
     pub untracked_dirs: Vec<Discovery>,
@@ -28,16 +25,57 @@ pub struct ScanResult {
     pub ignored_count: usize,
 }
 
-// Probe new container folders once per scan. Direct packages and asset
-// subfolders take precedence over incidental numeric names deeper inside.
-#[derive(Default)]
-struct Probe {
-    remaining: usize,
-    cache: std::collections::HashMap<std::path::PathBuf, (bool, bool)>,
-    regroup: bool,
+// Policy callbacks only inspect names or in-memory scan results. The walker owns I/O.
+pub(crate) trait ScanPolicy {
+    const PROBE_DEPTH: u8 = 0;
+    fn folder_id(&self, _path: &Path) -> Option<String> {
+        None
+    }
+    fn boundary(&self, _name: &str, _directory: bool) -> bool {
+        false
+    }
+    fn regroup(&self) -> bool {
+        false
+    }
+    fn single_package(&self, _items: &[Discovery]) -> bool {
+        false
+    }
 }
 
-impl Probe {
+// Plain scans keep one directory per record, including on first import.
+impl ScanPolicy for () {}
+
+impl<A: ScanPolicy, B: ScanPolicy> ScanPolicy for (A, B) {
+    const PROBE_DEPTH: u8 = if A::PROBE_DEPTH > B::PROBE_DEPTH {
+        A::PROBE_DEPTH
+    } else {
+        B::PROBE_DEPTH
+    };
+
+    fn folder_id(&self, path: &Path) -> Option<String> {
+        self.0.folder_id(path).or_else(|| self.1.folder_id(path))
+    }
+
+    fn boundary(&self, name: &str, directory: bool) -> bool {
+        self.0.boundary(name, directory) || self.1.boundary(name, directory)
+    }
+
+    fn regroup(&self) -> bool {
+        self.0.regroup() || self.1.regroup()
+    }
+
+    fn single_package(&self, items: &[Discovery]) -> bool {
+        self.0.single_package(items) || self.1.single_package(items)
+    }
+}
+
+struct Probe<P> {
+    remaining: usize,
+    cache: std::collections::HashMap<std::path::PathBuf, (bool, bool)>,
+    policy: P,
+}
+
+impl<P: ScanPolicy> Probe<P> {
     fn inspect(&mut self, path: &Path, depth: u8) -> (bool, bool) {
         if let Some(hit) = self.cache.get(path) {
             return *hit;
@@ -78,21 +116,10 @@ impl Probe {
             }
             if meta.is_file() {
                 direct = true;
-                boundary |= matches!(
-                    child
-                        .extension()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .to_ascii_lowercase()
-                        .as_str(),
-                    "unitypackage" | "zip" | "rar" | "7z" | "fbx" | "blend" | "vrm"
-                );
+                boundary |= self.policy.boundary(&name, false);
             } else if meta.is_dir() && matches!(child.join(MARKER).try_exists(), Ok(false)) {
-                boundary |= matches!(
-                    name.as_str(),
-                    "assets" | "textures" | "materials" | "prefabs"
-                );
-                if crate::booth_clues::folder_id(&child).is_some() {
+                boundary |= self.policy.boundary(&name, true);
+                if self.policy.folder_id(&child).is_some() {
                     numbered = true;
                 } else {
                     children.push(child);
@@ -107,11 +134,12 @@ impl Probe {
 }
 
 impl Library {
-    pub fn scan(&mut self) -> Result<ScanResult> {
-        self.scan_with_regroup(false)
-    }
-
-    pub fn scan_with_regroup(&mut self, regroup: bool) -> Result<ScanResult> {
+    pub(crate) fn scan_with<P: ScanPolicy>(&mut self, policy: P) -> Result<ScanResult> {
+        let mut probe = Probe {
+            remaining: 20000,
+            cache: Default::default(),
+            policy,
+        };
         let mut result = ScanResult {
             library_root: self.index.library_root.clone(),
             ignored_count: self.index.ignored.len(),
@@ -124,11 +152,7 @@ impl Library {
             &self.index.tree,
             &mut result,
             &mut managed,
-            &mut Probe {
-                remaining: 20000,
-                regroup,
-                ..Default::default()
-            },
+            &mut probe,
             false,
         )?;
         result.assets = managed
@@ -139,22 +163,6 @@ impl Library {
                     .with_context(|| format!("读取资源失败：{rel}"))
             })
             .collect::<Result<_>>()?;
-        for (root, id, range) in &result.legacy {
-            if result.assets[range.clone()]
-                .iter()
-                .all(|a| crate::booth::item_id(&a.url).ok().as_ref() == Some(id))
-            {
-                let prefix = format!("{root}/");
-                result
-                    .untracked_dirs
-                    .retain(|d| !d.rel_path.starts_with(&prefix));
-                for a in &result.assets[range.clone()] {
-                    result
-                        .product_roots
-                        .insert(a.rel_path.clone(), root.clone());
-                }
-            }
-        }
         result.assets.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
         result.tree = tree.clone();
         // Retain missing markers only in the persisted snapshot until explicitly resolved.
@@ -168,14 +176,14 @@ impl Library {
         Ok(result)
     }
 
-    fn walk(
+    fn walk<P: ScanPolicy>(
         &self,
         dir: &Path,
         parent: &str,
         prior: &Tree,
         result: &mut ScanResult,
         managed: &mut Vec<(std::path::PathBuf, String)>,
-        probe: &mut Probe,
+        probe: &mut Probe<P>,
         inside_product: bool,
     ) -> Result<Tree> {
         let mut tree = Tree {
@@ -216,12 +224,14 @@ impl Library {
             } else if self.initial
                 || inside_product
                 || prior.categories.contains_key(&name)
-                || crate::booth_clues::folder_id(&path).is_some()
-                || probe.inspect(&path, 3).0
+                || probe.policy.folder_id(&path).is_some()
+                || (P::PROBE_DEPTH > 0 && probe.inspect(&path, P::PROBE_DEPTH).0)
             {
                 let empty = Tree::default();
                 let old = prior.categories.get(&name).unwrap_or(&empty);
-                let id = crate::booth_clues::folder_id(&path)
+                let id = probe
+                    .policy
+                    .folder_id(&path)
                     .filter(|_| !old.explicit && !inside_product);
                 let start = result.untracked_dirs.len();
                 let known = managed.len();
@@ -240,23 +250,8 @@ impl Library {
                 let package = !inside_product
                     && !old.explicit
                     && child.categories.is_empty()
-                    && items
-                        .iter()
-                        .filter(|d| {
-                            !d.is_dir
-                                && matches!(
-                                    Path::new(&d.rel_path)
-                                        .extension()
-                                        .unwrap_or_default()
-                                        .to_string_lossy()
-                                        .to_ascii_lowercase()
-                                        .as_str(),
-                                    "unitypackage" | "zip" | "7z" | "rar" | "vrm"
-                                )
-                        })
-                        .count()
-                        == 1;
-                if (probe.regroup || !prior.categories.contains_key(&name))
+                    && probe.policy.single_package(items);
+                if (probe.policy.regroup() || !prior.categories.contains_key(&name))
                     && (id.is_some() || package)
                     && known == managed.len()
                     && missing == result.missing_toml_dirs.len()
@@ -274,15 +269,41 @@ impl Library {
                         folder_id: id,
                     });
                 } else {
-                    if let Some(id) = id.filter(|_| managed.len() > known) {
-                        // Decide after reading metadata whether loose files belong to this ID.
-                        result.legacy.push((rel.clone(), id, known..managed.len()));
-                    }
                     tree.categories.insert(name, child);
                 }
             } else {
                 // Only ask about the outermost undecided folder. Its children may be asset content.
-                let has_direct_files = probe.inspect(&path, 3).1;
+                let has_direct_files = if P::PROBE_DEPTH == 0 {
+                    let mut found = false;
+                    if probe.remaining > 0 {
+                        match fs::read_dir(&path) {
+                            Ok(entries) => {
+                                for entry in entries {
+                                    if probe.remaining == 0 {
+                                        break;
+                                    }
+                                    probe.remaining -= 1;
+                                    let Ok(entry) = entry else { continue };
+                                    if junk(&entry.file_name().to_string_lossy()) {
+                                        continue;
+                                    }
+                                    if entry
+                                        .path()
+                                        .symlink_metadata()
+                                        .is_ok_and(|info| info.is_file() && !link(&info))
+                                    {
+                                        found = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            Err(_) => eprintln!("跳过不可读目录 {}", path.display()),
+                        }
+                    }
+                    found
+                } else {
+                    probe.inspect(&path, P::PROBE_DEPTH).1
+                };
                 result.untracked_dirs.push(Discovery {
                     rel_path: rel,
                     is_dir: true,

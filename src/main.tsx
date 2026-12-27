@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
-import App from "./App";
+// Establish Tailwind layer order before any component imports CSS.
 import "./styles.css";
+import App from "./core/App";
 
 createRoot(document.getElementById("root")!).render(<App />);
