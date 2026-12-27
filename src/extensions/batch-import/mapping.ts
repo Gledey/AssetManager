@@ -31,7 +31,8 @@ export function mappingKeys(paths: readonly string[], root?: string) {
     for (const name of candidates) counts.set(fold(name), (counts.get(fold(name)) ?? 0) + 1);
     pending = pending.filter(({ path, parts }, i) => {
       let key = candidates[i];
-      if (counts.get(fold(key))! > 1 && depth < parts.length) {
+      if (counts.get(fold(key))! > 1 && depth === 1 && parts.length === 1) key = "./" + key;
+      else if (counts.get(fold(key))! > 1 && depth < parts.length) {
         if (base && base.every((part, j) => fold(part) === fold(parts[j] ?? ""))) {
           const relative = parts.slice(base.length);
           // Distinguish the file directly under root from an ambiguous bare name.
@@ -45,8 +46,8 @@ export function mappingKeys(paths: readonly string[], root?: string) {
   return keys;
 }
 
-type Match = { id: string; url: string };
-export function applyBatchMapping(paths: readonly string[], entries: readonly BatchMappingEntry[], root?: string) {
+export type Match = { id: string; url: string };
+export function applyBatchMapping(paths: readonly string[], entries: readonly BatchMappingEntry[], root?: string, mode: "import" | "adopt" = "import") {
   const exact = new Map<string, string | null>();
   const folded = new Map<string, string | null>();
   const leaves = new Map<string, string | null>();
@@ -54,6 +55,12 @@ export function applyBatchMapping(paths: readonly string[], entries: readonly Ba
     index.set(key, index.has(key) ? null : path);
   }
   for (const [path, key] of mappingKeys(paths, root)) {
+    // Discovery paths are library-relative. Accept them as well as exported short keys.
+    const relative = slash(path);
+    if (!root && !/^(?:[a-z]:|\/)/i.test(relative) && relative !== key) {
+      add(exact, relative, path);
+      if (fold(relative) !== fold(key)) add(folded, fold(relative), path);
+    }
     add(exact, key, path);
     add(folded, fold(key), path);
     add(leaves, fold(leaf(slash(path))), path);
@@ -73,7 +80,7 @@ export function applyBatchMapping(paths: readonly string[], entries: readonly Ba
     if (!path) { unmatched++; continue; }
     // Last non-empty entry wins. An invalid correction must not apply an earlier URL.
     const id = itemId(url);
-    if (!id) { invalid++; matched.delete(path); continue; }
+    if (!id || (mode === "adopt" && !/^[1-9]\d{0,18}$/.test(id))) { invalid++; matched.delete(path); continue; }
     matched.set(path, { id, url });
   }
   return { matched, empty, invalid, unmatched, ambiguous };

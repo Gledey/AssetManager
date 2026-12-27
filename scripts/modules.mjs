@@ -7,7 +7,7 @@ export const modules = {
   "archive-clues": { requires: ["booth-picker"] },
   "batch-import":  { requires: [], entry: true },
   "booth-batch":   { requires: ["batch-import", "booth-picker"], entry: true, service: "batchMatcher" },
-  "booth-adopt":   { requires: ["booth-picker"], entry: true },
+  "booth-adopt":   { requires: ["batch-import", "booth-picker"], entry: true, service: "adoptMatcher" },
   "name-search":   { requires: ["booth-picker", "booth-catalog"], entry: true, service: "searchService" },
 };
 

@@ -1,3 +1,4 @@
+import { groupKey } from "../batch-import/versionGroups.ts";
 import type { Scan } from "../../core/api";
 import type { Candidate } from "../booth-picker/boothMatch";
 
@@ -18,7 +19,8 @@ export function libraryPlan(items: Entry[], matches: Candidate[][], known: Set<s
     const verified = !!match?.confident && match.title !== "BOOTH #" + match.id
       && (!item.folder_id || item.folder_id === match.id);
     const id = item.folder_id || (verified ? match.id : "");
-    const key = id || "path:" + item.rel_path;
+    const scope = item.rel_path.split("/").slice(0, -1).join("/");
+    const key = id ? groupKey(id, scope) : "path:" + item.rel_path;
     const existing = known.has(id);
     const ready = verified && !existing;
     const group = groups.get(key);

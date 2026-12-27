@@ -12,11 +12,11 @@ import { libraryPlan } from "./libraryPlan";
 export function useLibraryProducts(scan: Scan) {
   const { learned } = useBoothAlias(scan.library_root, "");
   const [matches, setMatches] = useState<Candidate[][]>();
-  const [source,setSource] = useState("");
+  const [versions, setVersions] = useState<string[]>([]);
   const evidence=useRef(new Map<string,Clues>());
   const skip=useRef(false);
   const [notice, setNotice] = useState("");
-  const dirs = useMemo(()=>scan.untracked_dirs.filter(d => d.is_dir),[scan]);
+  const dirs = scan.untracked_dirs;
   useEffect(() => {
     if (!dirs.length) return;
     let current = true;
@@ -27,20 +27,24 @@ export function useLibraryProducts(scan: Scan) {
     async function preview() {
       const saved = await catalog?.loadCatalog().catch(() => null);
       if (!current) return;
-      setSource(saved?.source ?? "");
+      const detected: string[] = [];
       const products = mergeProducts(scan.assets, saved ? Object.values(saved.parts).flat() : []);
       const groups: Clues[] = dirs.map(d => ({
         ids: [], names: [d.rel_path.split("/").at(-1)!], folder_id: d.folder_id || undefined
       }));
-      const other = dirs.flatMap((d,i) => d.folder_id ? [] : [i]);
-      for (let i = 0; current && i < other.length; i += 128) {
-        const block = other.slice(i,i+128);
-        const paths = block.map(j => dirs[j].rel_path);
+      for (let i = 0; current && i < dirs.length; i += 128) {
+        const paths = dirs.slice(i, i + 128).map(d => d.rel_path);
         const info = await batchClues(paths, controller.signal, scan.library_root);
         if (!current) return;
-        info.forEach(([c],j) => { groups[block[j]] = {...c,primary:dirs[block[j]].rel_path.split("/").at(-1)}; });
+        info.forEach(([clues, version], j) => {
+          const entry = dirs[i + j];
+          detected.push(version);
+          groups[i + j] = { ...clues, primary: entry.rel_path.split("/").at(-1),
+            folder_id: entry.folder_id || clues.folder_id };
+        });
       }
       if (!current) return;
+      setVersions(detected);
       evidence.current=new Map(dirs.map((dir,i)=>[dir.rel_path,groups[i]]));
       const extra = catalog ? await catalog.resolveMissing(catalog.resolverSource(saved), groups, products,
         () => current && !skip.current, setNotice) : [];
@@ -51,5 +55,5 @@ export function useLibraryProducts(scan: Scan) {
     return () => { current = false; controller.abort(); };
   }, [scan,learned]);
   const plan=useMemo(()=>libraryPlan(dirs,matches??[],new Set(scan.assets.map(a=>itemId(a.url)).filter(Boolean))),[scan,dirs,matches]);
-  return {source,evidence,learned, skip:()=>{skip.current=true; setNotice("已跳过核验");}, groups:plan, notice, loading:dirs.length > 0 && !matches};
+  return {versions,matches,evidence,learned, skip:()=>{skip.current=true; setNotice("已跳过核验");}, groups:plan, notice, loading:dirs.length > 0 && !matches};
 }

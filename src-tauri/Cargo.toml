@@ -11,7 +11,7 @@ booth-picker = []
 archive-clues = ["booth-picker", "dep:flate2"]
 batch-import = []
 booth-batch = ["batch-import", "booth-picker"]
-booth-adopt = ["booth-picker", "dep:sha2"]
+booth-adopt = ["batch-import", "booth-picker", "dep:sha2"]
 name-search = ["booth-picker", "booth-catalog"]
 
 [build-dependencies]

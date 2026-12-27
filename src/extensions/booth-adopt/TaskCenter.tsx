@@ -40,7 +40,7 @@ export function TaskCenter({ host }: ModalProps) {
       }}>{stopping ? "将在当前商品完成后暂停" : "暂停并保存进度"}</button></ActionBar>
     </ProgressPanel> : <>
       {!tasks && !error && <ProgressPanel label="正在读取任务…"/>}
-      {tasks?.length === 0 && <EmptyState>暂无任务。从「新发现」确认原地批量纳管后，进度会自动保存在这里。</EmptyState>}
+      {tasks?.length === 0 && <EmptyState>暂无历史原地纳管任务。新发现的移动纳管不生成任务记录。</EmptyState>}
       {busy && <StatusBanner>正在处理，请稍候…</StatusBanner>}
       {tasks?.map(t => <section key={t.id} className="list-card">
         <ProgressPanel label={t.status + " · 已纳管目录"} value={t.done} total={t.total}>

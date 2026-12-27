@@ -19,6 +19,7 @@ interface Props {
 export interface WorkbenchProps extends Props {
   before: ReactNode;
   after: ReactNode;
+  ignoreAll?: () => void;
   resolve: (rel: string, ignore?: boolean) => void;
 }
 
@@ -61,16 +62,16 @@ export function UntrackedDrawer(props: Props) {
       <button className="subtle" disabled={busy} onClick={() => resolve(rel, true)}>忽略</button>
     </ActionBar>
   </>}/>;
-  const after = <>
+  const looseSection = <>
     {!!loose.length && (dirs.length || missing.length
       ? <DisclosureCard title={"散文件 · " + loose.length}>{files}</DisclosureCard>
       : <><h3>散文件 · {loose.length}</h3>{files}</>)}
-    {!!scan.untracked_dirs.length && <footer><button className="subtle" disabled={busy} onClick={() => run(async () => {
-      await api.ignoreMany(scan.untracked_dirs.map(item => item.rel_path));
-      await refresh();
-    })}>忽略全部未纳管项</button></footer>}
   </>;
-  const ctx = { ...props, host: useCoreHost(), before, after, resolve };
+  const ignoreAll = scan.untracked_dirs.length ? () => run(async () => {
+    await api.ignoreMany(scan.untracked_dirs.map(item => item.rel_path));
+    await refresh();
+  }) : undefined;
+  const ctx = { ...props, host: useCoreHost(), before, after: null, resolve, ignoreAll };
   const Workbench = registry.discoveryWorkbenches.find(item => matches(item, ctx) && item.canHandle(scan))?.Component;
   if (Workbench) return <Workbench {...ctx} />;
   return <Modal title="新发现" close={close} busy={busy}>
@@ -85,7 +86,8 @@ export function UntrackedDrawer(props: Props) {
         </ActionBar>
       </>}/>
     </>}
-    {after}
+    {looseSection}
+    {ignoreAll && <footer><button type="button" className="subtle" disabled={busy} onClick={ignoreAll}>忽略全部未纳管项</button></footer>}
     {!missing.length && !scan.untracked_dirs.length && <EmptyState>当前库没有待处理项目。</EmptyState>}
   </Modal>;
 }
