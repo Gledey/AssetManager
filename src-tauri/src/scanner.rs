@@ -18,7 +18,6 @@ pub struct Discovery {
 #[derive(Default, Serialize)]
 pub struct ScanResult {
     pub library_root: String,
-    pub product_roots: std::collections::BTreeMap<String, String>,
     pub tree: Tree,
     pub assets: Vec<Asset>,
     pub untracked_dirs: Vec<Discovery>,
@@ -27,7 +26,7 @@ pub struct ScanResult {
 }
 
 // Policy callbacks only inspect names or in-memory scan results. The walker owns I/O.
-pub(crate) trait ScanPolicy: Sized {
+pub(crate) trait ScanPolicy {
     const PROBE_DEPTH: u8 = 0;
     fn folder_id(&self, _path: &Path) -> Option<String> {
         None
@@ -41,8 +40,6 @@ pub(crate) trait ScanPolicy: Sized {
     fn single_package(&self, _items: &[Discovery]) -> bool {
         false
     }
-    fn record(&mut self, _root: String, _id: String, _range: std::ops::Range<usize>) {}
-    fn finish(self, _result: &mut ScanResult) {}
 }
 
 // Plain scans keep one directory per record, including on first import.
@@ -142,7 +139,6 @@ impl Library {
                     .with_context(|| format!("读取资源失败：{rel}"))
             })
             .collect::<Result<_>>()?;
-        probe.policy.finish(&mut result);
         result.assets.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
         result.tree = tree.clone();
         // Retain missing markers only in the persisted snapshot until explicitly resolved.
@@ -249,10 +245,6 @@ impl Library {
                         folder_id: id,
                     });
                 } else {
-                    if let Some(id) = id.filter(|_| managed.len() > known) {
-                        // Decide after reading metadata whether loose files belong to this ID.
-                        probe.policy.record(rel.clone(), id, known..managed.len());
-                    }
                     tree.categories.insert(name, child);
                 }
             } else {

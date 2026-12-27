@@ -379,7 +379,6 @@ fn core_roundtrip_preserves_explicit_and_legacy_numbered_categories() -> Result<
     #[cfg(feature = "booth-adopt")]
     let policy = ();
     let scan = current.scan_with(policy)?;
-    assert!(scan.product_roots.is_empty());
     assert!(scan.untracked_dirs.iter().all(|d| d.folder_id.is_none()));
     assert!(scan
         .untracked_dirs

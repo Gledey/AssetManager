@@ -1,20 +1,13 @@
 use super::booth_clues;
-use crate::{
-    booth,
-    scanner::{Discovery, ScanPolicy, ScanResult},
-};
-use std::{ops::Range, path::Path};
+use crate::scanner::{Discovery, ScanPolicy};
+use std::path::Path;
 
 pub(crate) fn scan_policy(regroup: bool) -> impl ScanPolicy {
-    Products {
-        regroup,
-        legacy: Vec::new(),
-    }
+    Products { regroup }
 }
 
 struct Products {
     regroup: bool,
-    legacy: Vec<(String, String, Range<usize>)>,
 }
 
 impl ScanPolicy for Products {
@@ -56,28 +49,5 @@ impl ScanPolicy for Products {
             })
             .count()
             == 1
-    }
-
-    fn record(&mut self, root: String, id: String, range: Range<usize>) {
-        self.legacy.push((root, id, range));
-    }
-
-    fn finish(self, result: &mut ScanResult) {
-        for (root, id, range) in &self.legacy {
-            if result.assets[range.clone()]
-                .iter()
-                .all(|a| booth::item_id(&a.url).ok().as_ref() == Some(id))
-            {
-                let prefix = format!("{root}/");
-                result
-                    .untracked_dirs
-                    .retain(|d| !d.rel_path.starts_with(&prefix));
-                for a in &result.assets[range.clone()] {
-                    result
-                        .product_roots
-                        .insert(a.rel_path.clone(), root.clone());
-                }
-            }
-        }
     }
 }

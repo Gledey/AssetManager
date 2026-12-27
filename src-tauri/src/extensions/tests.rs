@@ -38,18 +38,27 @@ fn product_scan_keeps_legacy_records_and_explicit_categories() -> Result<()> {
             "url = 'https://booth.pm/ja/items/1234567'",
         )?;
     }
-    let existing = lib.scan_with(scan_policy(false))?;
-    assert_eq!(existing.assets.len(), 2);
-    assert_eq!(existing.product_roots.len(), 2);
-    assert!(existing.untracked_dirs.is_empty());
+    for regroup in [false, true] {
+        let existing = lib.scan_with(scan_policy(regroup))?;
+        assert_eq!(existing.assets.len(), 2);
+        assert_eq!(existing.assets[0].rel_path, "1234567 coat/v1");
+        assert_eq!(existing.assets[1].rel_path, "1234567 coat/v2");
+        assert_eq!(existing.untracked_dirs.len(), 1);
+        let loose = &existing.untracked_dirs[0];
+        assert_eq!(loose.rel_path, "1234567 coat/Textures/1.png");
+        assert!(!loose.is_dir);
+        assert!(!dir.join("_meta.toml").exists());
+        for version in ["v1", "v2"] {
+            assert_eq!(
+                fs::read_to_string(dir.join(version).join("_meta.toml"))?,
+                "url = 'https://booth.pm/ja/items/1234567'"
+            );
+        }
+    }
     fs::create_dir(lib.root.join("7654321 category"))?;
     lib.confirm_as_category("7654321 category")?;
-    assert!(store
-        .library()?
-        .scan_with(scan_policy(false))?
-        .tree
-        .categories
-        .contains_key("7654321 category"));
+    let scan = store.library()?.scan_with(scan_policy(true))?;
+    assert!(scan.tree.categories["7654321 category"].explicit);
     Ok(())
 }
 
