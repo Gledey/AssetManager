@@ -6,7 +6,7 @@ import { posix } from "node:path";
 import ts from "typescript";
 import { buildPlan, modules, registrySource, resolveModules, styleSources } from "../scripts/modules.mjs";
 import { batchClues } from "../src/extensions/booth-picker/api.ts";
-import { assemble, cardTitle, suggestCategory, defineExtension, importMethods, matches, menuGroups, routeDrop } from "../src/core/extension.ts";
+import { assemble, cardTitle, suggestCategory, defineExtension, importMethods, matches, menuGroups, resolveDefaultMethod, routeDrop } from "../src/core/extension.ts";
 import { matchProducts } from "../src/extensions/booth-picker/worker.ts";
 
 const sourceRoot = new URL("../src/", import.meta.url);
@@ -103,17 +103,17 @@ test("static imports follow the DAG and each command has a single API owner", ()
     visit(ast);
   }
   assert.deepEqual(coreImports, ["core/registry.ts"]);
-  assert.equal(owners.size, 39);
+  assert.equal(owners.size, 40);
   for (const cmd of ["export_batch_mapping", "import_batch_mapping"]) assert.equal(owners.get(cmd), "batch-import");
-  assert.equal([...owners.values()].filter(id => id === "core").length, 25);
-  for (const name of ["adopt_booth_group", "check_merge_conflicts", "merge_into_asset"]) {
+  assert.equal([...owners.values()].filter(id => id === "core").length, 26);
+  for (const name of ["read_meta_info", "adopt_booth_group", "check_merge_conflicts", "merge_into_asset"]) {
     assert.equal(owners.get(name), "core");
     assert.ok(read("core/api.ts").includes('"' + name + '"'));
   }
   assert.doesNotMatch(read("extensions/booth-picker/BoothSuggestions.tsx"), /库中已有该商品|duplicate/);
   const handler = read("../src-tauri/src/main.rs").split("generate_handler![")[1].split("])")[0];
   const commands = [...handler.matchAll(/(?:#\[cfg\(feature = "([\w-]+)"\)\]\s*)?(?:extensions::\w+::)?(\w+)\s*(?:,|$)/g)];
-  assert.equal(commands.length, 39);
+  assert.equal(commands.length, 40);
   assert.deepEqual(new Map(commands.map(([, feature, name]) => [name, feature ?? "core"])), owners);
   assert.doesNotMatch(read("styles.css"), /\.batch-import|\.scan-depth/);
   assert.match(read("extensions/batch-import/batch.css"), /\.batch-import/);
@@ -287,6 +287,31 @@ test("a fourth import method participates without changing the shell and can exc
   assert.deepEqual(methods({ enabled: true }), ["booth-picker", "booth-link", "custom", "manual"]);
   assert.deepEqual(methods({ enabled: true, existing: "folder" }), ["booth-picker", "booth-link", "manual"]);
   assert.deepEqual(methods({ enabled: false }), methods({ existing: "file.zip" }));
+});
+
+test("an unset preference opens the first method without marking it as the default", () => {
+  const methods = [{ id: "first" }, { id: "second" }];
+  const saved = null;
+  const initial = resolveDefaultMethod(methods, saved);
+  assert.equal(initial, methods[0]);
+  assert.notEqual(initial.id, saved);
+  assert.equal(resolveDefaultMethod(methods, methods[1].id), methods[1]);
+});
+
+test("a hidden import default survives filtering unless another method is explicitly saved", () => {
+  const core = [{ id: "first", supportsAdopt: true }, { id: "second", supportsAdopt: true }];
+  const extra = { id: "optional", supportsAdopt: false };
+  const full = [...core, extra];
+  let saved = extra.id;
+  const open = methods => resolveDefaultMethod(methods, saved);
+  for (const visible of [core, importMethods(full, { existing: "folder" })]) {
+    assert.equal(open(visible), core[0]);
+    assert.ok(visible.every(method => method.id !== saved));
+    assert.equal(open(full), extra);
+  }
+  saved = core[1].id;
+  assert.equal(open(core), core[1]);
+  assert.equal(open(full), core[1]);
 });
 
 test("drop handlers can decline, intercept once, or fall through to the current destination", () => {

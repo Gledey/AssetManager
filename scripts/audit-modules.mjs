@@ -56,9 +56,9 @@ if (!enabled("booth-catalog")) {
 }
 const handlers = readFileSync("src-tauri/src/main.rs", "utf8").split("generate_handler![")[1].split("])")[0];
 const commands = [...handlers.matchAll(/(?:#\[cfg\(feature = "([\w-]+)"\)\]\s*)?(?:extensions::\w+::)?(\w+)\s*(?:,|$)/g)];
-assert.equal(commands.length, 39);
-assert.equal(commands.filter(([, feature]) => !feature).length, 25);
-for (const command of ["adopt_booth_group", "check_merge_conflicts", "merge_into_asset"]) {
+assert.equal(commands.length, 40);
+assert.equal(commands.filter(([, feature]) => !feature).length, 26);
+for (const command of ["read_meta_info", "adopt_booth_group", "check_merge_conflicts", "merge_into_asset"]) {
   assert.ok(commands.some(([, feature, name]) => !feature && name === command));
 }
 for (const marker of ["合并到已有资源", "确认合并", "全部跳过"]) assert.ok(js.includes(marker), marker);
