@@ -61,7 +61,8 @@ React 视图 → 核心或扩展的 api.ts → Tauri invoke → main.rs
 | `useBoothPreview.ts` | 失焦请求、Promise 复用与过期结果隔离 |
 | `useFileDrop.ts` | WebView 外部拖放订阅、接收目标判断、路径合并及解绑 |
 | `useCardDrag.ts` | 指针捕获、阈值、命中检测、幽灵标签及取消清理 |
-| `titleFormat.ts` | 纯展示函数 `cleanCardTitle`，不参与持久化 |
+| `src/extensions/title-cleaner/` | 卡片标题分词、过滤脚本与原名回退 |
+| `src/extensions/auto-category/` | BOOTH 分类推荐脚本、路径清洗与已有分类匹配 |
 | `styles.css` | Tailwind 入口、主题变量、层级、拖放反馈、变更高亮和响应式布局 |
 
 ### Rust
@@ -77,7 +78,7 @@ React 视图 → 核心或扩展的 api.ts → Tauri invoke → main.rs
 | `library.rs` | 分类与资源 CRUD、打开本体。`check_adoptable_dir` 校验目录，`adopt_dir_in_place` 和 `unadopt_dir_in_place` 负责原地纳管、撤销和回滚 |
 | `metadata.rs` | 字段模型、TOML 解析和排序、有效封面、本体清单及更新 |
 | `folder_cover.rs` | Windows 专用文件属性、INI、Shell 通知与回滚快照 |
-| `booth.rs` | HTTP、商品缓存、分类映射、首图验证、导入、同步及来源回收 |
+| `booth.rs` | HTTP、商品缓存、原始分类、首图验证、导入、同步及来源回收 |
 | `version.rs` | 版本候选生成、噪声屏蔽、前缀与末尾规则 |
 | `tests.rs` | 仅测试构建引入，使用临时目录、商品样例和可替换的图片加载函数 |
 
@@ -217,6 +218,8 @@ library_root = "<LIBRARY_ROOT>"
 | `hideEmpty` | `false` | 仅隐藏侧栏中整棵子树无资源的分类 |
 | `preferAlias` | `true` | 卡片优先显示非空备注名 |
 | `cleanTitle` | `true` | 以原名显示卡片时启用净化 |
+| `autoCategoryEnabled` | `true` | 单件和批量 BOOTH 导入时推荐分类 |
+| `titleCleanerScript`、`autoCategoryScript` | 内置脚本 | 仅保存通过校验的自定义规则 |
 | `deleteSourceDefault` | `false` | 每次外部创建表单的回收复选框初值 |
 
 配色枚举依次为 `forest`、`teal`、`ocean`、`iris`、`amber`。新增配色需同时更新首屏白名单、App 选项和 CSS 的浅暗变量。`system` 监听 `prefers-color-scheme: dark`，切换固定模式时移除监听。
@@ -254,8 +257,7 @@ type Create = Fields & Origin & {
 type Import = Origin & { item_id: string, category: string, version_source?: string }
 type CreateResult = { rel_path: string, source_delete_failures: string[] }
 type BoothPreview = Pick<Fields, "name" | "url" | "author" | "published_at" | "is_adult" | "tags"> & {
-  item_id: string, booth_category: string, suggested_category: string
-  existing_category: string | null, has_cover: boolean
+  item_id: string, booth_category: string, has_cover: boolean
 }
 ```
 Rust 的 `AssetDetail.asset` 使用 Serde 展平，前端直接访问 `detail.name`。上面的 Detail 包含后端完整返回值，前端接口只声明目前实际使用的子集。`cover` 是配置值，`cover_path` 是解析后的本机文件路径，两者可能不同。
@@ -280,7 +282,7 @@ Rust 的 `AssetDetail.asset` 使用 Serde 展平，前端直接访问 `detail.na
 | `rename_category` | relPath, newName | string | 改目录名、子树键和忽略前缀 |
 | `delete_category` | relPath | void | 仅删除物理空目录 |
 | `detect_version` | sources, existing? | string | 识别本地版本，无结果为空字符串 |
-| `fetch_booth_preview` | url, fresh? | BoothPreview | 拉取或复用商品并匹配分类 |
+| `fetch_booth_preview` | url, fresh? | BoothPreview | 拉取或复用商品，返回原始分类 |
 | `import_booth` | request: Import | CreateResult | 使用缓存商品和版本源完成导入或纳管 |
 | `create_asset` | input: Create | CreateResult | 手动创建或纳管，可引用 Booth 首图 |
 | `update_asset` | relPath, patch, boothItemId? | void | 应用差异字段和封面，保持位置 |
@@ -335,7 +337,7 @@ await invoke("update_asset", {
 - 首图来自 `images[0].original`。预览仅回传 `has_cover`，不传下载地址。
 - `Pending` 用商品 ID 找到独立的互斥槽，保存共享 Product。
 - 普通命中复用缓存，`fresh=true` 强制请求。不同商品不共用单个网络锁。
-- 缓存没有磁盘持久化或定时失效。当前库的分类匹配在生成预览时重新计算。
+- 缓存没有磁盘持久化或定时失效。预览无需加载或锁定资源库。前端在显示和提交时调用 `host.suggestCategory(preview)`。
 
 ### 前端转换
 | 状态 | 携带内容 | 进入条件 |
@@ -356,17 +358,19 @@ await invoke("update_asset", {
 ## 三种创建方式
 | 模式 | 数据来源 | 本体处理 | 默认分类 |
 | --- | --- | --- | --- |
-| Booth 导入 | 缓存的商品与本地版本 | 复制选择列表 | 匹配已有一级分类或待建分类 |
+| Booth 导入 | 缓存的商品与本地版本 | 复制选择列表 | 推荐目标或当前分类，手选优先 |
 | 手动新建 | 用户表单，可带入预览和首图 | 复制选择列表 | 当前分类或已选推荐 |
 | 原地纳管 | 上述任一表单加 existing | 移动库内原件 | 原件当前父分类 |
 
 `CreateAssetModal` 默认提供「手填链接」和「本地录入」。启用 `booth-picker` 后增加「数据库识别」，选定商品后复用 BOOTH 预览。单件纳管也可使用这些方式。两个创建命令最终经过 `Pending::create`，返回最终资源键和来源回收失败列表。成功后关闭弹窗、清除搜索、恢复全部成人筛选并打开新详情。库外批量导入与库内批量纳管的流程见[批量导入](BOOTH_BATCH.md)。
 
 ### 分类决策
+以下映射由 `auto-category` 的默认脚本提供。[规则脚本](MODULARIZATION.md#规则脚本)可自定义。
+
 - `3D Props` 原样保留，`3D Models (Other)` 和空分类映射为 `Other`。
 - `3D Environments / World` 映射为 `Environments & World`。
 - 其他分类去掉可选前缀 `3D `，斜杠分段以 ` & ` 连接，再清洗目录名。
-- 自动匹配仅查看一级真实分类，忽略大小写并保留已有拼写。
+- 在完整分类树中忽略大小写匹配整个路径并保留已有拼写。手选优先（含根目录），原地纳管默认保留父目录。关闭推荐、未编译或无命中时沿用当前分类。
 - 点击节点即时选择。虚分类用内存路径表示，关闭浮层后已选路径仍生效。
 - 未选中的临时分支随浮层关闭丢弃。保存前不会为虚分类建立目录。
 - 详情编辑时 `original` 指向磁盘上的原分类，改选后原分类淡化。
@@ -513,20 +517,8 @@ Logo=.\_cover.png
 - 打开本体会启动系统关联程序。路径检查不代表文件内容可信。
 
 ## 显示与识别算法
-### titleFormat.ts
-卡片先判断 `preferAlias` 与去空白后的备注。命中时直接显示备注，不做净化。否则根据 `cleanTitle` 选择净化结果或原名。详情标题、排序和磁盘始终使用原名。
-
-1. 记 `original = raw.trim()`。去掉 Han、Hiragana、Katakana、Hangul 及长音符等，得到 `stripped`。
-2. 去除成对装饰包裹的 SALE、NEW、FREE、OFF 和百分比 OFF，忽略大小写。
-3. 将装饰符、扩展象形符、肤色修饰、区域指示符、ZWJ 与变体选择符替换为空格。
-4. 遍历字符，左括号入栈，记录括号与输出偏移。只有匹配栈顶的右括号才出栈。
-5. 清理括号内两端的斜杠、竖线、中点、连字符、逗号等残余分隔符。
-6. 丢弃空括号与纯促销括号，保留有效内容、原括号样式和有意义的内侧空格。
-7. 只把栈外字符写入 `body`。完整括号块在正文中留一个间隔，避免两边字母误拼。
-8. 折叠连续空白并去除首尾空格。`body` 匹配 `/\p{Script=Latin}{2,}/u` 时采用净化结果。
-9. 若没有移除任何中日韩文字，允许净化结果仅在括号内含连续拉丁字母。其他情况回退 `original`。
-
-括号表覆盖 `「」『』【】（）()[]〔〕《》〈〉〖〗｛｝{}`。不做机器翻译。例如 `【青空/Sky】Raincoat` 得到 `【Sky】Raincoat`，而 `【VRChat】雨衣` 保留原样。改动正则时留意重音字母、全角连接符和版本后缀，不能仅以非空判断净化成功。
+### 卡片标题净化
+若优先显示备注且备注非空，卡片直接显示备注。其他情况由 `cardTitleTransforms` 按序转换原名。`title-cleaner` 默认按符号与文字边界分词，递归处理成对括号，只保留含拉丁字母的词并过滤促销词。缺少连续两个拉丁字母、或原文含中日韩文字且仅剩括号时回退原名。详情、排序和磁盘不变。具体规则见[脚本说明](MODULARIZATION.md#规则脚本)。
 
 ### version.rs
 从候选路径提取末段，跳过没有可用名称的路径。目录保留原名。文件只剥离已知扩展名，避免把纯数字版本最后一段误当成扩展名。优先包为 `unitypackage zip 7z rar`。目录与优先包同级，稳定排序保持组内输入顺序。
@@ -557,7 +549,7 @@ Tauri 启动前运行 `pnpm dev`，开发服务使用固定端口 1420。只运�
 
 ### 按模块构建
 
-Core 以 `0d8d218` 的功能为边界，保留单件 BOOTH 流程、标题净化、文件夹封面与版本检测，以及后续的兼容修复。六项扩展在编译时选择。`pnpm build`、`pnpm tauri dev` 和 `pnpm tauri build` 默认全量。需要指定模块时从仓库根使用以下入口，逗号列表在 PowerShell 中加引号。
+Core 以 `0d8d218` 的功能为边界，保留单件 BOOTH 流程、文件夹封面与版本检测，以及后续的兼容修复。八项扩展在编译时选择。`pnpm build`、`pnpm tauri dev` 和 `pnpm tauri build` 默认全量。需要指定模块时从仓库根使用以下入口，逗号列表在 PowerShell 中加引号。
 
 ```powershell
 pnpm build:modules core
@@ -569,13 +561,13 @@ pnpm desktop:build full
 node scripts/audit-modules.mjs full
 ```
 
-`build:modules` 只构建前端，`desktop:dev` 和 `desktop:build` 同步传入 Vite 与 Cargo。省略参数时读取进程变量 `VITE_MODULES`，未设置时默认全量。预设支持 `lite` / `core` / 空字符串（不启用扩展）、`standalone`（独立版，启用 `archive-clues,booth-adopt,booth-batch,booth-picker`，不含远程数据库与联网补查）、`full` / `extensions`（全部 6 项）。自定义列表自动补齐依赖，但不可与预设混拼。比如 `booth-batch,name-search` 同时启用 `booth-picker` 和 `booth-catalog`。名称补查至少需要批量导入或原地纳管之一。切换组合后重启开发服务。
+`build:modules` 只构建前端，`desktop:dev` 和 `desktop:build` 同步传入 Vite 与 Cargo。省略参数时读取进程变量 `VITE_MODULES`，未设置时默认全量。预设支持 `core` / 空字符串（不启用扩展）、`lite`（`auto-category,title-cleaner`）、`standalone`（独立版，在精简版基础上增加 `archive-clues,booth-adopt,booth-batch,booth-picker`，不含远程数据库与联网补查）、`full` / `extensions`（全部 8 项）。自定义列表自动补齐依赖，但不可与预设混拼。比如 `booth-batch,name-search` 同时启用 `booth-picker` 和 `booth-catalog`。名称补查至少需要批量导入或原地纳管之一。切换组合后重启开发服务。
 
 Rust 按特性注册 12 个扩展命令。前端核心只调用 `src/core/api.ts` 中的 22 条命令，扩展命令封装在各模块的 `api.ts`。Core 和 UI 不能直接导入扩展。运行时通过 `virtual:modules` 使用构建时选中的静态入口。没有目录服务时，识别使用当前库的已有商品和别名，单件导入、同步和原地纳管仍会访问 BOOTH。
 
 扩展专属 CSS 由其入口导入，Tailwind 只扫描 core、ui 和启用的前端扩展目录。请让 `main.tsx` 先加载全局样式，以固定 Tailwind 的层叠顺序。
 
-嵌入前端时 `build.rs` 会将 `dist/modules.txt` 与 Cargo 实际启用的六个扩展特性比对，普通 `cargo check` 和测试无需先生成 dist。前端构建后用 `node scripts/audit-modules.mjs --web` 检查 JS、Worker 和样式。Windows 桌面构建后省略 `--web`（可选传入预期预设名如 `lite` / `standalone` / `full`），同时核对 Release EXE 的命令名、版本匹配及资源标记。静态审计无法代替原生交互测试。
+嵌入前端时 `build.rs` 会从 `dist/modules.txt` 取出 Rust 模块，按排序去重后与 Cargo 实际启用的六个扩展特性比对，普通 `cargo check` 和测试无需先生成 dist。前端构建后用 `node scripts/audit-modules.mjs --web` 检查 JS、Worker 和样式。Windows 桌面构建后省略 `--web`（可选传入预期预设名如 `lite` / `standalone` / `full`），同时核对 Release EXE 的命令名、版本匹配及资源标记。静态审计无法代替原生交互测试。
 
 #### Rust 扩展接口
 
@@ -601,7 +593,7 @@ Rust 按特性注册 12 个扩展命令。前端核心只调用 `src/core/api.ts
 
 #### 注册与依赖
 
-在 `src/extensions/<id>/index.ts` 默认导出 `defineExtension({...})`。在已有模块中增加界面时，只需修改该模块的声明和组件。新增独立编译开关时，还需在 `scripts/modules.mjs` 声明 `requires` 和 `entry: true`，同步 Cargo 特性、`build.rs` 白名单、测试与产物审计。只含 Rust 代码的开关省略 `entry`。
+在 `src/extensions/<id>/index.ts` 默认导出 `defineExtension({...})`。在已有模块中增加界面时，只需修改该模块的声明和组件。新增独立编译开关时，还需在 `scripts/modules.mjs` 声明 `requires` 和 `entry: true`，同时更新测试与产物审计。纯前端模块声明 `rust: false`，其余模块同步 Cargo 特性和 `build.rs` 白名单。只含 Rust 代码的开关省略 `entry`。
 
 核心只在 `registry.ts` 导入 `virtual:modules` 的 `extensions` 数组。必需依赖按 `requires` 直接导入。可选服务在模块的 `service.ts` 导出，在清单中指定 `service` 名并同步 `src/virtual-modules.d.ts`。例如 `catalogService` 和 `searchService` 仅在扩展内使用。关闭提供方时该导出为 `undefined`。避免先导入全部模块再通过运行时条件隐藏。
 
@@ -661,7 +653,7 @@ try {
 
 | Rust 用例 | 覆盖重点 |
 | --- | --- |
-| `booth_links_categories_and_local_versions` | 主站与店铺链接、错误域名、分类特例、两级版本规则及干扰过滤 |
+| `booth_links_and_local_versions` | 主站与店铺链接、错误域名、两级版本规则及干扰过滤 |
 | `preview_cache_virtual_import_and_manual_cover` | 缓存复用、指定第二个版本源、虚分类、索引锁定回滚、字段顺序、首图与 INI 属性 |
 | `legacy_fields_and_move_preserve_metadata` | 旧字段与注释、同步差异、封面字节变化和跳过、移动失败恢复、时间及清除封面 |
 | `scan_stops_at_assets_and_keeps_decisions` | 停止递归、散文件、忽略清空、纳管冲突与回滚、子目录候选和大小写改名 |

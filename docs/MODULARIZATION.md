@@ -40,6 +40,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 | `src/ui/` | 跨模块共享基础 UI 原语与 `primitives.css` | 绑定 5 套亮/暗配色 Token，零业务逻辑 |
 | `src/core/` | 核心宿主 `host.ts`、扩展契约 `extension.ts`、装配层 `registry.ts`、22 条核心 `api.ts`、主视图与内置导入方式 | 零具体扩展名硬编码 |
 | `src/extensions/<id>/` | 单个前端扩展的完整代码目录 | 必须包含 `index.ts`（默认导出 `defineExtension(...)`）；如有 IPC 必须收口在 `api.ts`；如有被其他扩展可选消费的能力放在 `service.ts`；纯逻辑保留在 `.ts` 供 Node 原生单测直接运行 |
+| `src/extensions/rules.ts` | 规则脚本共用的逐行解析、正则校验与本机存储 | 仅供扩展使用，不注册入口 |
 | `src/extensions/product.ts` | 跨扩展共享的纯类型定义 | 不含运行时代码或 IPC |
 | `src-tauri/src/` | Rust Core（`main.rs`、`host.rs`、`index_store.rs`、`scanner.rs`、`library.rs`、`metadata.rs`、`booth.rs`、`version.rs`、`folder_cover.rs`） | 仅 `main.rs` 接入 `extensions`，具体特性名只出现在命令注册表中 |
 | `src-tauri/src/extensions/` | Rust 扩展实现、`scan.rs`、`commands.rs`、`tests.rs` | `mod.rs` 按 `#[cfg(feature = "...")]` 条件加载 |
@@ -49,6 +50,8 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 
 | 模块 ID | 依赖（`requires`） | 前端入口 | 可选服务导出 | 可选 Rust 依赖 | 职责与扩展命令 |
 | :--- | :--- | :---: | :---: | :--- | :--- |
+| `title-cleaner` | 无 | 是 | — | 纯前端 | 卡片标题净化、脚本与试运行 |
+| `auto-category` | 无 | 是 | — | 纯前端 | 单件及批量导入分类推荐、脚本与试运行 |
 | `booth-catalog` | 无 | 是 | `catalogService` | `windows-sys`、`flate2`、`sha2` | 离线目录同步、凭据、编号核验、详情补取（4 命令） |
 | `booth-picker` | 无 | 是 | — | — | 本机商品线索、Worker 匹配、别名与反馈（`booth_clues`、`batch_clues`） |
 | `archive-clues` | `booth-picker` | 否（纯 Rust） | — | `flate2` | 只读压缩包与 UnityPackage 线索提取（0 新增命令） |
@@ -61,14 +64,15 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 ## 3. 编译期裁剪与双端同步机制
 
 1. **单源依赖闭包（`scripts/modules.mjs`）**：
-   - `resolveModules(input)` 展开预设或自定义列表，补齐依赖、去重并排序。`lite`、`core` 和空串仅启用核心。`standalone` 启用 `archive-clues,booth-adopt,booth-batch,booth-picker`。省略输入、`full` 和 `extensions` 启用全部 6 项。预设不能与扩展名混拼，未知名称、空列表项和缺少消费端的 `name-search` 均会报错。
+   - `resolveModules(input)` 展开预设或自定义列表，补齐依赖、去重并排序。`core` 和空串仅启用核心。`lite` 启用 `auto-category,title-cleaner`。`standalone` 在 `lite` 基础上增加 `archive-clues,booth-adopt,booth-batch,booth-picker`。省略输入、`full` 和 `extensions` 启用全部 8 项。预设不能与扩展名混拼，未知名称、空列表项和缺少消费端的 `name-search` 均会报错。
+   - `buildPlan(input)` 的 `enabled` 和 `selection` 含全部选中模块。`rustModules(enabled)` 排除标记为 `rust: false` 的纯前端扩展，得到 `cargoFeatures`。`cargoArgs` 仅根据这些特性组装。`core` 和 `lite` 都只传 `--no-default-features`，纯前端模块无需在 Cargo 中占位。
    - `registrySource(enabled)` 为 Vite 虚拟模块 `virtual:modules` 生成**纯静态导入**（严禁动态 `import()` 遗留独立 chunk）：
      - `extensions`：仅包含已启用前端扩展的 `ExtensionDefinition` 冻结数组；
      - `enabledExtensions` / `hasExtension(id)`；
      - 可选服务常量（如 `catalogService`、`searchService`）：启用时 `export * as <service> from ".../service.ts"`，未启用时 `export const <service> = undefined;`。
    - `styleSources(enabled)` 替换 `src/styles.css` 中的 `/* module sources */`，仅生成 `core`、`ui` 与已启用前端扩展目录的 Tailwind v4 `@source`，彻底杜绝未启用模块的样式泄漏。
 2. **前后端构建一致性门禁（`src-tauri/build.rs`）**：
-   - Vite 构建产出 `dist/modules.txt`；非开发态嵌入前端资源时，`build.rs` 比对 `dist/modules.txt` 与 Cargo 实际启用的 6 项特性白名单，不一致直接中止编译。
+   - Vite 构建产出 `dist/modules.txt`；非开发态嵌入前端资源时，`build.rs` 按 6 项 Rust 白名单提取、去重并排序，再与 Cargo 实际启用的特性比对，不一致直接中止编译。
 3. **常用构建与审计命令**：
    ```powershell
    pnpm build:modules core                                       # 仅构建纯 Core 前端
@@ -97,6 +101,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 | :--- | :--- | :--- |
 | **只读实时状态** | `scan`、`root`、`activeCategory`、`selectedAsset`、`busy`、`revision`、`deleteSourceDefault` | 首次选库前 `scan` 为 `undefined`，`root` 为 `""` |
 | **核心文件操作** | `api`（22 条核心命令）、`pickFiles(opts)`、`pickCover()` | `pickFiles` 恒返回 `string[]`（取消为空数组）；扩展自有命令必须收口在各自 `api.ts` |
+| **分类推荐** | `suggestCategory(preview)` | 按顺序询问可用的分类解析器，未命中返回 `undefined`。单件和批量导入共用此入口 |
 | **事务与刷新** | `run(action)`、`refresh(category?, selection?, regroup?)` | `run` 保证进程内串行互斥与统一错误提示，避免嵌套调用；变更磁盘后按需调用 `refresh` |
 | **导航与视图** | `selectCategory(path)`、`selectAsset(relPath)`、`openCreate(opts?)`、`openDiscover()` | `openCreate` 支持 `{ sources, existing, forceSingle, category }` |
 | **弹窗与反馈** | `openModal(id, payload?)`、`closeModal()`、`notify(msg, opts?)`、`finishImport(cat, rel, notice?)` | `notify` 支持 `kind: "toast" | "modal" | "error"`；导入完成后统一调用 `finishImport` 防止刷新报错导致重复提交 |
@@ -132,9 +137,37 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 | `importMethods` | `ImportContext`（`ImportMethodSpec`） | 新建/纳管弹窗的导入方式选项；Core 内置 `booth-link`（20）与 `manual`（30）；按 `supportsAdopt` 自动过滤原地纳管态 |
 | `importEnhancers` | `ImportContext` + render prop `children(extras)` | 非侵入增强已有导入方式（附加控件、提交前校验 `validate`、提交成功回调 `confirmed`） |
 | `importSourceControls` | `ImportContext` + 可选 `probe` | 共享来源拖放区正下方的扩展控件；首个匹配的 `probe` 可异步探测来源（如自动拆分多商品目录） |
+| `cardTitleTransforms` | `transform(title, asset)` | 优先显示的非空备注直接返回。其他标题按顺序传给各个匹配的转换器 |
+| `categoryResolvers` | `resolve(input)` | 接受原始商品分类、名称、作者、标签、分级、网址、商品编号和完整分类路径列表。采用第一个非空结果 |
 | `fileDropHandlers` | `{ host, destination, paths }` + 可选 `hint` | 统一外部文件拖放路由器；`handle` 同步返回 `true` 表示接管，`false` 交给下一个，全部放行则走 Core 默认新建/追加 |
 | `discoverySummary` | `format(scan)` | 顶栏「新发现」徽章摘要文案（取首个匹配项） |
 | `discoveryWorkbenches` | `WorkbenchProps & HostProps` + `canHandle(scan)` | 「新发现」抽屉工作台（取首个 `canHandle(scan)` 为真的实现，否则回退 Core 默认列表） |
+
+### 规则脚本
+
+两个扩展都通过 `settingsSections` 提供独立开关和可折叠的 `RuleScriptEditor`。`cardTitleTransforms` 与 `categoryResolvers` 可提供 `subscribe(listener)`，返回取消订阅函数。保存时通知已挂载的消费者。未编译时不显示对应设置，也不清除本机偏好。
+
+脚本按行解析，空行与以 `#` 开头的注释行跳过。正则标志仅支持 `i`、`u`。试运行仅使用编辑区草稿和示例数据，不发网络请求、不创建目录。语法错误会显示行号并阻止应用，已保存的无效脚本在读取时回退内置默认值。「恢复默认」先重置草稿，再点「应用」保存。
+
+**标题净化**沿用 `cleanTitle` 开关，脚本保存在 `titleCleanerScript`。默认脚本见 `src/extensions/title-cleaner/cleaner.ts`。空白、符号和中日韩文字与拉丁字母或数字的交界处分词，保留词内连字符、撇号、小数点、& 和紧贴的百分号。成对括号递归分词，未闭合的开括号只分隔正文。`drop non-latin` 删除不含拉丁字母的词。`exact:` 和 `contains:` 忽略大小写。`bracket:` 匹配已经清洗过的整组括号内容。无连续两个拉丁字母或含中日韩文字的原名清洗后仅剩括号时回退原名。
+
+在默认脚本后追加下列规则，可过滤指定促销词和括号说明。
+
+~~~text
+drop exact:promo
+drop contains:discount
+drop bracket:/^limited edition$/i
+~~~
+
+**自动分类**通过 `autoCategoryEnabled` 和 `autoCategoryScript` 保存偏好。默认脚本见 `src/extensions/auto-category/resolver.ts`。支持 `category`、`name`、`author`、`tag`（任一标签）、`url`、`adult`（true/false）。`=` 和 `~` 分别表示忽略大小写的精确匹配和包含匹配。正则直接跟在字段后。多条件用 `&&` 连接，首条匹配生效，建议把自定义规则放在默认规则之前。
+
+~~~text
+tag = "Hair" && name /luna/i => Clothing/Hair
+author ~ Studio && adult = false => Studio/{category}
+* => {category_no_3d}
+~~~
+
+目标用 `/` 划分子目录。`{category}` 保留原分类名，`{category_no_3d}` 先去掉 `3D ` 前缀。原分类中的斜杠转为 ` & `，无效分类值回退 `Other`。每段替换 Windows 非法字符，拒绝空段、点目录、设备名和保留文件名。优先复用库中大小写无关的完整路径。手选分类（含根目录）始终优先，原地纳管默认留在原父目录，其他导入无推荐时沿用当前分类。
 
 ### 5.3 典型扩展开发示例
 
@@ -236,6 +269,7 @@ export default defineExtension({
    - 右键菜单：`ContextMenu` + `MenuGroups`（自动边界防溢出与分组分隔线）；
    - 模式切换：`SegmentedControl`（基于 `grid-auto-flow: column` 自动均分任意项数，少于 2 项自动隐藏）；
    - 设置与折叠：`SettingsSection`、`ToggleRow`、`DisclosureCard`；
+   - 脚本编辑器 `RuleScriptEditor` 组合折叠卡片、等宽编辑区、校验提示、预览与操作栏，由调用方提供 `parse`、`preview`、`save` 和默认文本。
    - 状态与进度：`StatusBanner`（支持 `error` 态）、`ProgressPanel`、`EmptyState`、`ActionBar`、`useClipboard`。
 2. **禁止裸写非规范样式与硬编码色值**：
    - 所有颜色、圆角、边框与阴影必须绑定 `src/styles.css` 与 `src/ui/primitives.css` 的 CSS 变量，确保 **5 套双模式配色**（`forest`、`teal`、`ocean`、`iris`、`amber`）在浅色/暗色下文字对比度均达标（`> 4.5:1`）。
@@ -287,7 +321,7 @@ export default defineExtension({
 
 - [ ] **1. 确认边界与依赖**：确认模块仅依赖 Core 或已有扩展的合法 DAG，所有磁盘/元数据变更均经由 Core 标准接口完成，不绕过 Core 更改文件结构标准，严守所见即所得与纯 Core 双向兼容。
 - [ ] **2. 创建前端扩展目录**：新增 `src/extensions/<id>/index.ts`（默认导出 `defineExtension(...)`）、`api.ts`（如有 IPC）、`service.ts`（如对外提供可选服务）及扩展样式。
-- [ ] **3. 登记构建清单与类型**：更新 `scripts/modules.mjs` 的 `modules` 表（`requires`、`entry`、可选 `service`）与 `src/virtual-modules.d.ts`。
+- [ ] **3. 登记构建清单与类型**：更新 `scripts/modules.mjs` 的 `modules` 表（`requires`、`entry`、可选 `rust: false` 与 `service`）与 `src/virtual-modules.d.ts`。
 - [ ] **4. 接入 Rust 后端（如需要）**：在 `src-tauri/src/extensions/` 实现逻辑与命令，更新 `src-tauri/Cargo.toml` `[features]`、`src-tauri/src/main.rs` 的 `generate_handler![]` 与 `src-tauri/build.rs` 扩展白名单。
 - [ ] **5. 遵守 UI 与无损规范**：复用 `src/ui/` 原语与主题 Token，确认关闭扩展时无空槽、无残留数据损坏。
 - [ ] **6. 补齐边界与功能单测**：更新 `tests/modules.test.mjs`、`tests/extensionBoundaries.test.mjs`、模块纯逻辑单测及 Rust 单元测试。
@@ -296,10 +330,10 @@ export default defineExtension({
   ```powershell
   pnpm exec tsc --noEmit
   node --test tests/*.test.mjs
-  pnpm build:modules core
-  node scripts/audit-modules.mjs --web
-  pnpm build:modules full
-  node scripts/audit-modules.mjs --web
+  foreach ($preset in "core","lite","standalone","full") {
+      pnpm build:modules $preset
+      node scripts/audit-modules.mjs --web $preset
+  }
   Push-Location src-tauri
   try {
       cargo check --locked
