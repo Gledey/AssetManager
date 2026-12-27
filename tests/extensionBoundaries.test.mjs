@@ -14,7 +14,7 @@ const read = path => readFileSync(new URL(path, sourceRoot), "utf8");
 
 test("every valid module closure registers only its own frontend and style entries", () => {
   const ids = Object.keys(modules);
-  assert.equal(2 ** ids.length, 256);
+  assert.equal(2 ** ids.length, 512);
   for (let mask = 0; mask < 2 ** ids.length; mask++) {
     const selected = ids.filter((_, i) => mask & (1 << i));
     const input = selected.join(",");
@@ -53,7 +53,7 @@ test("static imports follow the DAG and each command has a single API owner", ()
     const owner = path.startsWith("extensions/") ? path.split("/")[1] : "core";
     const dependencies = modules[owner]?.requires ?? [];
     const isolated = path.startsWith("core/") || path.startsWith("ui/");
-    const bindings = new Set(["cleanTitle", "cleanCardTitle", "autoCategoryEnabled", "picker", "catalog", "batchImport", "adopt", "search", "catalogService", "searchService"]);
+    const bindings = new Set(["cleanTitle", "cleanCardTitle", "autoCategoryEnabled", "picker", "catalog", "batchImport", "batchMatcher", "adopt", "search", "catalogService", "searchService"]);
     if (isolated) {
       for (const id of Object.keys(modules)) assert.ok(!ast.text.includes(id), path + " -> " + id);
     }
@@ -71,6 +71,7 @@ test("static imports follow the DAG and each command has a single API owner", ()
           assert.deepEqual(names, ["extensions"]);
         } else {
           const allowed = {
+            batchMatcher: ["batch-import"],
             catalogService: ["booth-picker", "booth-batch", "booth-adopt"],
             searchService: ["booth-batch", "booth-adopt"],
             hasExtension: ["booth-catalog"],
@@ -101,7 +102,8 @@ test("static imports follow the DAG and each command has a single API owner", ()
     visit(ast);
   }
   assert.deepEqual(coreImports, ["core/registry.ts"]);
-  assert.equal(owners.size, 36);
+  assert.equal(owners.size, 38);
+  for (const cmd of ["export_batch_mapping", "import_batch_mapping"]) assert.equal(owners.get(cmd), "batch-import");
   assert.equal([...owners.values()].filter(id => id === "core").length, 24);
   for (const name of ["check_merge_conflicts", "merge_into_asset"]) {
     assert.equal(owners.get(name), "core");
@@ -110,10 +112,12 @@ test("static imports follow the DAG and each command has a single API owner", ()
   assert.doesNotMatch(read("extensions/booth-picker/BoothSuggestions.tsx"), /库中已有该商品|duplicate/);
   const handler = read("../src-tauri/src/main.rs").split("generate_handler![")[1].split("])")[0];
   const commands = [...handler.matchAll(/(?:#\[cfg\(feature = "([\w-]+)"\)\]\s*)?(?:extensions::\w+::)?(\w+)\s*(?:,|$)/g)];
-  assert.equal(commands.length, 36);
+  assert.equal(commands.length, 38);
   assert.deepEqual(new Map(commands.map(([, feature, name]) => [name, feature ?? "core"])), owners);
   assert.doesNotMatch(read("styles.css"), /\.batch-import|\.scan-depth/);
-  assert.match(read("extensions/booth-batch/batch.css"), /\.batch-import/);
+  assert.match(read("extensions/batch-import/batch.css"), /\.batch-import/);
+  assert.doesNotMatch(read("extensions/batch-import/batch.css"), /\.scan-depth/);
+  assert.match(read("extensions/booth-batch/controls.css"), /\.scan-depth/);
 });
 
 test("Rust core owns library writes and only the handler names extension features", () => {

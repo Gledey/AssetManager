@@ -3,17 +3,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildPlan, modules, registrySource, resolveModules, rustModules, styleSources } from "../scripts/modules.mjs";
 
-test("full includes eight modules, lite only includes web rules and core is empty", () => {
+test("full includes nine modules, lite includes manual batch import and web rules and core is empty", () => {
   const full = Object.keys(modules).sort();
-  assert.equal(full.length, 8);
+  assert.equal(full.length, 9);
   for (const preset of [undefined, "full", "extensions"]) {
     assert.deepEqual(resolveModules(preset), full);
   }
-  const lite = ["auto-category", "title-cleaner"];
+  const lite = ["auto-category", "batch-import", "title-cleaner"];
   assert.deepEqual(buildPlan("lite"), {
-    enabled: lite, selection: lite.join(","), cargoFeatures: [], cargoArgs: ["--no-default-features"],
+    enabled: lite, selection: lite.join(","), cargoFeatures: ["batch-import"],
+    cargoArgs: ["--no-default-features", "--features", "batch-import"],
   });
-  for (const id of lite) {
+  for (const id of ["auto-category", "title-cleaner"]) {
     assert.deepEqual(resolveModules(id), [id]);
     assert.deepEqual(buildPlan(id).cargoFeatures, []);
     assert.equal(modules[id].rust, false);
@@ -26,7 +27,7 @@ test("full includes eight modules, lite only includes web rules and core is empt
 });
 
 test("standalone enables all local extensions and excludes both catalog services", () => {
-  const cargoFeatures = ["archive-clues", "booth-adopt", "booth-batch", "booth-picker"];
+  const cargoFeatures = ["archive-clues", "batch-import", "booth-adopt", "booth-batch", "booth-picker"];
   const enabled = [...cargoFeatures, "auto-category", "title-cleaner"].sort();
   const selection = enabled.join(",");
   assert.deepEqual(buildPlan("standalone"), {
@@ -37,7 +38,8 @@ test("standalone enables all local extensions and excludes both catalog services
 });
 
 test("Cargo and Vite share the same sorted dependency closure", () => {
-  for (const id of ["archive-clues", "booth-batch", "booth-adopt"]) {
+  assert.deepEqual(resolveModules("booth-batch"), ["batch-import", "booth-batch", "booth-picker"]);
+  for (const id of ["archive-clues", "booth-adopt"]) {
     assert.deepEqual(resolveModules(id), [id, "booth-picker"]);
   }
   assert.deepEqual(resolveModules("booth-catalog"), ["booth-catalog"]);
@@ -49,7 +51,7 @@ test("Cargo and Vite share the same sorted dependency closure", () => {
 
 test("name search needs a consumer and automatically includes catalog and picker", () => {
   for (const id of ["booth-batch", "booth-adopt"]) {
-    assert.deepEqual(resolveModules("name-search," + id), [id, "booth-catalog", "booth-picker", "name-search"]);
+    assert.deepEqual(resolveModules("name-search," + id), [...(id === "booth-batch" ? ["batch-import"] : []), id, "booth-catalog", "booth-picker", "name-search"]);
   }
   for (const input of ["name-search", "name-search,booth-catalog,archive-clues"]) {
     assert.throws(() => resolveModules(input), /booth-batch.*booth-adopt/);
@@ -78,12 +80,13 @@ test("the virtual registry and Tailwind sources only reference enabled entries",
   assert.deepEqual(empty.extensions, []);
   assert.ok(Object.isFrozen(empty.extensions));
   assert.equal(empty.catalogService, undefined);
+  assert.equal(empty.batchMatcher, undefined);
   assert.equal(empty.searchService, undefined);
   const full = registrySource(resolveModules());
   assert.match(full, /import .* from "\/src\/extensions\/name-search\/index.ts"/);
   assert.doesNotMatch(full, /import\(/);
   const css = styleSources(resolveModules("booth-batch"));
-  for (const path of ["core", "ui", "extensions/booth-picker", "extensions/booth-batch"]) {
+  for (const path of ["core", "ui", "extensions/booth-picker", "extensions/batch-import", "extensions/booth-batch"]) {
     assert.ok(css.includes(`@source "./${path}";`));
   }
   assert.doesNotMatch(css, /name-search|booth-catalog|@source "\.\/"/);
@@ -96,6 +99,7 @@ test("Cargo feature declarations match the build manifest", () => {
   const features = Object.fromEntries([...section.matchAll(/^([\w-]+)\s*=\s*(\[.*\])/gm)]
     .map(([, id, list]) => [id, JSON.parse(list).filter(dep => !dep.startsWith("dep:")).sort()]));
   assert.deepEqual(features.default, ["extensions"]);
+  assert.equal(features.extensions.length, 7);
   assert.deepEqual(features.extensions, rustModules(resolveModules()));
   for (const [id, { requires }] of Object.entries(modules)) {
     if (modules[id].rust === false) assert.equal(features[id], undefined);

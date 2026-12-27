@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { resolverSource, loadCatalog, syncCatalog } from "../src/extensions/booth-catalog/catalogStore.ts";
-import { importBatch } from "../src/extensions/booth-batch/importBatch.ts";
-import { groupVersions } from "../src/extensions/booth-batch/versionGroups.ts";
+import { importBatch } from "../src/extensions/batch-import/importBatch.ts";
+import { groupVersions } from "../src/extensions/batch-import/versionGroups.ts";
 import { chooseConflict, commitMerge, mergeDecisions, prepareMerge } from "../src/core/merge.ts";
 import { findDuplicateInCategory, findOtherDuplicates, duplicateTarget as coreDuplicateTarget, conflictMessage } from "../src/core/itemId.ts";
 import { duplicateTarget, itemId } from "../src/extensions/booth-picker/boothProducts.ts";

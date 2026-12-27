@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupVersions, compareVersions } from "../src/extensions/booth-batch/versionGroups.ts";
+import { groupVersions, compareVersions } from "../src/extensions/batch-import/versionGroups.ts";
 
 const rows = [
   { id: "42", path: "a/Dress_v2.9.zip", version: "2.9" },
