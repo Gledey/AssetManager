@@ -3,6 +3,7 @@
 
 ## 阅读路线
 - 初次接手，先读[运行模型](#运行模型)、[文件地图](#文件地图)和[磁盘契约](#磁盘契约)。
+- 开发新功能或扩展模块，先读[模块化架构标准与扩展开发规范](MODULARIZATION.md)与[扩展模块开发指南](#扩展模块开发指南)，再按[模块组合](#按模块构建)验证。
 - 排查资源缺失，读[扫描和发现](#扫描和发现)与[文件系统提交](#文件系统提交)。
 - 修改字段，交叉核对[接口数据](#接口数据)、[命令清单](#命令清单)与[编辑和同步](#编辑和同步)。
 - 修改导入，重点读[商品预览状态机](#商品预览状态机)和[三种创建方式](#三种创建方式)。
@@ -44,14 +45,17 @@ React 视图 → 核心或扩展的 api.ts → Tauri invoke → main.rs
 | `api.ts` | TypeScript 数据契约、命令封装、文件对话框、路径拆分与分类扁平化 |
 | `shared.tsx` | 封面、共享字段及标签解析 |
 | `itemId.ts` | 单件 BOOTH 链接解析，供核心与识别功能复用 |
-| `slots.ts` | 组合应用副作用、工具栏、设置、发现摘要和三栏展示策略 |
+| `host.ts` | `CoreHost` 只读状态、核心操作、文件选择及 React 上下文 |
+| `extension.ts` | `defineExtension`、各槽位类型及排序、过滤、分组、拖放分流的纯函数 |
+| `registry.ts` | 核心唯一的 `virtual:modules` 入口，聚合启用的扩展，选择展示策略并渲染组件 |
 | `src/ui/` | 通用对话框、上下文菜单、剪贴板、分段选择、开关、折叠卡片、进度与状态 |
 | `src/extensions/<id>/` | 每个扩展的静态入口、专属 IPC 和功能组件，模块清单见下方构建说明 |
 | `SidebarTree.tsx` | 子树计数、隐藏空分类、独立搜索、折叠、行内改名及拖动目标 |
 | `CategoryTreePicker.tsx` | 从真实路径和虚路径生成可搜索树，管理浮层和原分类标识 |
 | `AssetGrid.tsx` | 计算可见集合、排序、标题选择、卡片快捷操作、右键菜单与同步入口 |
 | `AssetDetail.tsx` | 只读与编辑切换、本体图标、版本重识别、差异补丁、封面及删除确认 |
-| `CreateAssetModal.tsx` | Booth、手动、纳管共用表单，合并版本源、封面和分类选择 |
+| `CreateAssetModal.tsx` | 通用导入外壳，组合导入方式、增强组件、来源区、版本源、分类和提交反馈 |
+| `importMethods.tsx` | 「手填链接」「本地录入」的标准声明、BOOTH 共用提交及冲突复核 |
 | `UntrackedDrawer.tsx` | 区分缺标记目录、待定目录与散文件，分派纳管、确认和忽略 |
 | `BoothSyncModal.tsx` | 固定同步范围、确认、串行进度、错误汇总及完成后刷新 |
 | `useBoothPreview.ts` | 失焦请求、Promise 复用与过期结果隔离 |
@@ -237,7 +241,7 @@ type Tree = { explicit?: boolean, categories?: Record<string, Tree>, assets?: st
 type Discovery = { rel_path: string, is_dir: boolean, has_direct_files: boolean, folder_id: string | null }
 type Scan = {
   library_root: string, tree: Tree, assets: Asset[], untracked_dirs: Discovery[]
-  missing_toml_dirs: string[], ignored_count: number, product_roots: Record<string, string>
+  missing_toml_dirs: string[], ignored_count: number
 }
 type Patch = Partial<Fields> & { cover_path?: string, clear_cover?: boolean }
 type Origin = {
@@ -296,7 +300,7 @@ await invoke("update_asset", {
 新增命令时同步检查注册、参数命名、返回序列化、前端封装和错误展示。系统文件选择由 dialog 插件承担，不计入上述应用命令。
 
 ## 扫描和发现
-以下为 Core 的扫描规则。`Library::scan_with` 负责文件访问，Core 使用空策略 `()`。启用 `booth-adopt` 时，`extensions/scan.rs` 提供编号探测、单包目录识别、旧记录归组及按需重新归组策略，详见[原地批量纳管](BOOTH_BATCH.md#资源库内已有下载目录)。
+以下为 Core 的扫描规则。`Library::scan_with` 负责文件访问，Core 使用空策略 `()`。启用 `booth-adopt` 时，`extensions/scan.rs` 通过 `ScanPolicy` 探测编号和目录边界、识别单包目录，并按 `regroup` 请求重新识别历史分类。若子目录已有 `_meta.toml` 或存在待恢复的标记，扫描会保留这些记录，父目录不会成为待纳管项。其他散文件仍在「新发现」中单列，详见[原地批量纳管](BOOTH_BATCH.md#资源库内已有下载目录)。
 
 1. `App` 先读当前库配置，空配置进入选择库界面。
 2. 选库时校验目录存在、可读、没有资源标记且不包含程序数据目录。
@@ -460,7 +464,7 @@ await invoke("update_asset", {
 - Windows 主窗口保持 `dragDropEnabled: true`，用 `getCurrentWebview().onDragDropEvent` 接收真实来源路径。
 - `enter` 含路径，`over` 只有位置，`drop` 提供最终列表，`leave` 清除高亮。
 - 监听注册是异步的。组件提前卸载时也要在注册完成后释放监听。
-- 空闲主窗口接收后打开创建弹窗。已打开的创建弹窗合并路径，触发版本识别。
+- 先交给 `fileDropHandlers`。无人接管时，空闲主窗口打开创建弹窗，已打开的创建弹窗合并路径并触发版本识别。启用批量导入时，主窗口拖入 2 至 10000 个去重后的来源直接进入批量预览。
 - 原地纳管、忙碌状态、编辑和其他弹窗不接收快捷导入。
 - 去重仅规范化比较键的斜杠、末尾分隔符与大小写，提交仍用原始路径。
 - 原生浏览分别选择文件和文件夹。混合来源可多次添加或一次拖入。
@@ -566,7 +570,7 @@ node scripts/audit-modules.mjs
 
 Rust 按特性注册 12 个扩展命令。前端核心只调用 `src/core/api.ts` 中的 22 条命令，扩展命令封装在各模块的 `api.ts`。Core 和 UI 不能直接导入扩展。运行时通过 `virtual:modules` 使用构建时选中的静态入口。没有目录服务时，识别使用当前库的已有商品和别名，单件导入、同步和原地纳管仍会访问 BOOTH。
 
-新增前端扩展时，在 `scripts/modules.mjs` 中声明依赖、`entry: true` 和唯一的 `binding`，从 `src/extensions/<id>/index.ts` 导出组件或服务，并在 `src/virtual-modules.d.ts` 补充类型。扩展专属 CSS 由其入口导入，Tailwind 只扫描 core、ui 和启用的前端扩展目录。请让 `main.tsx` 先加载全局样式，以固定 Tailwind 的层叠顺序。
+扩展专属 CSS 由其入口导入，Tailwind 只扫描 core、ui 和启用的前端扩展目录。请让 `main.tsx` 先加载全局样式，以固定 Tailwind 的层叠顺序。
 
 嵌入前端时 `build.rs` 会将 `dist/modules.txt` 与 Cargo 实际启用的六个扩展特性比对，普通 `cargo check` 和测试无需先生成 dist。前端构建后用 `node scripts/audit-modules.mjs --web` 检查 JS、Worker 和样式。Windows 桌面构建后省略 `--web`，同时核对 Release EXE 的命令名及资源标记。静态审计无法代替原生交互测试。
 
@@ -574,7 +578,7 @@ Rust 按特性注册 12 个扩展命令。前端核心只调用 `src/core/api.ts
 
 | 特性 | 作用与命令 |
 |---|---|
-| 无扩展 | 保留 22 个核心命令，含单件 BOOTH、版本检测和文件夹封面。扫描忽略 `regroup`，保留分类的 `explicit`，返回空的 `product_roots` 和空编号。 |
+| 无扩展 | 保留 22 个核心命令，含单件 BOOTH、版本检测和文件夹封面。扫描忽略 `regroup`，保留分类的 `explicit`，发现项的 `folder_id` 为 `null`。 |
 | `booth-picker` | 提供 `booth_clues` 与共享的 `batch_clues`。 |
 | `archive-clues` | 为 picker 提供只读压缩包文件名和说明文档，不增加命令。 |
 | `booth-batch` | 提供 `split_booth_folder`。 |
@@ -587,6 +591,50 @@ Rust 按特性注册 12 个扩展命令。前端核心只调用 `src/core/api.ts
 `batch_clues` 每次最多 128 项。外部来源传 `{paths}`（绝对路径）。库内待纳管项传 `{root, paths}`，其中 root 为扫描返回的 library_root，paths 为以 `/` 分段的库内相对路径。后端核对当前库和父分类，拒绝链接、越界、已注册或已忽略的目标。不要自行拼接 Windows 绝对路径。
 
 每批共用 30 秒协作式预算。可选传入唯一的 `requestId`，取消时通过 Tauri event API 调用 `emit("cancel-batch-clues", requestId)`。取消、超时或校验失败会拒绝整批，成功结果仍按输入顺序返回 `[Clues, string][]`。普通文件 I/O 结束后才能检查取消，前端仍需丢弃过期响应。
+
+### 扩展模块开发指南
+
+完整的架构红线、槽位速查表、代码示例、统一 UI 规范与新增模块 Checklist 见独立专题文档：[模块化架构标准与扩展开发规范](MODULARIZATION.md)。以下为开发速览：
+
+#### 注册与依赖
+
+在 `src/extensions/<id>/index.ts` 默认导出 `defineExtension({...})`。在已有模块中增加界面时，只需修改该模块的声明和组件。新增独立编译开关时，还需在 `scripts/modules.mjs` 声明 `requires` 和 `entry: true`，同步 Cargo 特性、`build.rs` 白名单、测试与产物审计。只含 Rust 代码的开关省略 `entry`。
+
+核心只在 `registry.ts` 导入 `virtual:modules` 的 `extensions` 数组。必需依赖按 `requires` 直接导入。可选服务在模块的 `service.ts` 导出，在清单中指定 `service` 名并同步 `src/virtual-modules.d.ts`。例如 `catalogService` 和 `searchService` 仅在扩展内使用。关闭提供方时该导出为 `undefined`。避免先导入全部模块再通过运行时条件隐藏。
+
+同一槽位内的 `id` 要唯一。建议加模块前缀。`order` 从小到大排列，默认 100，同值保留声明顺序。`when(ctx)` 在渲染或分流前判断，应保持纯函数。下面的示例只用核心 API，在资源右键菜单中添加操作。
+
+```ts
+import { defineExtension } from "../../core/extension";
+
+export default defineExtension({
+  id: "example",
+  assetContextMenu: [{
+    id: "example:inspect", group: "extension", order: 20, label: "查看资源路径",
+    when: ({ host }) => !host.busy,
+    action: ({ host, asset }) => host.notify(asset.rel_path, { kind: "modal", title: "资源路径" }),
+  }],
+});
+```
+
+#### 宿主与界面
+
+组件从参数 `{ host }` 或 `useCoreHost()` 取得当前 `CoreHost`。读取 `scan`、`root`、`activeCategory`、`selectedAsset`、`busy`、`revision` 和 `deleteSourceDefault`。首次选库前 `scan` 为空。通过 `host.api` 调用核心命令，`pickFiles` 始终返回路径数组，取消时为空数组。`pickCover` 返回封面路径或空值。扩展自己的 IPC 保留在所属模块的 `api.ts`。
+
+- 用 `host.run(async () => {...})` 串行处理库操作。忙时不重复执行，避免嵌套调用。变更后按需 `await host.refresh(category, selection, regroup)`。导航使用 `selectCategory`、`selectAsset`、`openCreate` 和 `openDiscover`。`notify` 默认显示短提示，也能指定 `modal` 或 `error`。
+- `effects[].start(current)` 可返回清理函数，长期回调用 `current()` 取得最新宿主。`toolbarActions` 和 `settingsSections` 接收 `{ host }`。用 `host.openModal(id, payload)` 打开对应 `modals` 组件，组件接收 `{ host, payload }`，关闭时调用 `host.closeModal()`。
+- `assetContextMenu` 和 `categoryContextMenu` 分别提供 `asset` 或 `path, empty`。分组顺序为 `open → copy → edit → extension → danger`。组内按 `order` 排序，只在相邻非空组之间绘制分隔线。上面的「查看资源路径」示例使用当前卡片的 `asset.rel_path`。
+- `gridActions` 取得当前可见资源，内置「同步 Booth」也走此槽位。`detailSections` 使用 `top` 或 `bottom`，`detailActions` 使用 `read` 或 `edit-toolbar`。
+- 每个带 `_meta.toml` 的资源目录对应一张卡片。分类计数累加子树内的资源目录数，网格按筛选结果逐项展示。即使 BOOTH ID 相同，也按各自的 `rel_path` 选中、编辑、移动和同步。`cardBadges` 只接收 `{ host, asset }`，为当前卡片添加角标。
+- `discoverySummary` 与满足 `canHandle(scan)` 的 `discoveryWorkbenches` 均取第一个匹配项，缺省使用核心视图。
+
+#### 自定义导入与文件拖放
+
+新增导入方式时提供 `ImportMethodSpec`，包括 `id`、`label`、`order`、`title`、`submitLabel`、`supportsAdopt`、`Component`、`ready` 和 `submit`。参照 `importMethods.tsx` 中的两个内置方式。外壳筛掉不支持单件原地纳管的方式，按剩余数量布局。组件使用共享来源、分类、版本源和预览状态。`submit` 返回 `CreateResult`，成功后外壳负责关闭、刷新和选中资源。
+
+`importEnhancers` 通过子渲染函数提供附加控件、提交前校验与成功回调。数据库识别和手填链接共用 `submitBooth`，即使失焦预览尚未完成也会在提交前按最终商品和分类复核重复项。只有提交成功后才确认别名。`importSourceControls` 负责来源区下方的操作，首个匹配的 `probe` 可异步探测来源。切换方式、来源或关闭时丢弃旧结果。
+
+`useFileDrop.ts` 维护唯一 WebView2 外部拖放监听。处理器通过 `when({ destination, paths, host })` 选择 `main` 或 `create`，可提供 `hint`。`handle(ctx)` 同步返回 true 表示已接管，返回 false 继续下一个，全部放行时执行核心默认行为。批量预览用 `host.openModal("booth-batch:import", payload)`，返回单件时调用 `host.openCreate({ sources, category, forceSingle: true })` 防止再次自动进入批量。卡片移动继续使用 Pointer Events 和 `data-drop-category`。
 
 ### 最小检查
 推荐使用 Node.js 24 LTS 运行原生 TypeScript 测试。以下命令检查全量前端以及默认和纯 Core 两种 Rust 构建。
