@@ -14,7 +14,7 @@ mod scanner;
 mod tests;
 mod version;
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use host::{run_store, with_store, Backend, Reply};
 use index_store::{Library, Store};
 use metadata::{Asset, AssetDetail, CreateAssetInput, UpdateAssetInput};
@@ -211,6 +211,81 @@ async fn create_asset(app: AppHandle, input: CreateAssetInput) -> Reply<booth::C
     .map_err(|e| format!("创建任务中断：{e}"))?
 }
 
+fn group_fields(product: &booth::Product, id: &str) -> Result<UpdateAssetInput> {
+    let preview = product.preview(id);
+    ensure!(
+        booth::item_id(&preview.url)? == id && !preview.name.trim().is_empty(),
+        "BOOTH 商品信息不匹配"
+    );
+    Ok(UpdateAssetInput {
+        name: Some(preview.name),
+        author: Some(preview.author),
+        url: Some(preview.url),
+        published_at: Some(preview.published_at),
+        tags: Some(preview.tags),
+        is_adult: Some(preview.is_adult),
+        ..Default::default()
+    })
+}
+
+#[tauri::command]
+async fn adopt_booth_group(
+    app: AppHandle,
+    root: String,
+    item_id: String,
+    rel_paths: Vec<String>,
+    category_rel_path: String,
+    version_source: Option<String>,
+) -> Reply<Asset> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<Asset> {
+        ensure!(
+            (1..=19).contains(&item_id.len())
+                && !item_id.starts_with('0')
+                && item_id.bytes().all(|c| c.is_ascii_digit()),
+            "商品编号无效"
+        );
+        let (expected, sources, covered) = host::with_library(&app, &root, |_, lib| {
+            let sources =
+                lib.group_sources(&rel_paths, &category_rel_path, version_source.as_deref())?;
+            let covered =
+                sources.len() == 1 && sources[0].is_dir() && metadata::has_local_cover(&sources[0]);
+            Ok((lib.root.clone(), sources, covered))
+        })
+        .map_err(anyhow::Error::msg)?;
+        let product = app
+            .state::<booth::Pending>()
+            .get_or_fetch(&item_id, false, booth::fetch)?;
+        let mut fields = group_fields(&product, &item_id)?;
+        let cover = product
+            .cover()
+            .filter(|_| !covered)
+            .map(|url| booth::download(url, &std::env::temp_dir()))
+            .transpose()
+            .context("封面下载失败")?;
+        fields.cover_path = cover
+            .as_ref()
+            .map(|file| file.path().to_string_lossy().into_owned());
+        host::with_library(&app, &root, |_, lib| {
+            ensure!(lib.root == expected, "资源库已切换，请刷新");
+            ensure!(sources.iter().all(|p| p.exists()), "来源已变化，请刷新");
+            let rel = lib.adopt_existing_group(
+                &rel_paths,
+                CreateAssetInput {
+                    category_rel_path,
+                    fields,
+                    ..Default::default()
+                },
+                version_source.as_deref(),
+            )?;
+            Ok(lib.get_asset_detail(&rel)?.asset)
+        })
+        .map_err(anyhow::Error::msg)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("{e:#}"))
+}
+
 #[tauri::command]
 async fn check_merge_conflicts(
     app: AppHandle,
@@ -218,10 +293,16 @@ async fn check_merge_conflicts(
     item_id: String,
     asset_rel_path: String,
     sources: Vec<String>,
-) -> Reply<Vec<merge::MergeConflict>> {
+    in_library: Option<bool>,
+) -> Reply<merge::MergeCheck> {
     tauri::async_runtime::spawn_blocking(move || {
         host::with_library(&app, &root, |_, lib| {
-            lib.check_merge_conflicts(&asset_rel_path, &item_id, &sources)
+            lib.check_merge_conflicts(
+                &asset_rel_path,
+                &item_id,
+                &sources,
+                in_library.unwrap_or(false),
+            )
         })
     })
     .await
@@ -264,6 +345,7 @@ fn main() {
             extensions::batch_mapping::export_batch_mapping,
             #[cfg(feature = "batch-import")]
             extensions::batch_mapping::import_batch_mapping,
+            adopt_booth_group,
             #[cfg(feature = "booth-batch")]
             extensions::split::split_booth_folder,
             #[cfg(feature = "booth-catalog")]

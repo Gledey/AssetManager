@@ -465,6 +465,127 @@ impl Library {
         Ok(rel)
     }
 
+    pub(crate) fn group_sources(
+        &mut self,
+        rels: &[String],
+        category: &str,
+        selected: Option<&str>,
+    ) -> Result<Vec<PathBuf>> {
+        ensure!(!rels.is_empty() && rels.len() <= 10000, "纳管来源数量无效");
+        ensure!(
+            selected.is_none_or(|s| rels.iter().any(|r| r == s)),
+            "版本源不在纳管列表中"
+        );
+        let parent = split(&rels[0]).0;
+        let mut names = std::collections::HashSet::new();
+        let target = category.to_lowercase();
+        rels.iter()
+            .map(|rel| {
+                let (scope, leaf) = split(rel);
+                ensure!(scope == parent, "同组来源必须在同一分类");
+                ensure!(names.insert(leaf.to_lowercase()), "来源重复或同名：{rel}");
+                let path = self.pending(rel)?;
+                if path.is_dir() {
+                    self.check_adoptable_dir(rel)?;
+                }
+                let key = rel.to_lowercase();
+                ensure!(
+                    target != key && !target.starts_with(&format!("{key}/")),
+                    "不能纳管到来源内部"
+                );
+                Ok(path)
+            })
+            .collect()
+    }
+
+    pub fn adopt_existing_group(
+        &mut self,
+        rels: &[String],
+        mut input: CreateAssetInput,
+        version_source: Option<&str>,
+    ) -> Result<String> {
+        ensure!(
+            !input.delete_sources && input.sources.is_empty(),
+            "纳管不接受额外来源或源删除"
+        );
+        let sources = self.group_sources(rels, &input.category_rel_path, version_source)?;
+        if input
+            .fields
+            .version
+            .as_deref()
+            .unwrap_or("")
+            .trim()
+            .is_empty()
+        {
+            let version = if let Some(rel) = version_source {
+                crate::version::existing(self, rel)?
+            } else if sources.len() == 1 {
+                crate::version::existing(self, &rels[0])?
+            } else {
+                crate::version::detect(
+                    &sources
+                        .iter()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .collect::<Vec<_>>(),
+                )
+            };
+            input.fields.version = Some(version);
+        }
+        if sources.len() == 1 && sources[0].is_dir() {
+            if metadata::has_local_cover(&sources[0]) {
+                input.fields.cover_path = None;
+                input.fields.clear_cover = false;
+            }
+            input.existing_is_dir = Some(true);
+            return self.adopt_existing(&rels[0], input);
+        }
+
+        // This directory will own the only copies. Never let a TempDir destructor remove them.
+        let stage = tempfile::tempdir_in(&self.root)?.keep();
+        let staging_rel = stage
+            .file_name()
+            .and_then(|s| s.to_str())
+            .context("暂存目录名称无效")?;
+        let mut moved = Vec::new();
+        let mut missing = Vec::new();
+        let parent = split(&rels[0]).0;
+        let result = (|| -> Result<String> {
+            for (rel, src) in rels.iter().zip(&sources) {
+                let leaf = split(rel).1;
+                let dest = stage.join(leaf);
+                crate::merge::move_into_vacant(src, &dest)?;
+                moved.push((src, dest));
+                if self.index.tree.category(parent)?.assets.remove(leaf) {
+                    missing.push(leaf.to_owned());
+                }
+            }
+            // Reuse single-directory publication, including marker, cover, folder icon and index rollback.
+            input.existing_is_dir = Some(true);
+            self.adopt_existing(staging_rel, input)
+        })();
+        if let Err(error) = result {
+            self.index.tree.category(parent)?.assets.extend(missing);
+            let mut failures = Vec::new();
+            for (src, dest) in moved.into_iter().rev() {
+                if let Err(e) = crate::merge::move_into_vacant(&dest, src) {
+                    failures.push(format!("{}：{e:#}", dest.display()));
+                }
+            }
+            if let Err(e) = fs::remove_dir(&stage) {
+                failures.push(e.to_string());
+            }
+            if !failures.is_empty() {
+                return Err(error).context(format!(
+                    "暂存回退未完成，请检查 {}：{}",
+                    stage.display(),
+                    failures.join("；")
+                ));
+            }
+            return Err(error);
+        }
+        result
+    }
+
     pub fn adopt_existing(&mut self, rel: &str, input: CreateAssetInput) -> Result<String> {
         ensure!(
             !input.delete_sources && input.sources.is_empty(),

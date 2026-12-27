@@ -15,9 +15,12 @@ export function chooseConflict(current: Decisions, path: string, conflict: Merge
 }
 
 export async function prepareMerge(host: CoreHost, asset: string, id: string, sources: string[],
-  versionSource: string | undefined, deleteSources: boolean): Promise<MergePlan> {
-  const conflicts = await host.api.checkMergeConflicts(asset, sources, host.root, id);
+  versionSource: string | undefined, deleteSources: boolean, inLibrary = false): Promise<MergePlan> {
+  const check = inLibrary ? await host.api.checkMergeConflicts(asset, sources, host.root, id, true)
+    : await host.api.checkMergeConflicts(asset, sources, host.root, id);
+  const conflicts = Array.isArray(check) ? check : check.conflicts;
   return { root: host.root, item_id: id, asset_rel_path: asset, sources, conflicts,
+    ...(inLibrary && { in_library: true, source_stamps: Array.isArray(check) ? [] : check.source_stamps }),
     version_source: versionSource, delete_sources: deleteSources };
 }
 

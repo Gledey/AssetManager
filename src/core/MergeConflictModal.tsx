@@ -31,7 +31,7 @@ export function MergeConflictModal({ plans, finish }: Prompt) {
   const count = (action: ConflictAction) => choices.filter(value => value === action).length;
   const cancel = () => finish(null);
   return <Modal size="wide" title={"处理同名文件和文件夹 · " + choices.length + " 项"} close={cancel}>
-    <StatusBanner>覆盖会先将旧文件或整个旧文件夹移入回收站。跳过不会复制或删除对应来源。保留两者会重命名新项。</StatusBanner>
+    <StatusBanner>覆盖会先将旧文件或整个旧文件夹移入回收站。跳过会将对应来源留在原位。保留两者会重命名新项。</StatusBanner>
     <ActionBar>
       <button type="button" className="danger" onClick={() => applyAll("overwrite")}>全部覆盖（旧项移入回收站）</button>
       <button type="button" className="outline-btn" onClick={() => applyAll("skip")}>全部跳过</button>

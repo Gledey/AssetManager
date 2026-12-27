@@ -1,4 +1,4 @@
-//! Core external imports. Plan every collision before copying, publish only staged entries.
+//! Plan collisions before staging external copies or moving library entries.
 use crate::{
     booth,
     index_store::{clean, junk, link, Library},
@@ -34,6 +34,16 @@ pub enum ConflictAction {
     Rename,
 }
 
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum MergeCheck {
+    External(Vec<MergeConflict>),
+    Library {
+        conflicts: Vec<MergeConflict>,
+        source_stamps: Vec<String>,
+    },
+}
+
 #[derive(Deserialize)]
 pub struct MergeRequest {
     pub root: String,
@@ -44,6 +54,10 @@ pub struct MergeRequest {
     pub resolutions: HashMap<String, ConflictAction>,
     pub version_source: Option<String>,
     pub delete_sources: bool,
+    #[serde(default)]
+    pub in_library: bool,
+    #[serde(default)]
+    pub source_stamps: Vec<String>,
 }
 
 #[derive(Serialize, Default)]
@@ -84,6 +98,37 @@ impl Source {
             len: info.len(),
             is_dir: info.is_dir(),
         })
+    }
+
+    fn pending(lib: &mut Library, rel: &str) -> Result<Self> {
+        let path = lib.pending(rel)?;
+        let info = path.symlink_metadata()?;
+        if info.is_dir() {
+            lib.check_adoptable_dir(rel)?;
+        }
+        Ok(Self {
+            path: path.canonicalize()?,
+            modified: info.modified()?,
+            len: info.len(),
+            is_dir: info.is_dir(),
+        })
+    }
+
+    fn snapshot(&self) -> Result<String> {
+        let info = self.path.symlink_metadata()?;
+        ensure!(
+            !link(&info)
+                && info.modified()? == self.modified
+                && info.len() == self.len
+                && info.is_dir() == self.is_dir,
+            "库内来源已变化，请刷新"
+        );
+        Ok(format!(
+            "{}:{}:{}",
+            self.path.display(),
+            self.is_dir,
+            stamp(&info)?
+        ))
     }
 
     fn recycle(&self, trash: &mut impl FnMut(&Path) -> Result<()>) -> Result<()> {
@@ -153,7 +198,13 @@ struct Plan {
 }
 
 impl Library {
-    fn plan_merge(&self, rel: &str, id: &str, inputs: &[String]) -> Result<Plan> {
+    fn plan_merge(
+        &mut self,
+        rel: &str,
+        id: &str,
+        inputs: &[String],
+        in_library: bool,
+    ) -> Result<Plan> {
         ensure!(!inputs.is_empty(), "请添加要合并的文件");
         let dir = self.asset(rel)?;
         let asset = metadata::read(&dir, rel, false)?.asset;
@@ -181,7 +232,17 @@ impl Library {
         let mut sources = Vec::new();
         let mut unique = HashSet::new();
         for input in inputs {
-            let source = Source::external(self, input)?;
+            let source = if in_library {
+                let source = Source::pending(self, input)?;
+                let target = dir.canonicalize()?;
+                ensure!(
+                    !source.path.starts_with(&target) && !target.starts_with(&source.path),
+                    "合并来源与目标重叠"
+                );
+                source
+            } else {
+                Source::external(self, input)?
+            };
             ensure!(unique.insert(source.path.clone()), "来源重复：{input}");
             let name = source
                 .path
@@ -226,16 +287,29 @@ impl Library {
     }
 
     pub fn check_merge_conflicts(
-        &self,
+        &mut self,
         rel: &str,
         id: &str,
         sources: &[String],
-    ) -> Result<Vec<MergeConflict>> {
-        Ok(self.plan_merge(rel, id, sources)?.conflicts)
+        in_library: bool,
+    ) -> Result<MergeCheck> {
+        let plan = self.plan_merge(rel, id, sources, in_library)?;
+        Ok(if in_library {
+            MergeCheck::Library {
+                source_stamps: plan
+                    .sources
+                    .iter()
+                    .map(|(s, _)| s.snapshot())
+                    .collect::<Result<_>>()?,
+                conflicts: plan.conflicts,
+            }
+        } else {
+            MergeCheck::External(plan.conflicts)
+        })
     }
 
     pub fn merge_into_asset(
-        &self,
+        &mut self,
         request: MergeRequest,
         mut trash: impl FnMut(&Path) -> Result<()>,
     ) -> Result<MergeResult> {
@@ -245,8 +319,11 @@ impl Library {
             self.index.library_root == request.root,
             "资源库已切换，请刷新"
         );
-        let inspect = || self.plan_merge(rel, &request.item_id, &request.sources);
-        let plan = inspect()?;
+        let moving = request.in_library;
+        ensure!(!moving || !request.delete_sources, "库内移动不能回收来源");
+        let inspect =
+            |lib: &mut Library| lib.plan_merge(rel, &request.item_id, &request.sources, moving);
+        let plan = inspect(self)?;
         ensure!(
             plan.conflicts == request.conflicts,
             "同名冲突已变化，请重新确认"
@@ -259,7 +336,25 @@ impl Library {
                     .all(|c| request.resolutions.contains_key(&c.source)),
             "请先处理全部同名冲突"
         );
-        if request.delete_sources {
+        if moving {
+            ensure!(
+                request
+                    .version_source
+                    .as_ref()
+                    .is_none_or(|s| request.sources.contains(s)),
+                "版本源不在来源中"
+            );
+            let stamps = plan
+                .sources
+                .iter()
+                .map(|(s, _)| s.snapshot())
+                .collect::<Result<Vec<_>>>()?;
+            ensure!(
+                stamps == request.source_stamps,
+                "库内来源已变化，请重新预检"
+            );
+        }
+        if request.delete_sources || moving {
             let paths: HashSet<_> = plan.sources.iter().map(|(s, _)| s.path.as_path()).collect();
             ensure!(
                 !paths
@@ -274,7 +369,10 @@ impl Library {
             .iter()
             .map(|c| (c.source.as_str(), c))
             .collect();
-        let stage = tempfile::tempdir_in(&self.root).context("无法创建合并暂存目录")?;
+        let stage = (!moving)
+            .then(|| tempfile::tempdir_in(&self.root))
+            .transpose()
+            .context("无法创建合并暂存目录")?;
         let mut writes = Vec::new();
         let mut result = MergeResult {
             rel_path: rel.clone(),
@@ -299,11 +397,29 @@ impl Library {
                     "不能覆盖符号链接或目录联接：{dest}"
                 );
             }
-            let staged = stage.path().join(i.to_string());
-            copy_entry(&source.path, &staged).with_context(|| format!("暂存复制失败：{input}"))?;
+            let staged = if let Some(stage) = &stage {
+                let path = stage.path().join(i.to_string());
+                copy_entry(&source.path, &path)
+                    .with_context(|| format!("暂存复制失败：{input}"))?;
+                path
+            } else {
+                source.path.clone()
+            };
             writes.push((i, staged, dest, action));
         }
-        ensure!(inspect()? == plan, "暂存期间来源或目标已变化，请重新确认");
+        ensure!(
+            inspect(self)? == plan,
+            "暂存期间来源或目标已变化，请重新确认"
+        );
+        let mut versions = HashMap::new();
+        if moving {
+            for (i, _, _, _) in &writes {
+                let path = &request.sources[*i];
+                if request.version_source.as_ref().is_none_or(|s| s == path) {
+                    versions.insert(*i, version::existing(self, path)?);
+                }
+            }
+        }
         let mut landed: HashMap<String, (usize, String)> = HashMap::new();
         for (i, staged, dest, action) in writes {
             let target = plan.dir.join(dest);
@@ -311,6 +427,12 @@ impl Library {
             let key = dest.to_lowercase();
             let mut publish = || -> Result<()> {
                 ensure!(self.asset(rel)? == plan.dir, "资源目录已变化");
+                if moving {
+                    ensure!(
+                        Source::pending(self, input)? == plan.sources[i].0,
+                        "来源已变化"
+                    );
+                }
                 if action == Some(Overwrite) {
                     let old = target.symlink_metadata()?;
                     ensure!(
@@ -325,10 +447,21 @@ impl Library {
                     ensure!(stamp(&old)? == *expected, "同名项已变化");
                     trash(&target).context("旧项未能移入回收站")?;
                 }
-                publish_new(&staged, &target)
+                move_into_vacant(&staged, &target)?;
+                if moving {
+                    let (parent, name) = crate::index_store::split(input);
+                    if self.index.tree.category(parent)?.assets.remove(name) {
+                        self.save().context("已移动，索引保存失败")?;
+                    }
+                }
+                Ok(())
             };
             publish().with_context(|| {
-                format!("合并 {dest} 失败，源文件均已保留，请核对目标目录和回收站")
+                if moving {
+                    format!("移动合并 {dest} 失败，请刷新并核对来源、目标及回收站")
+                } else {
+                    format!("合并 {dest} 失败，源文件均已保留，请核对目标目录和回收站")
+                }
             })?;
             landed.insert(key, (i, stamp(&target.symlink_metadata()?)?));
             match action {
@@ -348,7 +481,15 @@ impl Library {
             .filter(|s| request.version_source.as_ref().is_none_or(|v| v == *s))
             .cloned()
             .collect();
-        let detected = version::detect(&candidates);
+        let detected = if moving {
+            kept.iter()
+                .filter_map(|i| versions.get(i))
+                .find(|s| !s.is_empty())
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            version::detect(&candidates)
+        };
         if !detected.is_empty() {
             metadata::write(
                 &self.asset(rel)?,
@@ -358,7 +499,7 @@ impl Library {
                 },
                 false,
             )
-            .context("文件已合并，版本保存失败，源文件已保留")?;
+            .context("文件已合并，版本保存失败，请刷新")?;
         }
         if request.delete_sources {
             result.source_delete_failures =
@@ -370,7 +511,7 @@ impl Library {
 
 // std::fs::rename can replace a file created by another process immediately after a vacancy check.
 #[cfg(windows)]
-fn publish_new(from: &Path, to: &Path) -> Result<()> {
+pub(crate) fn move_into_vacant(from: &Path, to: &Path) -> Result<()> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -388,7 +529,7 @@ fn publish_new(from: &Path, to: &Path) -> Result<()> {
 }
 
 #[cfg(not(windows))]
-fn publish_new(from: &Path, to: &Path) -> Result<()> {
+pub(crate) fn move_into_vacant(from: &Path, to: &Path) -> Result<()> {
     match to.symlink_metadata() {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => fs::rename(from, to)?,
         Err(e) => return Err(e.into()),

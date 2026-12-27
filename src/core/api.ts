@@ -45,6 +45,8 @@ export interface MergeConflict {
   existing_stamp: string | null;
 }
 export interface MergeRequest {
+  in_library?: boolean;
+  source_stamps?: string[];
   root: string;
   asset_rel_path: string;
   item_id: string;
@@ -86,8 +88,11 @@ export interface BoothPreview {
 export const api = {
   version: (sources: string[], existing?: string) => invoke<string>("detect_version", { sources, existing }),
   preview: (url: string, fresh = false) => invoke<BoothPreview>("fetch_booth_preview", { url, fresh }),
-  checkMergeConflicts: (assetRelPath: string, sources: string[], root: string, itemId: string) =>
-    invoke<MergeConflict[]>("check_merge_conflicts", { assetRelPath, sources, root, itemId }),
+  adoptBoothGroup: (root: string, itemId: string, relPaths: string[], categoryRelPath: string, versionSource?: string) =>
+    invoke<Asset>("adopt_booth_group", { root, itemId, relPaths, categoryRelPath, versionSource }),
+  checkMergeConflicts: (assetRelPath: string, sources: string[], root: string, itemId: string, inLibrary?: boolean) =>
+    invoke<MergeConflict[] | { conflicts: MergeConflict[]; source_stamps: string[] }>(
+      "check_merge_conflicts", { assetRelPath, sources, root, itemId, inLibrary }),
   mergeIntoAsset: (request: MergeRequest) => invoke<MergeResult>("merge_into_asset", { request }),
   booth: (item_id: string, sources: string[], category: string, version_source?: string, extra?: {
     existing_rel_path?: string; existing_is_dir?: boolean; delete_sources?: boolean
