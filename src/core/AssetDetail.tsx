@@ -5,11 +5,12 @@ import { CategoryTreePicker, categoryLabel } from "./CategoryTreePicker";
 import { Modal, useClipboard } from "../ui";
 import { Cover, FieldInputs } from "./shared";
 
+import { useCoreHost } from "./host";
+import { registry, renderSlots } from "./registry";
 import { itemId } from "./itemId";
 
 interface Props {
   asset: Detail;
-  locations?: React.ReactNode;
   paths: string[];
   run: Run;
   close: () => void;
@@ -42,17 +43,27 @@ export function EmptyDetail() {
 export function AssetDetail(props: Props) {
   const { asset, close, revision } = props;
   const [editing, setEditing] = useState(false);
+  const ctx = { host: useCoreHost(), editing, asset };
+  const sections = (placement: "top" | "bottom") =>
+    renderSlots(registry.detailSections.filter(item => item.placement === placement), ctx);
   return <aside className="detail">
     <header className="flex justify-between items-center mb-3">
       <h2>{editing ? "编辑信息" : "资源详情"}</h2>
       <button className="icon" title="关闭详情" onClick={close}><X /></button>
     </header>
-    {!editing && props.locations}
+    {sections("top")}
     <Cover asset={asset} revision={revision} />
     {editing
       ? <EditInfo {...props} cancel={() => setEditing(false)} />
       : <ReadInfo {...props} edit={() => setEditing(true)} />}
+    {sections("bottom")}
   </aside>;
+}
+
+function DetailActions({ asset, editing }: { asset: Detail; editing: boolean }) {
+  const placement = editing ? "edit-toolbar" : "read";
+  return renderSlots(registry.detailActions.filter(item => item.placement === placement),
+    { host: useCoreHost(), editing, asset });
 }
 
 function ReadInfo({ asset, run, edit }: Props & { edit: () => void }) {
@@ -99,6 +110,7 @@ function ReadInfo({ asset, run, edit }: Props & { edit: () => void }) {
       </button>)}
       <button className="outline-btn w-full mt-3" title={rel} onClick={() => run(() => api.explore(rel))}><FolderOpen />在资源管理器中打开</button>
     </section>
+    <DetailActions asset={asset} editing={false} />
     <button className="subtle mt-5" onClick={edit}><Pencil />编辑信息</button>
   </>;
 }
@@ -204,6 +216,7 @@ function EditInfo({ asset, paths, run, refresh, cancel }: Props & { cancel: () =
           disabled={!id || loading} onClick={sync}>
           <RefreshCw className={loading ? "animate-spin" : ""} />{loading ? "同步中…" : "重新同步 Booth 信息"}
         </button>
+        <DetailActions asset={asset} editing />
         {dirty.size + Number(move) + Number(coverChanged) > 0 && <small>未保存</small>}
       </div>
       {message && <p role="status" className="note mb-3 break-all">{message}</p>}

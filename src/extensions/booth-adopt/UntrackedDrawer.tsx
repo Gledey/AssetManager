@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { catalog, search as nameSearch } from "virtual:modules";
+import { catalogService as catalog, searchService as nameSearch } from "virtual:modules";
 import { itemId } from "../../core/itemId";
 import type { WorkbenchProps } from "../../core/UntrackedDrawer";
 import { Modal, ActionBar, ProgressPanel, StatusBanner, DisclosureCard } from "../../ui";

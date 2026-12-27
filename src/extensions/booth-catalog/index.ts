@@ -1,11 +1,9 @@
-import { resolveFolderIds } from "./resolveFolderIds";
-import { resolveIds } from "./api";
-import type { Product } from "./boothCatalog";
+import { defineExtension } from "../../core/extension";
+import { monitorCatalog } from "./catalogStore";
+import { CatalogSettings } from "./CatalogSettings";
 
-export { CatalogSettings } from "./CatalogSettings";
-export { monitorCatalog, loadCatalog, resolverSource, demandEnabled } from "./catalogStore";
-
-export function resolveMissing(source: string, groups: {folder_id?: string}[], products: Product[],
-  active: () => boolean, notice: (message: string) => void) {
-  return resolveFolderIds(source, groups, products, active, notice, resolveIds);
-}
+export default defineExtension({
+  id: "booth-catalog",
+  effects: [{ id: "catalog:monitor", start: monitorCatalog }],
+  settingsSections: [{ id: "catalog:settings", order: 20, Component: CatalogSettings }],
+});

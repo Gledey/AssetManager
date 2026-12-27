@@ -1,11 +1,11 @@
 // Only extensions with a frontend entry participate in the module and CSS graphs.
 export const modules = {
-  "booth-catalog": { requires: [], entry: true, binding: "catalog" },
-  "booth-picker":  { requires: [], entry: true, binding: "picker" },
+  "booth-catalog": { requires: [], entry: true, service: "catalogService" },
+  "booth-picker":  { requires: [], entry: true },
   "archive-clues": { requires: ["booth-picker"] },
-  "booth-batch":   { requires: ["booth-picker"], entry: true, binding: "batchImport" },
-  "booth-adopt":   { requires: ["booth-picker"], entry: true, binding: "adopt" },
-  "name-search":   { requires: ["booth-picker", "booth-catalog"], entry: true, binding: "search" },
+  "booth-batch":   { requires: ["booth-picker"], entry: true },
+  "booth-adopt":   { requires: ["booth-picker"], entry: true },
+  "name-search":   { requires: ["booth-picker", "booth-catalog"], entry: true, service: "searchService" },
 };
 
 export function resolveModules(input) {
@@ -38,14 +38,14 @@ export function buildPlan(input) {
 export function registrySource(enabled) {
   const entries = enabled.filter(id => modules[id].entry);
   return [
-    ...entries.map((id, i) => `import * as ext${i} from "/src/extensions/${id}/index.ts";`),
-    ...Object.entries(modules).filter(([, spec]) => spec.entry).map(([id, spec]) => {
-      const i = entries.indexOf(id);
-      return i < 0 ? "export const " + spec.binding + " = undefined;" : "export { ext" + i + " as " + spec.binding + " };";
-    }),
+    ...entries.map((id, i) => `import ext${i} from "/src/extensions/${id}/index.ts";`),
+    ...Object.entries(modules).filter(([, spec]) => spec.service).map(([id, spec]) =>
+      entries.includes(id)
+        ? 'export * as ' + spec.service + ' from "/src/extensions/' + id + '/service.ts";'
+        : "export const " + spec.service + " = undefined;"),
+    "export const extensions = Object.freeze([" + entries.map((_, i) => "ext" + i).join(", ") + "]);",
     `export const enabledExtensions = Object.freeze(${JSON.stringify(enabled)});`,
     "export const hasExtension = id => enabledExtensions.includes(id);",
-    `export const extensionRegistry = { ${entries.map((id, i) => `"${id}": ext${i}`).join(", ")} };`,
   ].join("\n");
 }
 

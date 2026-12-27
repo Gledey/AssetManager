@@ -1,4 +1,5 @@
 @layer components {
+  .menu-divider { height: 1px; margin: 4px 7px; background: var(--popover-border) }
   .settings-switch { flex: 0 0 34px }
   .settings-row:has(input:disabled) { cursor: default; color: var(--muted) }
   .settings-switch:disabled { opacity: .55; cursor: default }

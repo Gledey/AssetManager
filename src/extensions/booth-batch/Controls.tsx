@@ -1,3 +1,4 @@
+import type { ImportContext } from "../../core/extension";
 import { useState } from "react";
 import { splitFolder } from "./api";
 
@@ -11,10 +12,15 @@ export async function detectBatch(sources: string[]) {
   }
 }
 
-export function BatchControls({ sources, open, attempt }: {
-  sources: string[]; open: (paths: string[]) => void;
-  attempt: (action: () => Promise<void>) => Promise<void>;
-}) {
+export function openBatch({ host, sources, chosen }: ImportContext, paths: string[]) {
+  host.openModal("booth-batch:import", {
+    paths, sources, root: sources.length === 1 ? sources[0] : undefined, category: chosen,
+  });
+}
+
+export function BatchControls(ctx: ImportContext) {
+  const { sources, attempt } = ctx;
+  const open = (paths: string[]) => openBatch(ctx, paths);
   const [depth, setDepth] = useState(1);
   if (!sources.length) return null;
   return <>

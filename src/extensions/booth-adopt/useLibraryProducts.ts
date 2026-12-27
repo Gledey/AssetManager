@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useMemo } from "react";
 import { batchClues } from "../booth-picker/api";
 import type { Scan } from "../../core/api";
-import { catalog } from "virtual:modules";
+import { catalogService as catalog } from "virtual:modules";
 import { mergeProducts } from "../booth-picker/boothProducts";
 import { matchProducts } from "../booth-picker/worker";
 import { itemId } from "../../core/itemId";

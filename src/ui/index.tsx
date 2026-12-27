@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, CircleAlert, Inbox, Info, X } from "lucide-react";
 import "./primitives.css";
 
@@ -38,6 +38,23 @@ export function ContextMenu({ x, y, close, children }: {
     }}>
     {children}
   </div>;
+}
+
+type MenuEntry<C> = {
+  id: string;
+  label: string;
+  group: string;
+  Icon?: React.ComponentType;
+  action: (ctx: C) => void;
+};
+
+export function MenuGroups<C>({ groups, context }: { groups: MenuEntry<C>[][]; context: C }) {
+  return groups.map((group, i) => <Fragment key={group[0].group}>
+    {i > 0 && <div className="menu-divider" role="separator" />}
+    {group.map(({ id, label, Icon, action, group }) =>
+      <button key={id} role="menuitem" className={group === "danger" ? "tree-delete" : undefined}
+        onClick={() => action(context)}>{Icon && <Icon />}{label}</button>)}
+  </Fragment>);
 }
 
 export function useClipboard() {

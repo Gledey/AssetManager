@@ -1,4 +1,7 @@
 import { useEffect, useEffectEvent, useState } from "react";
+import type { CoreHost } from "./host";
+import { registry } from "./registry";
+import { matches, routeDrop } from "./extension";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
 
@@ -14,25 +17,35 @@ export function mergeSources(current: string[], incoming: string[]) {
 
 type Destination = "main" | "create" | null;
 
-export function useFileDrop(destination: Destination, receive: (paths: string[]) => void, report: (error: string) => void) {
-  const [count, setCount] = useState<number | null>(null);
+export function useFileDrop(host: CoreHost, destination: Destination, locked: () => boolean, append: (paths: string[]) => void) {
+  const [hover, setHover] = useState<{ count: number; hint?: string } | null>(null);
+  const report = (message: string) => host.notify(message, { kind: "error" });
 
   // Listen once per WebView. The event callback always sees the current popup and busy state.
   const handle = useEffectEvent((event: DragDropEvent) => {
-    if (event.type === "leave" || !destination ||
+    if (event.type === "leave" || !destination || locked() ||
         (destination === "main" && document.querySelector("dialog[open], [data-asset-editor], .tree-rename, .tree-menu")) ||
         (destination === "create" && !document.querySelector("dialog[open] [data-source-form]:enabled"))) {
-      setCount(null);
+      setHover(null);
       return;
     }
     if (event.type === "drop") {
-      setCount(null);
-      if (event.paths.length) receive(event.paths);
+      setHover(null);
+      const paths = mergeSources([], event.paths);
+      if (!paths.length) return;
+      try {
+        routeDrop(registry.fileDropHandlers, { host, destination, paths }, () => {
+          if (destination === "main") host.openCreate({ sources: paths });
+          else append(paths);
+        });
+      } catch (error) { report(String(error)); }
     } else if (event.type === "enter") {
-      setCount(mergeSources([], event.paths).length);
+      const paths = mergeSources([], event.paths);
+      const hint = registry.fileDropHandlers.find(item => matches(item, { host, destination, paths }))?.hint;
+      setHover({ count: paths.length, hint });
     } else {
       // Tauri's over event contains coordinates only.
-      setCount(previous => previous ?? 0);
+      setHover(previous => previous ?? { count: 0 });
     }
   });
   const failed = useEffectEvent((error: unknown) => report("无法监听文件拖放，请使用浏览入口。" + String(error)));
@@ -53,6 +66,6 @@ export function useFileDrop(destination: Destination, receive: (paths: string[])
     };
   }, []);
 
-  useEffect(() => { setCount(null); }, [destination]);
-  return destination ? count : null;
+  useEffect(() => { setHover(null); }, [destination]);
+  return destination ? hover : null;
 }

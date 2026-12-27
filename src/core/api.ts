@@ -27,7 +27,6 @@ export interface Detail extends Asset {
 }
 export interface Scan {
   library_root: string;
-  product_roots: Record<string,string>;
   tree: Tree;
   assets: Asset[];
   untracked_dirs: { rel_path: string; is_dir: boolean; has_direct_files: boolean; folder_id?: string | null }[];

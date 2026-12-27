@@ -1,14 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Folder, FolderOpen, FolderPlus, LayoutGrid, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { api, join, type Run, type Tree } from "./api";
-import { ContextMenu } from "../ui";
+import { ContextMenu, MenuGroups } from "../ui";
+import { registry } from "./registry";
+import { useCoreHost } from "./host";
+import { menuGroups, type CategoryMenu, type MenuItem } from "./extension";
 import type { CategoryHover } from "./useCardDrag";
 
 export type CategoryAction = "create" | "delete";
 type Menu = { path: string; empty: boolean; x: number; y: number };
 interface Props {
   tree: Tree;
-  keysByPath: Map<string,string>;
   run: Run;
   dropCategory?: CategoryHover;
   active: string;
@@ -39,7 +41,7 @@ function RenameInput({ name, finish }: { name: string; finish: (next?: string) =
     }} />;
 }
 
-export function SidebarTree({ tree, keysByPath, active, select, action, rename, dropCategory, run }: Props) {
+export function SidebarTree({ tree, active, select, action, rename, dropCategory, run }: Props) {
   const [editing, setEditing] = useState<string>();
   const [menu, setMenu] = useState<Menu>();
   const press = useRef<{ timer: number; x: number; y: number } | null>(null);
@@ -57,8 +59,8 @@ export function SidebarTree({ tree, keysByPath, active, select, action, rename, 
     };
   }, []);
 
-  const [search, setSearch] = useState("");
-  const keyword = search.trim().toLowerCase();
+  const [query, setSearch] = useState("");
+  const keyword = query.trim().toLowerCase();
   // Filtering and drag-to-expand during a search must not change the saved branch state.
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const [searchFolded, setSearchFolded] = useState<Set<string>>(new Set());
@@ -81,19 +83,18 @@ export function SidebarTree({ tree, keysByPath, active, select, action, rename, 
 
   const counts = new Map<Tree, number>();
   const matches = new Set<Tree>();
-  function count(node: Tree, name = "", path = ""): Set<string> {
-    const ids = new Set((node.assets ?? []).map(a => keysByPath.get(join(path,a)) ?? "path:" + join(path,a)));
+  function count(node: Tree, name = ""): number {
+    let total = node.assets?.length ?? 0;
     let hit = !keyword || name.toLowerCase().includes(keyword);
     for (const [childName, child] of Object.entries(node.categories ?? {})) {
-      for (const key of count(child, childName, join(path,childName))) ids.add(key);
+      total += count(child, childName);
       if (matches.has(child)) hit = true;
     }
-    const total = ids.size;
     counts.set(node, total);
     if (hit && (!hideEmpty || total > 0)) matches.add(node);
-    return ids;
+    return total;
   }
-  const total = count(tree).size;
+  const total = count(tree);
   const visible = (node: Tree) => matches.has(node);
   const selected = active.split("/").reduce<Tree | undefined>((node, name) => node?.categories?.[name], tree);
   const hiddenSelection = hideEmpty && !!active && !!selected && !counts.get(selected);
@@ -149,6 +150,19 @@ export function SidebarTree({ tree, keysByPath, active, select, action, rename, 
       </div>;
     });
   }
+  const host = useCoreHost();
+  const context = menu && { host, path: menu.path, empty: menu.empty };
+  const entries: MenuItem<CategoryMenu>[] = [
+    { id: "folder", group: "open", label: "在资源管理器中打开", Icon: FolderOpen,
+      action: ({ path }) => run(() => api.explore(path)) },
+    { id: "new", group: "edit", order: 10, label: "新建子分类", Icon: Plus,
+      action: ({ path }) => action("create", path) },
+    { id: "rename", group: "edit", order: 20, label: "重命名", Icon: Pencil,
+      action: ({ path }) => setEditing(path) },
+    { id: "delete", group: "danger", label: "删除空分类", Icon: Trash2, when: ({ empty }) => empty,
+      action: ({ path }) => action("delete", path) },
+    ...registry.categoryContextMenu,
+  ];
   return <aside className="sidebar">
     <button data-drop-category="" data-drop-active={target === ""} className={"tree-row w-full px-3 " + (!active ? "active" : "")} onClick={() => select("")}>
       <LayoutGrid />{target === "" ? "移动到根目录" : "全部资源"}<small className="ml-auto">{total}</small>
@@ -165,19 +179,14 @@ export function SidebarTree({ tree, keysByPath, active, select, action, rename, 
     </div>
     <label className="category-search">
       <Search aria-hidden="true" />
-      <input type="search" placeholder="查找分类" aria-label="查找分类" value={search}
+      <input type="search" placeholder="查找分类" aria-label="查找分类" value={query}
         onChange={e => { setSearch(e.target.value); setSearchFolded(new Set()); }} />
     </label>
     {branch(tree)}
     {keyword && !matches.has(tree) && <small className="block px-3 py-2">没有匹配的分类</small>}
     {!keyword && !Object.keys(tree.categories ?? {}).length && <button className="text-link ml-3" onClick={() => action("create", "")}><Plus />新建分类</button>}
-    {menu && <ContextMenu x={menu.x} y={menu.y} close={() => setMenu(undefined)}>
-      <button role="menuitem" onClick={() => run(() => api.explore(menu.path))}><FolderOpen />在资源管理器中打开</button>
-      <button role="menuitem" onClick={() => action("create", menu.path)}><Plus />新建子分类</button>
-      <button role="menuitem" onClick={() => setEditing(menu.path)}><Pencil />重命名</button>
-      {menu.empty && <button role="menuitem" className="tree-delete" onClick={() => action("delete", menu.path)}>
-        <Trash2 />删除空分类
-      </button>}
+    {menu && context && <ContextMenu x={menu.x} y={menu.y} close={() => setMenu(undefined)}>
+      <MenuGroups groups={menuGroups(entries, context)} context={context} />
     </ContextMenu>}
   </aside>;
 }

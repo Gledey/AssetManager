@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { leaf, type Asset } from "../../core/api";
 import { mergeProducts } from "./boothProducts";
 import { itemId } from "../../core/itemId";
-import { catalog as catalogProvider } from "virtual:modules";
+import { catalogService as catalogProvider } from "virtual:modules";
 import { collectClues } from "./api";
 import type { Candidate, Clues } from "./boothMatch";
 import type { Product } from "../product";

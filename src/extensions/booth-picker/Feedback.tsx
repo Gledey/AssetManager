@@ -1,3 +1,4 @@
+import type { HostProps } from "../../core/extension";
 import { ActionBar, DisclosureCard, EmptyState, StatusBanner } from "../../ui";
 import {useState} from "react";
 import {feedbackKey, readFeedback, recordFeedback, storeFeedback, type Association} from "./recognitionFeedback";
@@ -32,7 +33,7 @@ export function Feedback({root,path,id,busy,reject}:Props) {
   </ActionBar>;
 }
 
-export function FeedbackSettings({root}:{root:string}){
+export function FeedbackSettings({ host: { root } }: HostProps) {
   const [items,setItems]=useState<Association[]>([]);
   const [error,setError]=useState("");
   const [filter,setFilter]=useState("");

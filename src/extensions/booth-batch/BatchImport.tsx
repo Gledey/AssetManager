@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { api, leaf, parent, type Asset } from "../../core/api";
+import type { ModalProps } from "../../core/extension";
+import { useBoothAlias } from "../booth-picker/useBoothAlias";
+import { api, leaf, parent } from "../../core/api";
 import { Modal, ProgressPanel, StatusBanner, ActionBar } from "../../ui";
 import { mergeProducts, duplicateTarget, conflictMessage } from "../booth-picker/boothProducts";
-import { catalog, search as nameSearch } from "virtual:modules";
+import { catalogService as catalog, searchService as nameSearch } from "virtual:modules";
 import { itemId } from "../../core/itemId";
 import type { Candidate, Clues } from "../booth-picker/boothMatch";
 import { addParentClue } from "./folderClues";
@@ -23,15 +25,11 @@ interface Row {
   result?: string;
   error?: string;
 }
-interface Props {
-  libraryRoot:string;
+interface BatchPayload {
   paths: string[];
+  sources: string[];
   root?: string;
-  assets: Asset[];
-  learned: [string, string][];
   category?: string;
-  back: () => void;
-  done: (category: string, rel: string) => Promise<void>;
 }
 
 function selected(row: Row) {
@@ -42,7 +40,12 @@ function productLabel(p: Candidate) {
   return p.title === "BOOTH #" + p.id ? p.title : [p.title, p.shop, "#" + p.id].filter(Boolean).join(" · ");
 }
 
-export function BatchImport({ libraryRoot, paths, root, assets, learned, category, back, done }: Props) {
+export function BatchImport({ host, payload }: ModalProps) {
+  const { paths, sources, root, category } = payload as BatchPayload;
+  const { root: libraryRoot, finishImport: done } = host;
+  const assets = host.scan!.assets;
+  const { learned } = useBoothAlias(libraryRoot, "");
+  const back = () => host.openCreate({ sources, category, forceSingle: true });
   const search = nameSearch;
   const [rows, setRows] = useState<Row[]>([]);
   const [failed, setFailed] = useState(false);

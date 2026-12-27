@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { catalog } from "virtual:modules";
+import { catalogService as catalog } from "virtual:modules";
 
 export type Step = [number, number, string];
 type Row = { path: string; id: string };

@@ -1,12 +1,10 @@
 import { useEffect, useState } from "react";
-import type { Run } from "../../core/api";
+import type { ModalProps } from "../../core/extension";
 import { Modal, ActionBar, DisclosureCard, EmptyState, ProgressPanel, StatusBanner } from "../../ui";
 import { listTasks, undoTask, adoptProducts, stopAdoption, type Step, type Task } from "./api";
 
-interface Props { root:string; busy:boolean; run:Run; refresh:()=>Promise<void>; close:()=>void }
-
-
-export function TaskCenter({root,busy,run,refresh,close}:Props) {
+export function TaskCenter({ host }: ModalProps) {
+  const { root, busy, run, refresh, closeModal: close } = host;
   const [tasks,setTasks]=useState<Task[]>();
   const [error,setError]=useState("");
   const [confirm,setConfirm]=useState("");

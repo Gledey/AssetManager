@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { File, Folder } from "lucide-react";
-import { adopt } from "virtual:modules";
+import { useCoreHost } from "./host";
+import { registry } from "./registry";
+import { matches } from "./extension";
 import { ActionBar, DisclosureCard, EmptyState, Modal } from "../ui";
 import { api, type Scan, type Run } from "./api";
 
@@ -68,7 +70,9 @@ export function UntrackedDrawer(props: Props) {
       await refresh();
     })}>忽略全部未纳管项</button></footer>}
   </>;
-  if (adopt && dirs.length) return <adopt.Workbench {...props} before={before} after={after} resolve={resolve}/>;
+  const ctx = { ...props, host: useCoreHost(), before, after, resolve };
+  const Workbench = registry.discoveryWorkbenches.find(item => matches(item, ctx) && item.canHandle(scan))?.Component;
+  if (Workbench) return <Workbench {...ctx} />;
   return <Modal title="新发现" close={close} busy={busy}>
     {before}
     {!!dirs.length && <><h3>未注册目录 · {dirs.length}</h3>
