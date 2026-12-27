@@ -159,7 +159,7 @@ export function CategoryTreePicker({ paths, value, original, change, loading, di
       <ChevronDown className="ml-auto" />
     </button>
     {open && <div className="picker-panel" style={position}>
-      {loading && <small>正在匹配 Booth 分类…</small>}
+      {loading && <small>正在读取 Booth 商品…</small>}
       <input type="search" value={query} placeholder="查找分类" aria-label="查找分类"
         onChange={e => { setQuery(e.target.value); setAdding(undefined); }}
         onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }} />

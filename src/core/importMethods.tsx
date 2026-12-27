@@ -4,8 +4,6 @@ import type { ImportContext, ImportMethodSpec, ImportExtras } from "./extension"
 import { FieldInputs, fields } from "./shared";
 import { conflictMessage, duplicateTarget, itemId } from "./itemId";
 
-export const recommended = (preview: BoothPreview) => preview.existing_category ?? preview.suggested_category;
-
 function origin(ctx: ImportContext) {
   return {
     existing_rel_path: ctx.existing, existing_is_dir: ctx.existingIsDir,
@@ -32,7 +30,7 @@ export function boothConflict(
 
 export const submitBooth: ImportMethodSpec["submit"] = async (ctx, _form, extras) => {
   const item = await ctx.lookup.load();
-  const category = ctx.chosen ?? (ctx.existing ? parent(ctx.existing) : recommended(item));
+  const category = ctx.chosen ?? (ctx.existing ? parent(ctx.existing) : ctx.host.suggestCategory(item) ?? ctx.target);
   const conflict = boothConflict(ctx.host.scan?.assets ?? [], extras, item, category);
   if (conflict) throw Error(conflict);
   const result = await ctx.host.api.booth(item.item_id, ctx.sources, category, ctx.versionSource, origin(ctx));
@@ -45,7 +43,7 @@ function LinkInput({ lookup, summary, changeUrl }: ImportContext) {
     <input autoFocus value={lookup.url} onChange={e => changeUrl(e.target.value)}
       onBlur={lookup.blur} placeholder="https://booth.pm/zh-cn/items/…" />
     <small className="preview-line" aria-live="polite" title={summary}>
-      {lookup.state.status === "loading" ? "正在读取 Booth 商品…" : summary || "离开输入框后自动匹配商品与分类"}
+      {lookup.state.status === "loading" ? "正在读取 Booth 商品…" : summary || "离开输入框后自动读取商品信息"}
     </small>
   </label>;
 }

@@ -266,7 +266,7 @@ fn public_booth_details_and_cover_smoke() -> Result<()> {
     let id = std::env::var("BOOTH_TEST_ID")?;
     ensure!(id.bytes().all(|b| b.is_ascii_digit()) && !id.is_empty());
     let product = adoption::request(|| booth::fetch(&id))?;
-    let detail = product.preview(&lib, &id)?;
+    let detail = product.preview(&id);
     assert_eq!(booth::item_id(&detail.url)?, id);
     assert!(!detail.name.is_empty() && !detail.tags.is_empty());
     let cover = adoption::request(|| booth::download(product.cover().unwrap(), tmp.path()))?;

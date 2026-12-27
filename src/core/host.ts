@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, chooseCover, type Detail, type Run, type Scan } from "./api";
+import { api, chooseCover, type BoothPreview, type Detail, type Run, type Scan } from "./api";
 
 export interface CreateOptions {
   sources?: string[];
@@ -28,6 +28,7 @@ export type CoreHost = Readonly<typeof files & {
   deleteSourceDefault: boolean;
   run: Run;
   refresh: (category?: string, selection?: string, regroup?: boolean) => Promise<void>;
+  suggestCategory: (preview: BoothPreview) => string | undefined;
   selectCategory: (path: string) => void;
   selectAsset: (relPath: string) => void;
   openModal: (id: string, payload?: unknown) => void;

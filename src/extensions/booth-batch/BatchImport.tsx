@@ -147,7 +147,7 @@ export function BatchImport({ host, payload }: ModalProps) {
         try {
           const item = await api.preview("https://booth.pm/ja/items/" + id);
           if (item.item_id !== id) throw Error("返回的商品编号不一致");
-          const target = category ?? item.existing_category ?? item.suggested_category;
+          const target = category ?? host.suggestCategory(item) ?? host.activeCategory;
           if (duplicateTarget(assets,id,target)) throw Error(conflictMessage);
           const result = await api.booth(id, sources, target, source.path, { delete_sources: false });
           mark({ result: result.rel_path, error: undefined });
@@ -173,7 +173,8 @@ export function BatchImport({ host, payload }: ModalProps) {
           return {...row,files,matches,choice:top?.confident&&!known.has(top.id)?top.id:""};
         }));
       }}/>}
-      <p className="note">选中同一商品的多份文件会一起入库，保留全部源文件。分类按{category === undefined ? "各商品推荐" : category || "根目录"}保存。</p>
+      <p className="note">选中同一商品的多份文件会一起入库，保留全部源文件。
+        {category === undefined ? "按商品分别确定分类，无推荐时存入" + (host.activeCategory || "根目录") : "统一存入" + (category || "根目录")}。</p>
       <ActionBar>
         <strong>{paths.length} 项 → {rows.length} 组 · 已选 {groups.length} 件 · 成功 {completed.length} 组 · 待核对 {unresolved.length} 组</strong>
         <button type="button" className="text-link" disabled={busy} onClick={() => { setReview(!review); setPage(0); }}>

@@ -54,8 +54,6 @@ export interface BoothPreview {
   published_at: string;
   is_adult: boolean;
   booth_category: string;
-  suggested_category: string;
-  existing_category: string | null;
   has_cover: boolean;
 }
 

@@ -31,7 +31,7 @@ pub(crate) fn fixture() -> Result<(TempDir, Store)> {
 }
 
 #[test]
-fn booth_links_categories_and_local_versions() -> Result<()> {
+fn booth_links_and_local_versions() -> Result<()> {
     for url in [
         "https://booth.pm/zh-cn/items/42",
         "https://shop.booth.pm/items/42/?x=1#top",
@@ -40,17 +40,6 @@ fn booth_links_categories_and_local_versions() -> Result<()> {
     }
     assert_eq!(booth::item_id("https://booth.pm/items/42")?, "42");
     assert!(booth::item_id("https://notbooth.pm/items/42").is_err());
-    assert_eq!(booth::category_name("3D Props")?, "3D Props");
-    assert_eq!(booth::category_name("3D Models (Other)")?, "Other");
-    assert_eq!(
-        booth::category_name("3D Environments / World")?,
-        "Environments & World"
-    );
-    assert_eq!(booth::category_name("3D Props")?, "3D Props");
-    assert_eq!(
-        booth::category_name("3D Tools & Systems")?,
-        "Tools & Systems"
-    );
     let detect =
         |names: &[&str]| version::detect(&names.iter().map(|s| s.to_string()).collect::<Vec<_>>());
     assert_eq!(
@@ -83,13 +72,14 @@ fn preview_cache_virtual_import_and_manual_cover() -> Result<()> {
             "images":[{"original":"https://example.com/first.png"}]
         }))?)
     })?;
-    let preview = product.preview(&lib, "42")?;
+    let preview = product.preview("42");
     assert_eq!(preview.tags, ["外套", "VRChat"]);
-    assert!(
-        preview.has_cover
-            && preview.suggested_category == "Clothing"
-            && preview.existing_category.is_none()
-    );
+    assert_eq!(preview.booth_category, "3D Clothing");
+    assert_eq!(preview.name, "外套");
+    assert_eq!(preview.author, "店铺");
+    assert_eq!(preview.item_id, "42");
+    assert_eq!(preview.url, "https://shop.booth.pm/items/42");
+    assert!(preview.has_cover && preview.is_adult && preview.published_at.is_empty());
     assert_eq!(fs::read_dir(&lib.root)?.count(), 0);
     cache.get_or_fetch("42", false, |_| panic!("不应重复请求 JSON"))?;
     let image = |url: &str, root: &std::path::Path| {

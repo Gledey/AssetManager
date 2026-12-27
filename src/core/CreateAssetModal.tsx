@@ -7,8 +7,8 @@ import { mergeSources } from "./useFileDrop";
 import { useBoothPreview } from "./useBoothPreview";
 import { useCoreHost } from "./host";
 import { importMethods, matches, type ImportContext, type ImportExtras } from "./extension";
-import { registry, renderSlots } from "./registry";
-import { boothConflict, builtins, conflictFor, recommended, submitBooth } from "./importMethods";
+import { registry, renderSlots, useSlotChanges } from "./registry";
+import { boothConflict, builtins, conflictFor, submitBooth } from "./importMethods";
 
 interface Props {
   existing?: string;
@@ -48,7 +48,8 @@ export function CreateAssetModal({ existing, existingIsDir, forceSingle, categor
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
-  const suggestion = preview && recommended(preview);
+  useSlotChanges(registry.categoryResolvers);
+  const suggestion = preview && host.suggestCategory(preview);
   const target = chosen ?? (existing ? parent(existing) : suggestion ?? initial);
   const defaults = {
     name: preview?.name ?? (existing && (existingIsDir ? leaf(existing) : leaf(existing).replace(/\.[^.]+$/, "") || leaf(existing))),
@@ -198,12 +199,16 @@ export function CreateAssetModal({ existing, existingIsDir, forceSingle, categor
               {!versionSource && versionItems.length > 0 && "　点击名称指定版本源"}
             </small>}
           </div>
-          <div className="field">目标分类
+          <div className="field">
+            <div className="flex items-center justify-between min-w-0 gap-3">
+              <span className="shrink-0">目标分类</span>
+              {suggestion && target !== suggestion &&
+                <button type="button" className="muted min-w-0 max-w-2/3 text-[11px] hover:underline"
+                  title={"切换到推荐分类：" + suggestion} onClick={() => setChosen(suggestion)}>
+                  <span className="truncate">推荐：{suggestion}</span>
+                </button>}
+            </div>
             <CategoryTreePicker paths={paths} value={target} change={setChosen} loading={loading} />
-            {suggestion && target !== suggestion &&
-              <button type="button" className="text-link" onClick={() => setChosen(suggestion)}>
-                Booth 推荐：{suggestion}（点击切换）
-              </button>}
           </div>
         </fieldset>
         {failure && <p role="alert" className="import-error">{failure}</p>}

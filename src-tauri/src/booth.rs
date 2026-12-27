@@ -43,22 +43,6 @@ pub fn item_id(input: &str) -> Result<String> {
     Ok(id.into())
 }
 
-pub fn category_name(raw: &str) -> Result<String> {
-    let raw = raw.trim();
-    let local = match raw {
-        "3D Props" => "3D Props",
-        "3D Models (Other)" | "" => "Other",
-        "3D Environments / World" => "Environments & World",
-        other => other.strip_prefix("3D ").unwrap_or(other),
-    };
-    let normalized = local
-        .split('/')
-        .map(str::trim)
-        .collect::<Vec<_>>()
-        .join(" & ");
-    crate::index_store::clean(&normalized)
-}
-
 #[derive(Deserialize)]
 pub struct Import {
     pub item_id: String,
@@ -94,8 +78,6 @@ pub struct BoothPreview {
     pub is_adult: bool,
     pub tags: Vec<String>,
     pub booth_category: String,
-    pub suggested_category: String,
-    pub existing_category: Option<String>,
     pub has_cover: bool,
 }
 
@@ -161,7 +143,7 @@ impl Pending {
         image: ImageLoader,
     ) -> Result<CreateResult> {
         let product = self.cached(&request.item_id)?;
-        let preview = product.preview(lib, &request.item_id)?;
+        let preview = product.preview(&request.item_id);
         let detected_version = match &request.version_source {
             Some(path) => {
                 if let Some(rel) = &request.existing_rel_path {
@@ -260,7 +242,7 @@ impl Pending {
     ) -> Result<SyncStatus> {
         let id = item_id(&lib.get_asset_detail(rel)?.asset.url)?;
         let product = self.get_or_fetch(&id, true, load)?;
-        let latest = product.preview(lib, &id)?;
+        let latest = product.preview(&id);
         let local = lib.get_asset_detail(rel)?.asset;
         ensure!(item_id(&local.url)? == id, "商品链接已变化，请刷新");
         let cover_file = latest
@@ -396,26 +378,13 @@ impl Product {
             .filter(|s| !s.trim().is_empty())
     }
 
-    pub fn preview(&self, lib: &Library, id: &str) -> Result<BoothPreview> {
+    pub fn preview(&self, id: &str) -> BoothPreview {
         let booth_category = self
             .category
             .as_ref()
             .and_then(|c| c.name.clone())
             .unwrap_or_default();
-        let suggested_category = category_name(&booth_category)?;
-        let existing_category = lib
-            .index
-            .tree
-            .categories
-            .keys()
-            .find(|name| {
-                name.to_lowercase() == suggested_category.to_lowercase()
-                    && lib
-                        .path(name)
-                        .is_ok_and(|path| !path.join(crate::metadata::MARKER).exists())
-            })
-            .cloned();
-        Ok(BoothPreview {
+        BoothPreview {
             item_id: id.into(),
             name: self.name.clone(),
             author: self
@@ -434,10 +403,8 @@ impl Product {
             is_adult: self.is_adult.unwrap_or_default(),
             tags: self.tag_names(),
             booth_category,
-            suggested_category,
-            existing_category,
             has_cover: self.cover().is_some(),
-        })
+        }
     }
 }
 

@@ -1,5 +1,5 @@
 import { registry, renderSlots } from "./registry";
-import { matches, type Effect } from "./extension";
+import { matches, suggestCategory, type Effect } from "./extension";
 import { CoreHostProvider, files, useCoreHost, type CoreHost, type CreateOptions } from "./host";
 import { UntrackedDrawer } from "./UntrackedDrawer";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -89,7 +89,6 @@ export default function App() {
   const [query, setSearch] = useState("");
   const [adult, setAdult] = useState<AdultFilter>("all");
   const [preferAlias, setPreferAlias] = useState(() => localStorage.getItem("preferAlias") !== "false");
-  const [cleanTitle, setCleanTitle] = useState(() => localStorage.getItem("cleanTitle") !== "false");
   const [deleteSourceDefault, setDeleteSourceDefault] = useState(() => localStorage.getItem("deleteSourceDefault") === "true");
   const [notice, setNotice] = useState<{ message: string; title: string }>();
   const [toast, setToast] = useState<{ message: string }>();
@@ -154,9 +153,11 @@ export default function App() {
       await refresh("");
     });
   }
+  const paths = scan ? categories(scan.tree) : [];
   const host: CoreHost = {
     ...files, scan, root: scan?.library_root ?? "", activeCategory: path, selectedAsset: detail,
     busy, revision, deleteSourceDefault, run, refresh, notify,
+    suggestCategory: preview => suggestCategory(registry.categoryResolvers, host, { ...preview, paths }),
     selectCategory: select,
     selectAsset: rel => run(async () => setDetail(await api.detail(rel))),
     openModal(id, payload) {
@@ -186,7 +187,6 @@ export default function App() {
     setPopup(current => current?.kind === "asset" && !current.existing
       ? { ...current, sources: mergeSources(current.sources, incoming) } : current);
   });
-  const paths = scan ? categories(scan.tree) : [];
   const count = scan ? discoveries(scan) : 0;
   const summary = scan && registry.summaries.find(item => matches(item, { host }))?.format(scan) || String(count);
   const dialog = popup?.kind === "extension" ? { host, id: popup.id, payload: popup.payload } : undefined;
@@ -248,7 +248,7 @@ export default function App() {
               await refresh(renamed(path), detail && renamed(detail.rel_path));
             })} />
           <AssetGrid sync={(total, items) => setPopup({kind: "sync", total, items})}
-            preferAlias={preferAlias} cleanTitle={cleanTitle} libraryRoot={scan.library_root} onHoverCategory={setDropCategory}
+            preferAlias={preferAlias} libraryRoot={scan.library_root} onHoverCategory={setDropCategory}
             requestMove={(asset, target) => setPopup({kind: "move", asset, target})}
             assets={scan.assets} path={path} select={select} selected={detail?.rel_path}
             view={host.selectAsset} include={include} toggle={setInclude}
@@ -318,9 +318,6 @@ export default function App() {
             <ToggleRow checked={preferAlias} onChange={value => {
               setPreferAlias(value); localStorage.setItem("preferAlias", String(value));
             }}>卡片优先显示备注名</ToggleRow>
-            <ToggleRow checked={cleanTitle} onChange={value => {
-              setCleanTitle(value); localStorage.setItem("cleanTitle", String(value));
-            }}>卡片标题净化</ToggleRow>
             <ToggleRow checked={treeLines} onChange={value => {
               setTreeLines(value); localStorage.setItem("treeLines", String(value));
             }}>树状指示线</ToggleRow>

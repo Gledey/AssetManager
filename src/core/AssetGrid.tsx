@@ -1,8 +1,7 @@
-import { registry, renderSlots } from "./registry";
-import { menuGroups, ordered, type AssetMenu, type GridProps, type MenuItem, type View } from "./extension";
+import { registry, renderSlots, useSlotChanges } from "./registry";
+import { cardTitle, menuGroups, ordered, type AssetMenu, type GridProps, type MenuItem, type View } from "./extension";
 import { useCoreHost } from "./host";
 import { itemId } from "./itemId";
-import { cleanCardTitle } from "./titleFormat";
 import { useState } from "react";
 import { ChevronRight, Copy, FolderInput, FolderOpen, Link2, PackageOpen, Plus, RefreshCw } from "lucide-react";
 import { api, leaf, parent, type Asset, type Run } from "./api";
@@ -17,7 +16,6 @@ interface Props {
   sync: (total: number, items: Asset[]) => void;
   libraryRoot: string;
   preferAlias: boolean;
-  cleanTitle: boolean;
   onHoverCategory: (row?: CategoryHover) => void;
   requestMove: (asset: Asset, target: string) => void;
   path: string;
@@ -58,10 +56,7 @@ export function AssetGrid(p: Props) {
   const [menu, setMenu] = useState<{ asset: Asset; x: number; y: number }>();
   const { copy, feedback } = useClipboard();
   const drag = useCardDrag(p.onHoverCategory, p.requestMove);
-  function cardTitle(asset: Asset) {
-    if (p.preferAlias && asset.alias.trim()) return asset.alias.trim();
-    return p.cleanTitle ? cleanCardTitle(asset.name) : asset.name;
-  }
+  useSlotChanges(registry.cardTitleTransforms);
   const query = p.query.trim().toLowerCase();
   const segments = p.path ? p.path.split("/") : [];
   const visible = p.assets.filter(a =>
@@ -132,7 +127,7 @@ export function AssetGrid(p: Props) {
               {a.is_adult && <span className="adult-badge absolute left-2 bottom-2">R-18</span>}
             </div>
             <div className="p-3">
-              <div className="truncate font-semibold text-sm" title={a.name}>{cardTitle(a)}</div>
+              <div className="truncate font-semibold text-sm" title={a.name}>{cardTitle(registry.cardTitleTransforms, host, a, p.preferAlias)}</div>
               <div className="mt-2 flex items-center gap-1 overflow-hidden h-5">
                 {a.tags.slice(0,3).map((t,i) => <span key={i} className="tag truncate">{t}</span>)}
                 {!a.tags.length && <small>{a.item_count} 项本体</small>}

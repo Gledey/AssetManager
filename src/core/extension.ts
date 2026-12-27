@@ -80,6 +80,33 @@ type SourceControl = View<ImportContext> & {
   };
 };
 
+interface ReactiveSlot extends Slot<HostProps> {
+  subscribe?: (listener: () => void) => () => void;
+}
+export interface CardTitleTransform extends ReactiveSlot {
+  transform: (title: string, asset: Asset) => string;
+}
+export type CategoryInput = Pick<BoothPreview, "booth_category" | "name" | "author" | "is_adult" | "url" | "item_id"> & {
+  tags: readonly string[];
+  paths: readonly string[];
+};
+export interface CategoryResolver extends ReactiveSlot {
+  resolve: (input: CategoryInput) => string | undefined;
+}
+
+export function suggestCategory(slots: CategoryResolver[], host: CoreHost, input: CategoryInput) {
+  for (const slot of slots) {
+    if (!matches(slot, { host })) continue;
+    const path = slot.resolve(input);
+    if (path?.trim()) return path;
+  }
+}
+
+export function cardTitle(slots: CardTitleTransform[], host: CoreHost, asset: Asset, preferAlias: boolean) {
+  if (preferAlias && asset.alias.trim()) return asset.alias.trim();
+  return slots.reduce((title, slot) => matches(slot, { host }) ? slot.transform(title, asset) : title, asset.name);
+}
+
 export type BadgeProps = HostProps & { asset: Asset };
 export interface ExtensionDefinition {
   id: string;
@@ -96,6 +123,8 @@ export interface ExtensionDefinition {
   importEnhancers?: Enhancer[];
   importSourceControls?: SourceControl[];
   fileDropHandlers?: FileDropHandler[];
+  cardTitleTransforms?: CardTitleTransform[];
+  categoryResolvers?: CategoryResolver[];
   cardBadges?: View<BadgeProps>[];
   discoverySummary?: Slot<HostProps> & { format: (scan: Scan) => string };
   discoveryWorkbenches?: (View<WorkbenchProps & HostProps> & { canHandle: (scan: Scan) => boolean })[];
@@ -132,6 +161,8 @@ export function assemble(definitions: readonly ExtensionDefinition[]) {
     importEnhancers: collect(d => d.importEnhancers),
     importSourceControls: collect(d => d.importSourceControls),
     fileDropHandlers: collect(d => d.fileDropHandlers),
+    cardTitleTransforms: collect(d => d.cardTitleTransforms),
+    categoryResolvers: collect(d => d.categoryResolvers),
     cardBadges: collect(d => d.cardBadges),
     summaries: collect(d => d.discoverySummary && [d.discoverySummary]),
     discoveryWorkbenches: collect(d => d.discoveryWorkbenches),

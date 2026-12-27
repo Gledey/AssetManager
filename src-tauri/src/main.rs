@@ -180,7 +180,7 @@ async fn fetch_booth_preview(
             .state::<booth::Pending>()
             .get_or_fetch(&id, fresh.unwrap_or(false), booth::fetch)
             .map_err(|e| format!("{e:#}"))?;
-        with_store(&app, |s| product.preview(&s.library()?, &id))
+        Ok(product.preview(&id))
     })
     .await
     .map_err(|e| format!("商品预览中断：{e}"))?

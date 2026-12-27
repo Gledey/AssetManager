@@ -132,6 +132,46 @@ export function StatusBanner({ children, error = false }: Content & { error?: bo
   </div>;
 }
 
+export function RuleScriptEditor<T>({ label, value, defaults, parse, save, help, preview }: {
+  label: string;
+  value: string;
+  defaults: string;
+  parse: (script: string) => T;
+  save: (script: string) => void;
+  help: ReactNode;
+  preview: (rules: T) => ReactNode;
+}) {
+  const [draft, setDraft] = useState(value);
+  const [failure, setFailure] = useState("");
+  const dirty = draft !== value;
+  let result: ReactNode;
+  let error = "";
+  try { result = preview(parse(draft)); }
+  catch (e) { error = e instanceof Error ? e.message : String(e); }
+
+  function change(text: string) {
+    setDraft(text);
+    setFailure("");
+  }
+  function apply() {
+    try { save(draft); setFailure(""); }
+    catch (e) { setFailure("保存失败，原规则仍生效。" + String(e)); }
+  }
+  return <DisclosureCard title={label}>
+    <p>{help}</p>
+    <textarea className="rule-script" aria-label={label} aria-invalid={!!error}
+      value={draft} spellCheck={false} wrap="off" rows={8} onChange={e => change(e.target.value)} />
+    {error ? <StatusBanner error>{error}。原规则仍生效。</StatusBanner> : result}
+    {failure && <StatusBanner error>{failure}</StatusBanner>}
+    <ActionBar>
+      <button type="button" className="outline-btn" disabled={draft === defaults}
+        title="将默认脚本载入编辑区，点击应用后保存" onClick={() => change(defaults)}>恢复默认</button>
+      <span className="ml-auto" role="status">{error ? "请修正规则" : dirty ? "校验通过 · 待应用" : "已保存"}</span>
+      <button type="button" className="primary" disabled={!dirty || !!error} onClick={apply}>应用</button>
+    </ActionBar>
+  </DisclosureCard>;
+}
+
 export function ProgressPanel({ label, value, total, children }: {
   label: string; value?: number; total?: number; children?: ReactNode;
 }) {

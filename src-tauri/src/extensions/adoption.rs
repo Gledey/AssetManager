@@ -135,7 +135,7 @@ pub fn apply(
             continue;
         }
         let latest = load(&id).and_then(|p| {
-            let fields = p.preview(lib, &id)?;
+            let fields = p.preview(&id);
             ensure!(
                 booth::item_id(&fields.url)? == id && !fields.name.trim().is_empty(),
                 "BOOTH 商品信息不匹配"
