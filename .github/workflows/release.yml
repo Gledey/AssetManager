@@ -25,7 +25,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
 
       - name: Setup Rust toolchain
@@ -39,37 +39,98 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Typecheck & run Rust tests
+      - name: Typecheck and run frontend tests
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           pnpm exec tsc --noEmit
-          cargo test --manifest-path src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "Typecheck failed" }
+          node --test tests/*.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Frontend tests failed" }
 
-      - name: Build Tauri portable executable
-        run: pnpm tauri build
-
-      - name: Package portable ZIP
+      - name: Test Rust release variants
         shell: pwsh
         run: |
-          $stage = "release-stage"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item "src-tauri/target/release/asset-manager.exe" "$stage/AssetManager.exe"
-          if (Test-Path "README.md") { Copy-Item "README.md" "$stage/README.md" }
-          if (Test-Path "LICENSE") { Copy-Item "LICENSE" "$stage/LICENSE" }
+          $ErrorActionPreference = "Stop"
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --no-default-features
+          if ($LASTEXITCODE -ne 0) { throw "Rust tests failed for lite" }
 
-          $zipName = "AssetManager-${{ github.ref_name }}-windows-x64-portable.zip"
-          Compress-Archive -Path "$stage/*" -DestinationPath $zipName -Force
-          "ZIP_NAME=$zipName" >> $env:GITHUB_ENV
+          $features = node --input-type=module -e "import { buildPlan } from './scripts/modules.mjs'; console.log(buildPlan('standalone').selection)"
+          if ($LASTEXITCODE -ne 0) { throw "Cannot resolve standalone features" }
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --no-default-features --features $features
+          if ($LASTEXITCODE -ne 0) { throw "Rust tests failed for standalone" }
 
-      - name: Upload build artifact
+          cargo test --manifest-path src-tauri/Cargo.toml --locked
+          if ($LASTEXITCODE -ne 0) { throw "Rust tests failed for full" }
+
+      - name: Build, audit and package portable ZIPs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ref = $env:GITHUB_REF_NAME -replace '[^\p{L}\p{Nd}._-]', '-'
+          $variants = @("lite", "standalone", "full")
+          New-Item -ItemType Directory -Path release-stage, release-dist | Out-Null
+          foreach ($variant in $variants) {
+            pnpm desktop:build $variant
+            if ($LASTEXITCODE -ne 0) { throw "Build failed for $variant" }
+            node scripts/audit-modules.mjs $variant
+            if ($LASTEXITCODE -ne 0) { throw "Audit failed for $variant" }
+
+            # The next build replaces the same executable and frontend.
+            $stage = "release-stage/$variant"
+            New-Item -ItemType Directory -Path $stage | Out-Null
+            Copy-Item -LiteralPath "src-tauri/target/release/asset-manager.exe" -Destination "$stage/AssetManager.exe"
+            foreach ($file in @("README.md", "LICENSE")) {
+              if (Test-Path -LiteralPath $file -PathType Leaf) {
+                Copy-Item -LiteralPath $file -Destination $stage
+              }
+            }
+            $zip = "release-dist/AssetManager-$ref-windows-x64-$variant-portable.zip"
+            Compress-Archive -Path "$stage/*" -DestinationPath $zip
+          }
+          $packages = @(Get-ChildItem -LiteralPath release-dist -Filter "*.zip" -File)
+          if ($packages.Count -ne 3 -or ($packages | Where-Object { $_.Length -eq 0 })) {
+            throw "Expected three non-empty portable ZIPs"
+          }
+          $packages | Select-Object Name, Length
+
+      - name: Upload lite
         uses: actions/upload-artifact@v4
         with:
-          name: AssetManager-windows-x64-portable
-          path: ${{ env.ZIP_NAME }}
+          name: AssetManager-windows-x64-lite-portable
+          path: release-dist/*-windows-x64-lite-portable.zip
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Upload standalone
+        uses: actions/upload-artifact@v4
+        with:
+          name: AssetManager-windows-x64-standalone-portable
+          path: release-dist/*-windows-x64-standalone-portable.zip
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Upload full
+        uses: actions/upload-artifact@v4
+        with:
+          name: AssetManager-windows-x64-full-portable
+          path: release-dist/*-windows-x64-full-portable.zip
+          if-no-files-found: error
+          compression-level: 0
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ env.ZIP_NAME }}
+          files: release-dist/*.zip
+          fail_on_unmatched_files: true
           generate_release_notes: true
+          body: |
+            ### Windows x64 便携版
+            任选一个 ZIP，解压后运行 AssetManager.exe。
+
+            - **精简版 lite** 提供资源库管理、单件 BOOTH 导入与同步。
+            - **独立版 standalone** 增加本机识别、压缩包线索、批量导入、原地纳管和任务中心，不含远程商品数据库和联网名称补查。
+            - **全量版 full** 包含全部功能，支持远程商品数据库和联网名称补查。
+
+            三个版本获取或同步 BOOTH 商品详情时均需联网。

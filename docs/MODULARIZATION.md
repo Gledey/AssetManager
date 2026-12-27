@@ -61,7 +61,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 ## 3. 编译期裁剪与双端同步机制
 
 1. **单源依赖闭包（`scripts/modules.mjs`）**：
-   - `resolveModules(input)` 计算完整有序依赖闭包（`core` / 空串 = `[]`；省略 / `full` / `extensions` = 全部 6 项；未知模块名、空项或 `name-search` 缺少消费端均快速失败）。
+   - `resolveModules(input)` 展开预设或自定义列表，补齐依赖、去重并排序。`lite`、`core` 和空串仅启用核心。`standalone` 启用 `archive-clues,booth-adopt,booth-batch,booth-picker`。省略输入、`full` 和 `extensions` 启用全部 6 项。预设不能与扩展名混拼，未知名称、空列表项和缺少消费端的 `name-search` 均会报错。
    - `registrySource(enabled)` 为 Vite 虚拟模块 `virtual:modules` 生成**纯静态导入**（严禁动态 `import()` 遗留独立 chunk）：
      - `extensions`：仅包含已启用前端扩展的 `ExtensionDefinition` 冻结数组；
      - `enabledExtensions` / `hasExtension(id)`；
@@ -74,10 +74,17 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
    pnpm build:modules core                                       # 仅构建纯 Core 前端
    node scripts/audit-modules.mjs --web                          # 审计前端 JS / CSS / Worker / 命令名
    pnpm desktop:dev 'booth-picker,booth-batch'                   # 启动自定义组合桌面开发态
-   pnpm desktop:build 'booth-picker,archive-clues,booth-batch,booth-adopt'  # 打包无目录离线扩展版
-   pnpm desktop:build full                                       # 重新打包全量 Release EXE
-   node scripts/audit-modules.mjs                                # 同时审计前端与 Release EXE
+   pnpm desktop:build lite                                       # 精简版
+   pnpm desktop:build standalone                                 # 独立版
+   pnpm desktop:build full                                       # 全量版
+   node scripts/audit-modules.mjs full                           # 对照预设审计当前前端与 Release EXE
    ```
+
+### Windows x64 便携版发布
+
+`.github/workflows/release.yml` 在单个 Windows 作业中先运行类型检查、Node 测试和三组 Rust 锁定测试。随后依次构建 `lite`（22 条命令）、`standalone`（29 条）和 `full`（34 条）。每次构建后立即核对预设、审计并打包，避免下一次构建覆盖当前 EXE。独立版包含本机识别、压缩包线索、批量导入、原地纳管和任务中心，去掉远程商品数据库和联网名称补查。三个版本获取 BOOTH 商品详情时都需要联网。
+
+推送 `v*` 标签或手动触发均生成三份 Actions 构件。仅在 `v*` 标签上发布 GitHub Release。文件名为 `AssetManager-<ref>-windows-x64-<variant>-portable.zip`，分支名中的 `/` 会替换为 `-`。包内只放 `AssetManager.exe` 和仓库中存在的 `README.md`、`LICENSE`。
 
 ---
 

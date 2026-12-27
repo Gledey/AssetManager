@@ -6,6 +6,18 @@
 
 ---
 
+## 下载 Windows x64 便携版
+
+在 GitHub Releases 中按文件名末尾的版本标识选择一个 ZIP，解压到资源库之外的可写目录，运行 `AssetManager.exe`。
+
+| 版本 | ZIP 文件名后缀 | 功能 |
+| --- | --- | --- |
+| 精简版 | `-lite-portable.zip` | 资源库管理、单件 BOOTH 导入与同步、版本识别和文件夹封面 |
+| 独立版 | `-standalone-portable.zip` | 在精简版基础上增加本机识别、压缩包线索、批量导入、原地纳管和任务中心，不含远程商品数据库与联网名称补查 |
+| 全量版 | `-full-portable.zip` | 在独立版基础上增加远程商品数据库与联网名称补查 |
+
+三个版本获取或同步 BOOTH 商品详情时都需要联网。切换版本前请退出程序，保留原有的 `data/` 目录。
+
 ## 核心特性
 
 ### 1. 纯文件系统架构与绿色便携
@@ -109,11 +121,12 @@ pnpm tauri dev
 ```powershell
 pnpm build:modules core                       # 仅构建核心前端
 pnpm desktop:dev 'booth-picker,booth-batch'  # 启动带本机识别和批量导入的桌面版
-pnpm desktop:build core                      # 打包核心版
-pnpm desktop:build full                      # 重新打包全量版
+pnpm desktop:build lite                      # 精简版，等价于 core
+pnpm desktop:build standalone                # 独立版
+pnpm desktop:build full                      # 全量版，等价于 extensions
 ```
 
-桌面脚本会补齐依赖并同步前后端开关。每次构建会覆盖同一输出位置。切换版本时先退出程序，保留原数据目录。未启用商品目录时仍可手填链接，获取商品详情需要连接 BOOTH。详见[模块化架构标准与扩展开发规范](docs/MODULARIZATION.md)与[按模块构建](docs/DEVELOPMENT.md#按模块构建)。
+桌面脚本会补齐依赖并同步前后端开关。每次构建会覆盖同一输出位置。推送 `v*` 标签时，Release 工作流会依次测试、构建、审计并发布这三个便携包。详见[模块化架构标准与扩展开发规范](docs/MODULARIZATION.md)与[按模块构建](docs/DEVELOPMENT.md#按模块构建)。
 
 ### 类型检查与测试
 
