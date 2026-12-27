@@ -38,11 +38,11 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 | 目录 | 职责 | 约束 |
 | :--- | :--- | :--- |
 | `src/ui/` | 跨模块共享基础 UI 原语与 `primitives.css` | 绑定 5 套亮/暗配色 Token，零业务逻辑 |
-| `src/core/` | 核心宿主 `host.ts`、扩展契约 `extension.ts`、装配层 `registry.ts`、22 条核心 `api.ts`、主视图与内置导入方式 | 零具体扩展名硬编码 |
+| `src/core/` | 核心宿主 `host.ts`、扩展契约 `extension.ts`、装配层 `registry.ts`、24 条核心 `api.ts`、主视图与内置导入方式 | 零具体扩展名硬编码 |
 | `src/extensions/<id>/` | 单个前端扩展的完整代码目录 | 必须包含 `index.ts`（默认导出 `defineExtension(...)`）；如有 IPC 必须收口在 `api.ts`；如有被其他扩展可选消费的能力放在 `service.ts`；纯逻辑保留在 `.ts` 供 Node 原生单测直接运行 |
 | `src/extensions/rules.ts` | 规则脚本共用的逐行解析、正则校验与本机存储 | 仅供扩展使用，不注册入口 |
 | `src/extensions/product.ts` | 跨扩展共享的纯类型定义 | 不含运行时代码或 IPC |
-| `src-tauri/src/` | Rust Core（`main.rs`、`host.rs`、`index_store.rs`、`scanner.rs`、`library.rs`、`metadata.rs`、`booth.rs`、`version.rs`、`folder_cover.rs`） | 仅 `main.rs` 接入 `extensions`，具体特性名只出现在命令注册表中 |
+| `src-tauri/src/` | Rust Core（`main.rs`、`host.rs`、`index_store.rs`、`scanner.rs`、`library.rs`、`merge.rs`、`metadata.rs`、`booth.rs`、`version.rs`、`folder_cover.rs`） | 仅 `main.rs` 接入 `extensions`，具体特性名只出现在命令注册表中 |
 | `src-tauri/src/extensions/` | Rust 扩展实现、`scan.rs`、`commands.rs`、`tests.rs` | `mod.rs` 按 `#[cfg(feature = "...")]` 条件加载 |
 
 ### 2.2 现有扩展拓扑（单源定义：`scripts/modules.mjs` & `src-tauri/Cargo.toml`）
@@ -86,7 +86,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 
 ### Windows x64 便携版发布
 
-`.github/workflows/release.yml` 在单个 Windows 作业中先运行类型检查、Node 测试和三组 Rust 锁定测试。随后依次构建 `lite`（22 条命令）、`standalone`（29 条）和 `full`（34 条）。每次构建后立即核对预设、审计并打包，避免下一次构建覆盖当前 EXE。独立版包含本机识别、压缩包线索、批量导入、原地纳管和任务中心，去掉远程商品数据库和联网名称补查。三个版本获取 BOOTH 商品详情时都需要联网。
+`.github/workflows/release.yml` 在单个 Windows 作业中先运行类型检查、Node 测试和三组 Rust 锁定测试。随后依次构建 `lite`（24 条命令）、`standalone`（31 条）和 `full`（36 条）。每次构建后立即核对预设、审计并打包，避免下一次构建覆盖当前 EXE。独立版包含本机识别、压缩包线索、批量导入、原地纳管和任务中心，去掉远程商品数据库和联网名称补查。三个版本获取 BOOTH 商品详情时都需要联网。
 
 推送 `v*` 标签或手动触发均生成三份 Actions 构件。仅在 `v*` 标签上发布 GitHub Release。文件名为 `AssetManager-<ref>-windows-x64-<variant>-portable.zip`，分支名中的 `/` 会替换为 `-`。包内只放 `AssetManager.exe` 和仓库中存在的 `README.md`、`LICENSE`。
 
@@ -100,15 +100,22 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 | 类别 | 成员 | 说明 |
 | :--- | :--- | :--- |
 | **只读实时状态** | `scan`、`root`、`activeCategory`、`selectedAsset`、`busy`、`revision`、`deleteSourceDefault` | 首次选库前 `scan` 为 `undefined`，`root` 为 `""` |
-| **核心文件操作** | `api`（22 条核心命令）、`pickFiles(opts)`、`pickCover()` | `pickFiles` 恒返回 `string[]`（取消为空数组）；扩展自有命令必须收口在各自 `api.ts` |
+| **核心文件操作** | `api`（24 条核心命令）、`pickFiles(opts)`、`pickCover()` | `pickFiles` 恒返回 `string[]`（取消为空数组）；扩展自有命令必须收口在各自 `api.ts` |
+| **同名冲突** | `resolveMergeConflicts(plans)` | 按目标资源汇总决议。无冲突直接放行，取消返回 `null`，调用方必须停止写入。 |
 | **分类推荐** | `suggestCategory(preview)` | 按顺序询问可用的分类解析器，未命中返回 `undefined`。单件和批量导入共用此入口 |
 | **事务与刷新** | `run(action)`、`refresh(category?, selection?, regroup?)` | `run` 保证进程内串行互斥与统一错误提示，避免嵌套调用；变更磁盘后按需调用 `refresh` |
 | **导航与视图** | `selectCategory(path)`、`selectAsset(relPath)`、`openCreate(opts?)`、`openDiscover()` | `openCreate` 支持 `{ sources, existing, forceSingle, category }` |
 | **弹窗与反馈** | `openModal(id, payload?)`、`closeModal()`、`notify(msg, opts?)`、`finishImport(cat, rel, notice?)` | `notify` 支持 `kind: "toast" | "modal" | "error"`；导入完成后统一调用 `finishImport` 防止刷新报错导致重复提交 |
 
 ### 4.2 IPC 命令单一归属铁律
-- 全部 `invoke(...)` 调用只允许写在所属模块的 `api.ts`（Core 的 22 条位于 `src/core/api.ts`，扩展的 12 条位于各自 `src/extensions/<id>/api.ts`）。
+- 全部 `invoke(...)` 调用只允许写在所属模块的 `api.ts`（Core 的 24 条位于 `src/core/api.ts`，扩展的 12 条位于各自 `src/extensions/<id>/api.ts`）。
 - 禁止在组件或工具文件中裸调 `invoke`；`tests/extensionBoundaries.test.mjs` 会校验全部前端 `invoke` 归属与 `src-tauri/src/main.rs` 的 `generate_handler![]` 1:1 严格一致。
+
+### 4.3 同商品合并导入
+
+全量共 36 条命令。`check_merge_conflicts` 与 `merge_into_asset` 是所有版本常驻的 Core 命令。`src/core/itemId.ts` 提供 `findDuplicateInCategory` 和 `findOtherDuplicates`，按 BOOTH 编号和完整父路径查找。`CreateAssetModal` 统一显示单件重复提示，识别扩展仅提供候选与别名。手填链接和数据库识别复用 `submitBooth`，手动录入可改名独立新建。
+
+`src/core/merge.ts` 提供 `prepareMerge` 和 `commitMerge`，复用 `CoreHost.resolveMergeConflicts` 及 `MergeConflictModal`。默认保留两者，可逐项或整批改选。批量扩展先逐组预检，一次收集全部决议，再按组执行。预检和弹窗期间不持有跨请求的库锁。提交时 Rust 重新核对库、商品、来源和冲突。详见[合并写入顺序](DEVELOPMENT.md#合并导入)。
 
 ---
 

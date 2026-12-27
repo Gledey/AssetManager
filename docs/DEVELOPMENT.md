@@ -78,6 +78,7 @@ React 视图 → 核心或扩展的 api.ts → Tauri invoke → main.rs
 | `library.rs` | 分类与资源 CRUD、打开本体。`check_adoptable_dir` 校验目录，`adopt_dir_in_place` 和 `unadopt_dir_in_place` 负责原地纳管、撤销和回滚 |
 | `metadata.rs` | 字段模型、TOML 解析和排序、有效封面、本体清单及更新 |
 | `folder_cover.rs` | Windows 专用文件属性、INI、Shell 通知与回滚快照 |
+| `merge.rs` | 外部来源快照与回收、同名预检、暂存、合并落位与版本更新 |
 | `booth.rs` | HTTP、商品缓存、原始分类、首图验证、导入、同步及来源回收 |
 | `version.rs` | 版本候选生成、噪声屏蔽、前缀与末尾规则 |
 | `tests.rs` | 仅测试构建引入，使用临时目录、商品样例和可替换的图片加载函数 |
@@ -265,7 +266,7 @@ Rust 的 `AssetDetail.asset` 使用 Serde 展平，前端直接访问 `detail.na
 `sources` 存外部本体路径，`existing_rel_path` 存库内待纳管路径，两种来源互斥。`booth_item_id` 指向缓存商品，客户端不能直接指定用于下载的图片 URL。`CreateResult.rel_path` 是最终路径，不能拿原始商品名自行拼接。
 
 ## 命令清单
-`main.rs` 的 `generate_handler!` 注册 **22 个核心命令 + 按特性启用的 12 个扩展命令**。下表列出核心命令，扩展清单详见下方[按模块构建](#按模块构建)。参数列采用前端 `invoke` 外层键名。对象内部保留 Rust 的 snake_case。`AppHandle` 和 `State` 由 Tauri 注入，前端不传。
+`main.rs` 的 `generate_handler!` 注册 **24 个核心命令 + 按特性启用的 12 个扩展命令**，全量共 36 条。下表列出核心命令，扩展清单详见下方[按模块构建](#按模块构建)。参数列采用前端 `invoke` 外层键名。对象内部保留 Rust 的 snake_case。`AppHandle` 和 `State` 由 Tauri 注入，前端不传。
 表中为 Promise 成功值，`void` 表示无业务返回。失败通常拒绝为字符串。
 
 | 命令 | 参数 | 成功值 | 职责 |
@@ -283,6 +284,8 @@ Rust 的 `AssetDetail.asset` 使用 Serde 展平，前端直接访问 `detail.na
 | `delete_category` | relPath | void | 仅删除物理空目录 |
 | `detect_version` | sources, existing? | string | 识别本地版本，无结果为空字符串 |
 | `fetch_booth_preview` | url, fresh? | BoothPreview | 拉取或复用商品，返回原始分类 |
+| `check_merge_conflicts` | assetRelPath, sources, root, itemId | MergeConflict[] | 复核库、商品和外部来源，按来源顺序列出重名及建议名称 |
+| `merge_into_asset` | request: MergeRequest | MergeResult | 复核冲突决议，暂存、合并、更新非空版本并按需回收来源 |
 | `import_booth` | request: Import | CreateResult | 使用缓存商品和版本源完成导入或纳管 |
 | `create_asset` | input: Create | CreateResult | 手动创建或纳管，可引用 Booth 首图 |
 | `update_asset` | relPath, patch, boothItemId? | void | 应用差异字段和封面，保持位置 |
@@ -403,6 +406,14 @@ await invoke("update_asset", {
 
 目录已被占用、出现同名文件或外部程序写入子项时，撤回可能失败。不能用递归删除解决此类冲突。保留报错路径，先核实哪一处持有完整原件。
 
+### 合并导入
+
+- **目标选择**。外部 BOOTH 导入按商品编号和忽略大小写的完整父路径匹配已有资产。若同分类有多个匹配，取扫描列表中的第一项并显示完整路径。合并至少需要一项来源。仅其他分类有匹配时提示并允许正常新建。库内原地纳管不能走外部合并，同分类冲突时必须改选分类或本地录入。失焦请求尚未完成时点击导入，若随后识别到合并目标，需看到路径后再次点击合并。
+- **预检**。`Library::asset` 验证目录，读取标记核对商品编号。来源必须为绝对路径的普通外部文件或目录，拒绝链接、库内及库上级路径、系统项、`_meta.toml`、`_cover.*` 和当前封面。同名按顶层名称忽略大小写比较，覆盖范围为整个条目。预留磁盘项和同批原名，保留两者时文件仅拆最后的扩展名，点文件和文件夹在全名后加序号。
+- **决议**。`MergeRequest` 携带 `root`、`item_id`、`asset_rel_path`、`sources`、原始 `conflicts`、按来源路径索引的 `resolutions`（`overwrite`、`skip`、`rename`）、可选 `version_source` 和 `delete_sources`。锁内重验，缺少决议或冲突快照变化时拒绝写入。允许自动回收时拒绝相互包含的来源。
+- **落位**。先完整复制全部非跳过项到库根同卷临时目录，再次预检后才按顺序移动。覆盖前按真实文件名检查重解析点和旧项快照，调用 `trash::delete` 回收旧文件或整个文件夹。Windows 通过 `MoveFileW` 移入，目标被占用时失败，绝不替换抢占路径的新项。暂存失败不触碰原件。逐项提交并非整批原子事务，落位或版本写入中途失败会保留所有来源，已落位的项目和已回收的旧项需分别核对。
+- **元数据与回收**。只用仍然落位的来源识别版本。指定版本源被跳过、被后项取代或未识别出版本时保留原版本。仅以 `DocumentMut` 更新非空版本，不改动备注、标签、描述或封面。成功后才回收勾选的实际入库来源，跳过项始终保留。`MergeResult` 返回 `rel_path`、`added`、`overwritten`、`renamed`、`skipped` 与 `source_delete_failures`。
+
 ### adopt_existing
 - `pending` 复核父分类、末段、忽略状态、文件类型、重解析点和标记冲突。
 - 若传入 `existing_is_dir`，必须与实际类型相符。纳管拒绝额外来源和删除源选项。
@@ -416,7 +427,7 @@ await invoke("update_asset", {
 - 回滚结束后只删除空包装目录。强制结束进程可能绕过补偿，处理前先备份残留。
 
 ### 外部来源回收
-`delete_sources` 默认关闭。每次新建可覆盖设置初值，纳管界面不显示此项。`Pending::create` 是手动与 Booth 创建共用的回收入口。
+`delete_sources` 默认关闭。每次新建可覆盖设置初值，纳管界面不显示此项。`Pending::create` 与 `Library::merge_into_asset` 共用 `Source::external` 和 `recycle_sources`。
 
 | 阶段 | 防护 |
 | --- | --- |
@@ -563,7 +574,7 @@ node scripts/audit-modules.mjs full
 
 `build:modules` 只构建前端，`desktop:dev` 和 `desktop:build` 同步传入 Vite 与 Cargo。省略参数时读取进程变量 `VITE_MODULES`，未设置时默认全量。预设支持 `core` / 空字符串（不启用扩展）、`lite`（`auto-category,title-cleaner`）、`standalone`（独立版，在精简版基础上增加 `archive-clues,booth-adopt,booth-batch,booth-picker`，不含远程数据库与联网补查）、`full` / `extensions`（全部 8 项）。自定义列表自动补齐依赖，但不可与预设混拼。比如 `booth-batch,name-search` 同时启用 `booth-picker` 和 `booth-catalog`。名称补查至少需要批量导入或原地纳管之一。切换组合后重启开发服务。
 
-Rust 按特性注册 12 个扩展命令。前端核心只调用 `src/core/api.ts` 中的 22 条命令，扩展命令封装在各模块的 `api.ts`。Core 和 UI 不能直接导入扩展。运行时通过 `virtual:modules` 使用构建时选中的静态入口。没有目录服务时，识别使用当前库的已有商品和别名，单件导入、同步和原地纳管仍会访问 BOOTH。
+Rust 按特性注册 12 个扩展命令。前端核心只调用 `src/core/api.ts` 中的 24 条命令，扩展命令封装在各模块的 `api.ts`。Core 和 UI 不能直接导入扩展。运行时通过 `virtual:modules` 使用构建时选中的静态入口。没有目录服务时，识别使用当前库的已有商品和别名，单件导入、同步和原地纳管仍会访问 BOOTH。
 
 扩展专属 CSS 由其入口导入，Tailwind 只扫描 core、ui 和启用的前端扩展目录。请让 `main.tsx` 先加载全局样式，以固定 Tailwind 的层叠顺序。
 
@@ -573,7 +584,7 @@ Rust 按特性注册 12 个扩展命令。前端核心只调用 `src/core/api.ts
 
 | 特性 | 作用与命令 |
 |---|---|
-| 无扩展 | 保留 22 个核心命令，含单件 BOOTH、版本检测和文件夹封面。扫描忽略 `regroup`，保留分类的 `explicit`，发现项的 `folder_id` 为 `null`。 |
+| 无扩展 | 保留 24 个核心命令，含单件 BOOTH、版本检测和文件夹封面。扫描忽略 `regroup`，保留分类的 `explicit`，发现项的 `folder_id` 为 `null`。 |
 | `booth-picker` | 提供 `booth_clues` 与共享的 `batch_clues`。 |
 | `archive-clues` | 为 picker 提供只读压缩包文件名和说明文档，不增加命令。 |
 | `booth-batch` | 提供 `split_booth_folder`。 |
@@ -625,7 +636,7 @@ export default defineExtension({
 
 #### 自定义导入与文件拖放
 
-新增导入方式时提供 `ImportMethodSpec`，包括 `id`、`label`、`order`、`title`、`submitLabel`、`supportsAdopt`、`Component`、`ready` 和 `submit`。参照 `importMethods.tsx` 中的两个内置方式。外壳筛掉不支持单件原地纳管的方式，按剩余数量布局。组件使用共享来源、分类、版本源和预览状态。`submit` 返回 `CreateResult`，成功后外壳负责关闭、刷新和选中资源。
+新增导入方式时提供 `ImportMethodSpec`，包括 `id`、`label`、`order`、`title`、`submitLabel`、`supportsAdopt`、`Component`、`ready` 和 `submit`。参照 `importMethods.tsx` 中的两个内置方式。外壳筛掉不支持单件原地纳管的方式，按剩余数量布局。组件使用共享来源、分类、版本源和预览状态。`submit` 返回 `CreateResult` 或 `MergeResult`，取消时返回 `undefined`。成功后外壳负责关闭、刷新和选中资源。
 
 `importEnhancers` 通过子渲染函数提供附加控件、提交前校验与成功回调。数据库识别和手填链接共用 `submitBooth`，即使失焦预览尚未完成也会在提交前按最终商品和分类复核重复项。只有提交成功后才确认别名。`importSourceControls` 负责来源区下方的操作，首个匹配的 `probe` 可异步探测来源。切换方式、来源或关闭时丢弃旧结果。
 
@@ -653,6 +664,7 @@ try {
 
 | Rust 用例 | 覆盖重点 |
 | --- | --- |
+| `merges::*` | 冲突与来源校验、暂存失败保护、版本与元数据、同批重名、跳过与回收失败 |
 | `booth_links_and_local_versions` | 主站与店铺链接、错误域名、两级版本规则及干扰过滤 |
 | `preview_cache_virtual_import_and_manual_cover` | 缓存复用、指定第二个版本源、虚分类、索引锁定回滚、字段顺序、首图与 INI 属性 |
 | `legacy_fields_and_move_preserve_metadata` | 旧字段与注释、同步差异、封面字节变化和跳过、移动失败恢复、时间及清除封面 |
