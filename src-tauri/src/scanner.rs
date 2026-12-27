@@ -45,6 +45,30 @@ pub(crate) trait ScanPolicy {
 // Plain scans keep one directory per record, including on first import.
 impl ScanPolicy for () {}
 
+impl<A: ScanPolicy, B: ScanPolicy> ScanPolicy for (A, B) {
+    const PROBE_DEPTH: u8 = if A::PROBE_DEPTH > B::PROBE_DEPTH {
+        A::PROBE_DEPTH
+    } else {
+        B::PROBE_DEPTH
+    };
+
+    fn folder_id(&self, path: &Path) -> Option<String> {
+        self.0.folder_id(path).or_else(|| self.1.folder_id(path))
+    }
+
+    fn boundary(&self, name: &str, directory: bool) -> bool {
+        self.0.boundary(name, directory) || self.1.boundary(name, directory)
+    }
+
+    fn regroup(&self) -> bool {
+        self.0.regroup() || self.1.regroup()
+    }
+
+    fn single_package(&self, items: &[Discovery]) -> bool {
+        self.0.single_package(items) || self.1.single_package(items)
+    }
+}
+
 struct Probe<P> {
     remaining: usize,
     cache: std::collections::HashMap<std::path::PathBuf, (bool, bool)>,

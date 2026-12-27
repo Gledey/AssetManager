@@ -135,7 +135,6 @@ pub(crate) fn image_ext(path: &Path) -> Option<String> {
     IMAGES.contains(&ext.as_str()).then_some(ext)
 }
 
-#[cfg(feature = "booth-adopt")]
 pub(crate) fn has_local_cover(dir: &Path) -> bool {
     active_cover(dir, &DocumentMut::new()).is_some()
 }

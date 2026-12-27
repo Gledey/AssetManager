@@ -1,10 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod booth;
-#[cfg(any(feature = "booth-picker", feature = "booth-catalog"))]
 mod extensions;
 #[cfg(windows)]
 mod folder_cover;
+mod host;
 mod index_store;
 mod library;
 mod metadata;
@@ -14,28 +14,21 @@ mod tests;
 mod version;
 
 use anyhow::{ensure, Result};
+use host::{run_store, with_store, Backend, Reply};
 use index_store::{Library, Store};
 use metadata::{Asset, AssetDetail, CreateAssetInput, UpdateAssetInput};
 use scanner::ScanResult;
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, State};
-
-type Backend<'a> = State<'a, Mutex<Store>>;
-type Reply<T> = Result<T, String>;
-
-fn run<T>(state: Backend<'_>, f: impl FnOnce(&Store) -> Result<T>) -> Reply<T> {
-    let store = state.lock().map_err(|_| "资源库状态异常，请重启")?;
-    f(&store).map_err(|e| format!("{e:#}"))
-}
+use tauri::{AppHandle, Manager};
 
 #[tauri::command(async)]
 fn get_library_root(state: Backend<'_>) -> Reply<Option<String>> {
-    run(state, Store::get_root)
+    run_store(state, Store::get_root)
 }
 
 #[tauri::command(async)]
 fn set_library_root(state: Backend<'_>, path: String) -> Reply<()> {
-    run(state, |s| s.set_root(&path))
+    run_store(state, |s| s.set_root(&path))
 }
 
 fn allow_cover(app: &AppHandle, asset: &Asset) -> Result<()> {
@@ -45,20 +38,12 @@ fn allow_cover(app: &AppHandle, asset: &Asset) -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "booth-adopt")]
-use extensions::scan::scan_policy;
-
-#[cfg(not(feature = "booth-adopt"))]
-fn scan_policy(_regroup: bool) -> impl scanner::ScanPolicy {
-    ()
-}
-
 #[tauri::command(async)]
 fn scan_library(state: Backend<'_>, app: AppHandle, regroup: Option<bool>) -> Reply<ScanResult> {
-    run(state, |s| {
+    run_store(state, |s| {
         let result = s
             .library()?
-            .scan_with(scan_policy(regroup.unwrap_or(false)))?;
+            .scan_with(extensions::scan_policy(regroup.unwrap_or(false)))?;
         for asset in &result.assets {
             allow_cover(&app, asset)?
         }
@@ -68,7 +53,7 @@ fn scan_library(state: Backend<'_>, app: AppHandle, regroup: Option<bool>) -> Re
 
 #[tauri::command(async)]
 fn get_asset_detail(state: Backend<'_>, app: AppHandle, rel_path: String) -> Reply<AssetDetail> {
-    run(state, |s| {
+    run_store(state, |s| {
         let detail = s.library()?.get_asset_detail(&rel_path)?;
         allow_cover(&app, &detail.asset)?;
         Ok(detail)
@@ -79,7 +64,7 @@ macro_rules! command {
     ($name:ident($($arg:ident: $ty:ty),*) -> $result:ty, |$lib:ident| $body:expr) => {
         #[tauri::command(async)]
         fn $name(state:Backend<'_>, $($arg:$ty),*)->Reply<$result>{
-            run(state, |s|{
+            run_store(state, |s|{
                 let $lib:&mut Library=&mut s.library()?;
                 $body
             })
@@ -114,7 +99,7 @@ async fn update_asset(
     booth_item_id: Option<String>,
 ) -> Reply<()> {
     tauri::async_runtime::spawn_blocking(move || {
-        run(app.state(), |s| {
+        with_store(&app, |s| {
             app.state::<booth::Pending>().update(
                 &s.library()?,
                 &rel_path,
@@ -131,7 +116,7 @@ async fn update_asset(
 #[tauri::command]
 async fn sync_booth_asset(app: AppHandle, rel_path: String) -> Reply<booth::SyncStatus> {
     tauri::async_runtime::spawn_blocking(move || {
-        run(app.state(), |s| {
+        with_store(&app, |s| {
             app.state::<booth::Pending>().sync(
                 &s.library()?,
                 &rel_path,
@@ -178,7 +163,7 @@ fn detect_version(
     existing: Option<String>,
 ) -> Reply<String> {
     match existing {
-        Some(rel) => run(state, |s| version::existing(&mut s.library()?, &rel)),
+        Some(rel) => run_store(state, |s| version::existing(&mut s.library()?, &rel)),
         None => Ok(version::detect(&sources)),
     }
 }
@@ -195,7 +180,7 @@ async fn fetch_booth_preview(
             .state::<booth::Pending>()
             .get_or_fetch(&id, fresh.unwrap_or(false), booth::fetch)
             .map_err(|e| format!("{e:#}"))?;
-        run(app.state(), |s| product.preview(&s.library()?, &id))
+        with_store(&app, |s| product.preview(&s.library()?, &id))
     })
     .await
     .map_err(|e| format!("商品预览中断：{e}"))?
@@ -204,7 +189,7 @@ async fn fetch_booth_preview(
 #[tauri::command]
 async fn import_booth(app: AppHandle, request: booth::Import) -> Reply<booth::CreateResult> {
     tauri::async_runtime::spawn_blocking(move || {
-        run(app.state(), |s| {
+        with_store(&app, |s| {
             app.state::<booth::Pending>()
                 .import(&mut s.library()?, request, booth::download)
         })
@@ -216,7 +201,7 @@ async fn import_booth(app: AppHandle, request: booth::Import) -> Reply<booth::Cr
 #[tauri::command]
 async fn create_asset(app: AppHandle, input: CreateAssetInput) -> Reply<booth::CreateResult> {
     tauri::async_runtime::spawn_blocking(move || {
-        run(app.state(), |s| {
+        with_store(&app, |s| {
             app.state::<booth::Pending>()
                 .create(&mut s.library()?, input, booth::download)
         })
@@ -230,9 +215,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(booth::Pending::default())
         .manage(Mutex::new(Store::resolve().expect("无法初始化数据目录")));
-    #[cfg(feature = "booth-adopt")]
-    let builder = builder.manage(extensions::commands::BatchControl::default());
-    builder
+    extensions::configure(builder)
         .invoke_handler(tauri::generate_handler![
             fetch_booth_preview,
             import_booth,

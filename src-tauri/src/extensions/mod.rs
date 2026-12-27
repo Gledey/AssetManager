@@ -9,7 +9,7 @@ pub(crate) mod catalog_fetch;
 #[cfg(feature = "booth-adopt")]
 pub(crate) mod commands;
 #[cfg(feature = "booth-adopt")]
-pub(crate) mod scan;
+mod scan;
 #[cfg(feature = "booth-batch")]
 pub(crate) mod split;
 #[cfg(feature = "booth-adopt")]
@@ -24,4 +24,21 @@ pub(crate) struct Descriptor {
     pub digest: String,
     #[cfg(feature = "booth-catalog")]
     pub size: usize,
+}
+
+pub(crate) fn configure<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
+    #[cfg(feature = "booth-adopt")]
+    let builder = builder.manage(commands::BatchControl::default());
+    builder
+}
+
+pub(crate) fn scan_policy(regroup: bool) -> impl crate::scanner::ScanPolicy {
+    #[cfg(feature = "booth-adopt")]
+    {
+        scan::scan_policy(regroup)
+    }
+    #[cfg(not(feature = "booth-adopt"))]
+    {
+        let _ = regroup;
+    }
 }

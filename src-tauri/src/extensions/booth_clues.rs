@@ -1,7 +1,7 @@
 use crate::{
     booth,
-    index_store::{link, Library, Store},
-    run, Reply,
+    host::{with_store, Reply},
+    index_store::{link, Library},
 };
 use regex::Regex;
 use std::{
@@ -14,7 +14,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, Listener, Manager};
+use tauri::{AppHandle, Listener};
 
 static URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)https?://(?:[a-z0-9-]+\.)?booth\.pm/(?:[a-z-]+/)?items/[0-9]+\b").unwrap()
@@ -316,12 +316,6 @@ impl BatchBudget {
     }
 }
 
-fn batch_library(store: &Store, root: &str) -> anyhow::Result<Library> {
-    let lib = store.library()?;
-    anyhow::ensure!(lib.index.library_root == root, "资源库已切换，请刷新");
-    Ok(lib)
-}
-
 fn batch_rows(
     paths: Vec<String>,
     mut library: Option<Library>,
@@ -373,7 +367,7 @@ pub async fn batch_clues(
     let handle = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let library = match root {
-            Some(root) => Some(run(handle.state(), |s| batch_library(s, &root))?),
+            Some(root) => Some(with_store(&handle, |s| s.library_for(&root))?),
             None => None,
         };
         batch_rows(paths, library, &budget)
@@ -393,7 +387,7 @@ pub async fn booth_clues(
 ) -> Reply<Clues> {
     tauri::async_runtime::spawn_blocking(move || {
         let paths = match existing {
-            Some(rel) => vec![run(app.state(), |s| s.library()?.pending(&rel))?],
+            Some(rel) => vec![with_store(&app, |s| s.library()?.pending(&rel))?],
             None => sources.into_iter().map(Into::into).collect(),
         };
         Ok(collect(paths))
@@ -423,11 +417,11 @@ mod batch_tests {
         lib.scan_with(())?;
         let path = lib.root.join("shop/1234567 coat");
         fs::create_dir(&path)?;
-        assert!(batch_library(&store, "stale").is_err());
+        assert!(store.library_for("stale").is_err());
         let read = |rel: &str| {
             batch_rows(
                 vec![rel.into()],
-                Some(batch_library(&store, &root).unwrap()),
+                Some(store.library_for(&root).unwrap()),
                 &budget(),
             )
         };

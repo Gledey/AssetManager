@@ -1,5 +1,8 @@
-use super::{adoption, scan::scan_policy, tasks, Descriptor};
-use crate::{booth, run, Reply, Store};
+use super::{adoption, scan_policy, tasks, Descriptor};
+use crate::{
+    booth,
+    host::{with_library, with_store, Reply},
+};
 use anyhow::ensure;
 use std::{
     collections::HashMap,
@@ -57,10 +60,7 @@ pub(crate) fn stop_adoption(control: State<'_, BatchControl>) {
 #[tauri::command]
 pub(crate) async fn list_tasks(app: AppHandle, root: String) -> Reply<Vec<serde_json::Value>> {
     tauri::async_runtime::spawn_blocking(move || {
-        run(app.state(), |s| {
-            ensure!(s.library()?.index.library_root == root, "资源库已切换");
-            tasks::list(s, &root)
-        })
+        with_library(&app, &root, |s, _| tasks::list(s, &root))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -73,11 +73,7 @@ pub(crate) async fn undo_task(app: AppHandle, root: String, id: String) -> Reply
             .running
             .try_lock()
             .map_err(|_| "已有批量任务正在运行".to_owned())?;
-        run(app.state(), |s| {
-            let mut lib = s.library()?;
-            ensure!(lib.index.library_root == root, "资源库已切换");
-            tasks::Task::undo(s, &mut lib, &id)
-        })
+        with_library(&app, &root, |s, lib| tasks::Task::undo(s, lib, &id))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -100,9 +96,8 @@ pub(crate) async fn adopt_products(
             .try_lock()
             .map_err(|_| "已有批量任务正在运行".to_owned())?;
         control.stop.store(false, Ordering::Release);
-        let (mut lib, scan, mut job) = run(app.state(), |s| {
-            let mut lib = s.library()?;
-            ensure!(lib.index.library_root == root, "资源库已切换，请刷新");
+        let (mut lib, scan, mut job) = with_store(&app, |s| {
+            let mut lib = s.library_for(&root)?;
             let scan = lib.scan_with(scan_policy(false))?;
             Ok((lib, scan, tasks::Task::start(s, &root, rows, resume)?))
         })?;
@@ -128,13 +123,12 @@ pub(crate) async fn adopt_products(
                 true
             },
             |_, row, fields| {
-                let state = app.state::<Mutex<Store>>();
-                let store = state
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("资源库状态异常"))?;
-                let mut current = store.library()?;
-                ensure!(current.root == lib_root, "资源库已切换");
-                job.commit(&mut current, row, fields)
+                with_library(&app, &root, |_, current| {
+                    // Also catch a redirected library path with an unchanged config string.
+                    ensure!(current.root == lib_root, "资源库已切换，请刷新");
+                    job.commit(current, row, fields)
+                })
+                .map_err(anyhow::Error::msg)
             },
             scan,
         )

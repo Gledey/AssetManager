@@ -1,9 +1,9 @@
 use super::booth_clues;
 use crate::{
     booth,
-    index_store::{link, Library},
-    metadata::{self, UpdateAssetInput, MARKER},
-    version,
+    index_store::Library,
+    library::InPlaceAsset,
+    metadata::{has_local_cover, UpdateAssetInput},
 };
 use anyhow::{ensure, Context, Result};
 use std::{collections::HashSet, fs, path::Path};
@@ -39,27 +39,14 @@ fn rate_limited(e: &anyhow::Error) -> bool {
         .is_some_and(|s| s.0 == 429)
 }
 
-fn check_contents(dir: &Path, numbered: bool) -> Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let info = entry.path().symlink_metadata()?;
-        ensure!(!link(&info), "含链接，需手动核对");
-        ensure!(
-            !entry.file_name().eq_ignore_ascii_case(MARKER),
-            "目录内已有资源"
-        );
-        if info.is_dir() {
-            ensure!(numbered, "无编号的多层目录需手动核对");
-            check_contents(&entry.path(), true)?;
-        }
-    }
-    Ok(())
+fn validate(lib: &mut Library, row: &Row) -> Result<std::path::PathBuf> {
+    let dir = lib.check_adoptable_dir(&row.path)?;
+    validate_product(&dir, row)?;
+    Ok(dir)
 }
 
-fn validate(lib: &mut Library, row: &Row) -> Result<std::path::PathBuf> {
-    let dir = lib.pending(&row.path)?;
-    ensure!(dir.is_dir(), "只支持原地纳管目录");
-    let prefix = booth_clues::folder_id(&dir);
+fn validate_product(dir: &Path, row: &Row) -> Result<()> {
+    let prefix = booth_clues::folder_id(dir);
     ensure!(
         prefix.as_ref().is_none_or(|id| id == &row.id),
         "编号与目录不一致"
@@ -71,15 +58,12 @@ fn validate(lib: &mut Library, row: &Row) -> Result<std::path::PathBuf> {
             && !row.id.starts_with('0'),
         "商品编号无效"
     );
-    ensure!(
-        !lib.index
-            .ignored
-            .iter()
-            .any(|p| p.starts_with(&format!("{}/", row.path))),
-        "包含已忽略项"
-    );
-    check_contents(&dir, prefix.is_some())?;
-    Ok(dir)
+    if prefix.is_none() {
+        for entry in fs::read_dir(dir)? {
+            ensure!(!entry?.file_type()?.is_dir(), "无编号的多层目录需手动核对");
+        }
+    }
+    Ok(())
 }
 
 // Load once per ID. Keep the temporary image alive until all versions have committed.
@@ -98,21 +82,12 @@ pub fn write_recorded(
     lib: &mut Library,
     root: &str,
     row: &Row,
-    mut fields: UpdateAssetInput,
-) -> Result<Option<String>> {
-    ensure!(root == lib.index.library_root, "资源库已切换");
-    let dir = validate(lib, row)?;
-    if metadata::has_local_cover(&dir) {
-        fields.cover_path = None;
-    }
-    fields.version = Some(version::existing(lib, &row.path)?);
-    let cover = fields
-        .cover_path
-        .as_deref()
-        .and_then(|p| metadata::image_ext(Path::new(p)))
-        .map(|ext| format!("_cover.{ext}"));
-    metadata::write(&dir, &fields, true)?;
-    Ok(cover)
+    fields: UpdateAssetInput,
+) -> Result<InPlaceAsset> {
+    ensure!(root == lib.index.library_root, "资源库已切换，请刷新");
+    // Recheck business rules after network I/O. Core repeats the full disk check at commit.
+    validate_product(&lib.pending(&row.path)?, row)?;
+    lib.adopt_dir_in_place(&row.path, fields)
 }
 
 pub fn apply(
@@ -186,17 +161,14 @@ pub fn apply(
                     is_adult: Some(latest.is_adult),
                     ..Default::default()
                 };
-                if let Some(url) = product.cover().filter(|_| !metadata::has_local_cover(&dir)) {
+                if let Some(url) = product.cover().filter(|_| !has_local_cover(&dir)) {
                     let file = cover.get_or_insert_with(|| {
                         let result = image(url, &std::env::temp_dir()).context("封面下载失败");
                         limited = result.as_ref().is_err_and(rate_limited);
                         result
                     });
                     let file = file.as_ref().map_err(|e| anyhow::anyhow!("{e:#}"))?;
-                    let dir = validate(lib, &row)?;
-                    if !metadata::has_local_cover(&dir) {
-                        fields.cover_path = Some(file.path().to_string_lossy().into_owned());
-                    }
+                    fields.cover_path = Some(file.path().to_string_lossy().into_owned());
                 }
                 commit(lib, &row, fields)
             })();

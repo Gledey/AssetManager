@@ -58,7 +58,133 @@ fn copy_entry(source: &Path, target: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Paths created by one successful in-place adoption. A pre-existing cover is never included.
+#[allow(dead_code)]
+pub struct InPlaceAsset {
+    pub dir: PathBuf,
+    pub marker: PathBuf,
+    pub cover: Option<(String, PathBuf)>,
+}
+
 impl Library {
+    #[allow(dead_code)]
+    pub fn check_adoptable_dir(&mut self, rel: &str) -> Result<PathBuf> {
+        let dir = self.pending(rel)?;
+        ensure!(dir.is_dir(), "只支持原地纳管目录");
+        let prefix = format!("{rel}/");
+        ensure!(
+            !self.index.ignored.iter().any(|p| p.starts_with(&prefix)),
+            "包含已忽略项"
+        );
+        let mut pending = vec![dir.clone()];
+        while let Some(parent) = pending.pop() {
+            for entry in fs::read_dir(parent)? {
+                let entry = entry?;
+                let path = entry.path();
+                let info = path.symlink_metadata()?;
+                ensure!(!link(&info), "含链接，需手动核对");
+                ensure!(
+                    !entry.file_name().eq_ignore_ascii_case(MARKER),
+                    "目录内已有资源"
+                );
+                if info.is_dir() {
+                    pending.push(path);
+                }
+            }
+        }
+        Ok(dir)
+    }
+
+    #[allow(dead_code)]
+    pub fn adopt_dir_in_place(
+        &mut self,
+        rel: &str,
+        mut fields: UpdateAssetInput,
+    ) -> Result<InPlaceAsset> {
+        let dir = self.check_adoptable_dir(rel)?;
+        if metadata::has_local_cover(&dir) {
+            fields.cover_path = None;
+            fields.clear_cover = false;
+        }
+        if fields.version.is_none() {
+            fields.version = Some(crate::version::existing(self, rel)?);
+        }
+        let cover = if let Some(source) = &fields.cover_path {
+            let source = fs::canonicalize(source).context("封面不可用")?;
+            let ext = metadata::image_ext(&source).context("不支持的封面格式")?;
+            let name = format!("_cover.{ext}");
+            let target = dir.join(&name);
+            Some((name, target))
+        } else {
+            None
+        };
+        metadata::write(&dir, &fields, true)?;
+        Ok(InPlaceAsset {
+            marker: dir.join(MARKER),
+            dir,
+            cover,
+        })
+    }
+
+    #[allow(dead_code)]
+    pub fn unadopt_dir_in_place(
+        &mut self,
+        rel: &str,
+        cover_name: Option<&str>,
+        verify: impl FnOnce(&Path, Option<&Path>) -> Result<()>,
+    ) -> Result<()> {
+        let dir = self.asset(rel)?;
+        let marker = dir.join(MARKER);
+        let cover = if let Some(name) = cover_name {
+            ensure!(
+                metadata::image_ext(Path::new(name))
+                    .is_some_and(|ext| name == format!("_cover.{ext}")),
+                "封面路径无效"
+            );
+            Some(dir.join(name))
+        } else {
+            None
+        };
+        for path in std::iter::once(&marker).chain(cover.iter()) {
+            let info = path.symlink_metadata()?;
+            ensure!(info.is_file() && !link(&info), "文件类型已变化");
+        }
+        verify(&marker, cover.as_deref())?;
+        let bytes = fs::read(&marker)?;
+        // A task may be undone before its first rescan. Only roll back a key we removed.
+        let (parent, leaf) = split(rel);
+        let indexed = self
+            .index
+            .tree
+            .category(parent)
+            .is_ok_and(|tree| tree.assets.remove(leaf));
+        if let Err(error) = self.save() {
+            if indexed {
+                self.index.tree.category(parent)?.assets.insert(leaf.into());
+            }
+            return Err(error);
+        }
+        let result = (|| -> Result<()> {
+            fs::remove_file(&marker)?;
+            if let Some(file) = cover {
+                if let Err(e) = fs::remove_file(file) {
+                    let mut f = fs::File::create_new(&marker)?;
+                    std::io::Write::write_all(&mut f, &bytes)?;
+                    return Err(e.into());
+                }
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            if indexed {
+                self.index.tree.category(parent)?.assets.insert(leaf.into());
+                self.save().context("撤销失败，无法恢复索引")?;
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub fn unregistered_items(&mut self, rel: &str) -> Result<Vec<Entry>> {
         let path = self.pending(rel)?;
         if path.is_file() {
