@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {keyword,searchNames,rerank} from "../src/nameSearch.ts";
+import {keyword,searchNames,rerank} from "../src/extensions/name-search/nameSearch.ts";
 
 test("send only reviewed product terms and exclude numbered folders",()=>{
   assert.equal(keyword("D:\\private\\Snow_Coat_for_Shinano_v2.zip"),"Snow Coat");

@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolverSource, loadCatalog, syncCatalog } from "../src/catalogStore.ts";
-import { duplicateTarget, itemId } from "../src/boothProducts.ts";
-import { productCards } from "../src/libraryPlan.ts";
+import { resolverSource, loadCatalog, syncCatalog } from "../src/extensions/booth-catalog/catalogStore.ts";
+import { duplicateTarget, itemId } from "../src/extensions/booth-picker/boothProducts.ts";
+import { productCards } from "../src/extensions/booth-adopt/libraryPlan.ts";
 
 test("resolver requires both advertised capability and exact source opt-in", t=>{
  const source="https://example.org/asset/manifest.json";

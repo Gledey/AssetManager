@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
-import { updateCatalog, validateProducts } from "../src/boothCatalog.ts";
+import { updateCatalog, validateProducts } from "../src/extensions/booth-catalog/boothCatalog.ts";
 
 test("self-hosted HTTPS catalogs reject credentials, query strings and plaintext", async () => {
   const ok = "https://catalog.example.org/catalog/manifest.json";
@@ -40,7 +40,7 @@ test("generate, sync, reuse, reject corruption, retain offline snapshot and remo
 });
 
 test("v2 pulls only missing layers, verifies cache and never eagerly downloads detail blobs", async () => {
-  const {catalogMedia,layerMedia}=await import("../src/boothCatalog.ts");
+  const {catalogMedia,layerMedia}=await import("../src/extensions/booth-catalog/boothCatalog.ts");
   const src="https://catalog.example.org/catalog/manifest.json";
   const blobs=new Map();
   const layers=[];
@@ -85,7 +85,7 @@ test("v2 pulls only missing layers, verifies cache and never eagerly downloads d
 
 
 test("bounded downloads resume from verified staging and revalidate 304 snapshots",async()=>{
-  const {catalogMedia,layerMedia}=await import("../src/boothCatalog.ts");
+  const {catalogMedia,layerMedia}=await import("../src/extensions/booth-catalog/boothCatalog.ts");
   const {createHash}=await import("node:crypto");
   const digest=data=>createHash("sha256").update(data).digest("hex");
   const source="https://example.com/manifest.json";

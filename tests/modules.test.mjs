@@ -1,0 +1,79 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { buildPlan, modules, registrySource, resolveModules, styleSources } from "../scripts/modules.mjs";
+
+test("omitted modules default to full, explicit core and empty inputs disable defaults", () => {
+  const full = Object.keys(modules).sort();
+  assert.equal(full.length, 6);
+  for (const preset of [undefined, "full", "extensions"]) {
+    assert.deepEqual(resolveModules(preset), full);
+  }
+  for (const preset of ["core", "", "  "]) {
+    assert.deepEqual(buildPlan(preset), {
+      enabled: [], selection: "core", cargoArgs: ["--no-default-features"],
+    });
+  }
+});
+
+test("Cargo and Vite share the same sorted dependency closure", () => {
+  for (const id of ["archive-clues", "booth-batch", "booth-adopt"]) {
+    assert.deepEqual(resolveModules(id), [id, "booth-picker"]);
+  }
+  assert.deepEqual(resolveModules("booth-catalog"), ["booth-catalog"]);
+  const plan = buildPlan(" booth-adopt,archive-clues, booth-adopt ");
+  assert.equal(plan.selection, "archive-clues,booth-adopt,booth-picker");
+  assert.deepEqual(plan.cargoArgs, ["--no-default-features", "--features", plan.selection]);
+  assert.deepEqual(buildPlan(plan.selection), plan);
+});
+
+test("name search needs a consumer and automatically includes catalog and picker", () => {
+  for (const id of ["booth-batch", "booth-adopt"]) {
+    assert.deepEqual(resolveModules("name-search," + id), [id, "booth-catalog", "booth-picker", "name-search"]);
+  }
+  for (const input of ["name-search", "name-search,booth-catalog,archive-clues"]) {
+    assert.throws(() => resolveModules(input), /booth-batch.*booth-adopt/);
+  }
+});
+
+test("unknown names, mixed presets and empty elements fail closed", () => {
+  for (const input of ["typo", "constructor", "__proto__", "core,booth-picker", "full,typo", "booth-batch,"]) {
+    assert.throws(() => resolveModules(input), /未知扩展/);
+  }
+});
+
+test("the virtual registry and Tailwind sources only reference enabled entries", async () => {
+  const core = registrySource([]);
+  assert.doesNotMatch(core, /import |extensions\//);
+  const empty = await import("data:text/javascript," + encodeURIComponent(core));
+  assert.deepEqual(empty.enabledExtensions, []);
+  assert.equal(empty.hasExtension("name-search"), false);
+  assert.deepEqual(empty.extensionRegistry, {});
+  const full = registrySource(resolveModules());
+  assert.match(full, /import .* from "\/src\/extensions\/name-search\/index.ts"/);
+  assert.doesNotMatch(full, /import\(/);
+  const css = styleSources(resolveModules("booth-batch"));
+  for (const path of ["core", "ui", "extensions/booth-picker", "extensions/booth-batch"]) {
+    assert.ok(css.includes(`@source "./${path}";`));
+  }
+  assert.doesNotMatch(css, /name-search|booth-catalog|@source "\.\/"/);
+});
+
+test("Cargo feature declarations match the build manifest", () => {
+  // The project keeps each feature array on one line. Ignore optional crate activations.
+  const toml = readFileSync(new URL("../src-tauri/Cargo.toml", import.meta.url), "utf8");
+  const section = toml.split("[features]")[1].split(/\r?\n\[/)[0];
+  const features = Object.fromEntries([...section.matchAll(/^([\w-]+)\s*=\s*(\[.*\])/gm)]
+    .map(([, id, list]) => [id, JSON.parse(list).filter(dep => !dep.startsWith("dep:")).sort()]));
+  assert.deepEqual(features.default, ["extensions"]);
+  assert.deepEqual(features.extensions, resolveModules());
+  for (const [id, { requires }] of Object.entries(modules)) {
+    assert.deepEqual(features[id], [...requires].sort(), id);
+  }
+});
+
+test("the embedded frontend check uses exactly the sorted extension names", () => {
+  const script = readFileSync(new URL("../src-tauri/build.rs", import.meta.url), "utf8");
+  const names = script.match(/const EXTENSIONS:.*?=\s*\[([\s\S]*?)\];/)?.[1] ?? "";
+  assert.deepEqual([...names.matchAll(/"([\w-]+)"/g)].map(match => match[1]), resolveModules());
+});

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { productCards, libraryPlan, adoptionRows } from "../src/libraryPlan.ts";
+import { productCards, libraryPlan, adoptionRows } from "../src/extensions/booth-adopt/libraryPlan.ts";
 
 test("card filtering retains alternative locations and distinct offline assets", () => {
   const assets = ["12345","12345","",""].map((url,i)=>({rel_path:String(i),url}));
