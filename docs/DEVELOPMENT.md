@@ -31,7 +31,7 @@ React 视图 → 核心或扩展的 api.ts → Tauri invoke → main.rs
 | 分类候选路径、版本源、编辑覆盖值 | 对应 React 组件 | 当前操作 |
 | 界面及回收偏好 | WebView `localStorage` | 当前 WebView 存储环境 |
 
-`main.rs::run` 持有 `Mutex<Store>`，将内部错误链格式化为字符串。多数命令通过 `Store::library` 重新读取根路径和索引。同一进程内通过该锁串行执行库操作，外部文件管理器不受此锁约束。
+`host.rs::run_store` 持有 `Mutex<Store>`，将内部错误链格式化为字符串。多数命令通过 `Store::library` 重新读取根路径和索引。同一进程内通过该锁串行执行库操作，外部文件管理器不受此锁约束。
 商品请求及涉及下载的写入使用 `spawn_blocking`，避免直接阻塞界面线程。预览先请求商品再访问库。单项同步会在持有库锁期间联网。排查命令排队时同时查看网络延迟、磁盘复制和锁作用域。
 
 ## 文件地图
@@ -70,10 +70,11 @@ React 视图 → 核心或扩展的 api.ts → Tauri invoke → main.rs
 | 文件 | 职责与主要协作者 |
 | --- | --- |
 | `main.rs` | 构建 Tauri、挂载 dialog、按特性注册命令、管理共享状态与文件授权 |
-| `extensions/` | `mod.rs` 按特性加载扩展。`scan.rs` 注入商品扫描策略，`commands.rs` 协调纳管与任务，其他模块负责线索、拆分、目录服务及任务持久化 |
-| `index_store.rs` | 数据目录、配置、Tree/Index、原子写入、路径和名称验证 |
-| `scanner.rs` | 遍历分类、与旧骨架比较、并行读取资源、回写新骨架 |
-| `library.rs` | 分类与资源 CRUD、待纳管校验、提交和回滚、打开本体 |
+| `host.rs` | Rust CoreHost 统一入口。`run_store`、`with_store` 和 `with_library` 管理库锁、切库校验与错误转换，详见[后端扩展规范](MODULARIZATION.md#7-rust-后端扩展规范src-taurisrc) |
+| `extensions/` | `mod.rs` 按特性加载扩展，通过 `configure` 注册状态，通过 `scan_policy` 组合扫描策略。`scan.rs` 注入商品扫描策略，`commands.rs` 协调纳管与任务，其他模块负责线索、拆分、目录服务及任务持久化 |
+| `index_store.rs` | `Store::library_for` 校验当前库，`extension_data_dir` 和 `scoped_data_dir` 隔离数据目录，管理配置、Tree/Index、原子写入与路径校验 |
+| `scanner.rs` | 组合 `ScanPolicy`、遍历分类、与旧骨架比较、并行读取资源、回写新骨架 |
+| `library.rs` | 分类与资源 CRUD、打开本体。`check_adoptable_dir` 校验目录，`adopt_dir_in_place` 和 `unadopt_dir_in_place` 负责原地纳管、撤销和回滚 |
 | `metadata.rs` | 字段模型、TOML 解析和排序、有效封面、本体清单及更新 |
 | `folder_cover.rs` | Windows 专用文件属性、INI、Shell 通知与回滚快照 |
 | `booth.rs` | HTTP、商品缓存、分类映射、首图验证、导入、同步及来源回收 |
@@ -663,6 +664,9 @@ try {
 | `legacy_fields_and_move_preserve_metadata` | 旧字段与注释、同步差异、封面字节变化和跳过、移动失败恢复、时间及清除封面 |
 | `scan_stops_at_assets_and_keeps_decisions` | 停止递归、散文件、忽略清空、纳管冲突与回滚、子目录候选和大小写改名 |
 | `core_roundtrip_preserves_explicit_and_legacy_numbered_categories` | Core 读写含显式分类和旧编号分类的索引 |
+| `store_scopes_data_and_rejects_stale_libraries` | 扩展目录隔离、保留名、切库拦截 |
+| `in_place_*` | 拒绝嵌套资源和忽略项、保护本地封面、版本选择、校验失败及 Windows 索引和封面占用时的回滚 |
+| `scan_policies_compose_in_declaration_order` | 策略优先级、探测深度和布尔条件合并 |
 | `full_core_full_preserves_categories_and_task_files` | 启用纳管时，在同一临时库切换扫描策略，核对分类、忽略、资源编辑及两种状态的任务文件 |
 
 Windows 专用断言依赖本机文件属性与共享模式。上述测试不验证真实网络、界面手势或资源管理器的缩略图显示。

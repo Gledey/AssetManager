@@ -41,7 +41,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 | `src/core/` | 核心宿主 `host.ts`、扩展契约 `extension.ts`、装配层 `registry.ts`、22 条核心 `api.ts`、主视图与内置导入方式 | 零具体扩展名硬编码 |
 | `src/extensions/<id>/` | 单个前端扩展的完整代码目录 | 必须包含 `index.ts`（默认导出 `defineExtension(...)`）；如有 IPC 必须收口在 `api.ts`；如有被其他扩展可选消费的能力放在 `service.ts`；纯逻辑保留在 `.ts` 供 Node 原生单测直接运行 |
 | `src/extensions/product.ts` | 跨扩展共享的纯类型定义 | 不含运行时代码或 IPC |
-| `src-tauri/src/` | Rust Core（`main.rs`、`index_store.rs`、`scanner.rs`、`library.rs`、`metadata.rs`、`booth.rs`、`version.rs`、`folder_cover.rs`） | 除 `main.rs` 条件门控外，Core 文件零静态引用 `extensions` |
+| `src-tauri/src/` | Rust Core（`main.rs`、`host.rs`、`index_store.rs`、`scanner.rs`、`library.rs`、`metadata.rs`、`booth.rs`、`version.rs`、`folder_cover.rs`） | 仅 `main.rs` 接入 `extensions`，具体特性名只出现在命令注册表中 |
 | `src-tauri/src/extensions/` | Rust 扩展实现、`scan.rs`、`commands.rs`、`tests.rs` | `mod.rs` 按 `#[cfg(feature = "...")]` 条件加载 |
 
 ### 2.2 现有扩展拓扑（单源定义：`scripts/modules.mjs` & `src-tauri/Cargo.toml`）
@@ -243,17 +243,34 @@ export default defineExtension({
 
 ## 7. Rust 后端扩展规范（`src-tauri/src/`）
 
-1. **特性与可选依赖（`src-tauri/Cargo.toml`）**：
-   - 新特性加入 `[features]` 并纳入 `extensions = [...]` 默认集合；依赖其他特性时显式声明；
-   - 仅扩展使用的第三方 crate 必须标记 `optional = true`，通过 `dep:<crate>` 精准绑定到需要的特性，禁止污染纯 Core 依赖树。
-2. **命令门控（`src-tauri/src/main.rs`）**：
-   - 扩展命令统一放在 `src-tauri/src/extensions/` 下，在 `tauri::generate_handler![]` 中以逐项 `#[cfg(feature = "<id>")]` 注册，不修改核心命令签名。
-3. **扫描策略反转（`src-tauri/src/scanner.rs`）**：
-   - `Library::scan_with` 统一持有磁盘 I/O 与遍历预算，扩展仅实现无 I/O 的 `ScanPolicy` 回调；Core 默认空策略 `()` 保持零开销。
-4. **安全与契约红线**：
-   - `_meta.toml` 写回必须经过 `metadata::write`（`toml_edit::DocumentMut` 保留注释与未知字段）；
-   - 库内相对路径 IPC 统一以 `/` 分段，经 `Library::pending` / `index_store::component` 逐段校验，严禁前端拼接 Windows 绝对路径或做全局斜杠替换；
-   - 耗时批量操作必须具备超时预算与协作式取消机制（参考 `batch_clues` 的 30 秒 `BatchBudget` + `cancel-batch-clues` 事件，以及 `BatchControl`）。
+### 7.1 注册与启动
+
+在 `src-tauri/Cargo.toml` 的 `[features]` 中声明新特性和依赖关系，加入默认集合 `extensions`。扩展专用 crate 标记为 `optional = true`，用 `dep:<crate>` 绑定到需要它的特性。
+
+- `extensions/mod.rs` 按特性加载子模块。通过 `extensions::configure(builder)` 注册共享状态，例如批量任务的 `BatchControl`。关闭全部扩展时原样返回 builder。
+- 在 `main.rs` 的 `tauri::generate_handler![]` 中逐条用 `#[cfg(feature = "<id>")]` 注册扩展命令。保留已有命令名、参数和返回结构。其余启动和扫描代码通过统一入口调用扩展，无需判断具体特性。
+
+### 7.2 Rust CoreHost 与库锁
+
+`host.rs` 以函数提供统一入口。`Backend<'_>` 是 Tauri 注入的共享状态，统一入口将错误链格式化为字符串，返回 `Reply<T>`。
+
+| 入口 | 适用场景 |
+| --- | --- |
+| `run_store(state, f)` | 命令已经取得 `Backend`，在锁内执行 `f(&Store)` |
+| `with_store(&app, f)` | 从 `AppHandle` 获取同一把锁。需要带出库快照时用 `store.library_for(expected_root)` |
+| `with_library(&app, expected_root, f)` | 在锁内重新加载当前库并校验根路径，匹配后执行 `f(&Store, &mut Library)` |
+
+不要在回调里重复获取库锁。批量操作先在锁内预扫，再释放锁请求商品和图片，逐项提交时用 `with_library` 复核库与目标。批量纳管还会核对规范化根路径。库内相对路径统一用 `/` 分段，交给 Core 逐段校验。保留 Windows 扩展路径原有分隔符。批量读取应设置超时和协作式取消，例如 `batch_clues` 共用 30 秒预算并响应 `cancel-batch-clues`。
+
+### 7.3 数据与原地纳管
+
+- 新扩展通过 `Store::extension_data_dir(id)` 获取 `<data>/extensions/<id>`，按需创建。ID 长度为 1 至 64，仅用 ASCII 小写字母、数字、连字符和下划线，首字符不能为连字符，避开 Windows 保留名。历史目录用 `Store::scoped_data_dir(name)` 校验单段名称，禁止占用 `config.toml`、`tree_index.json` 或 `extensions`。旧任务继续使用 `<data>/tasks/<sha256>/<id>.json`。
+- `Library::check_adoptable_dir(rel)` 校验待纳管目录、忽略项、链接和嵌套标记。扩展再检查商品编号等业务条件。`adopt_dir_in_place(rel, fields)` 在提交时重新校验，保护已有封面，未指定版本时自动识别。Core 统一通过 `metadata::write` 写入，编辑已有 TOML 时用 `DocumentMut` 保留注释和未知字段。下次扫描将新资源纳入索引。
+- `InPlaceAsset` 返回目录、描述文件及本次新增的封面名和路径，任务据此记录指纹。撤销用 `unadopt_dir_in_place(rel, cover_name, verify)`。Core 验证路径并调用扩展提供的指纹回调，通过后才更新索引并删除任务创建的文件。删除封面失败时按原字节恢复描述文件并尝试恢复索引。扩展不得直接改写资源、索引或访问 Store 内部路径。
+
+### 7.4 组合扫描策略
+
+`extensions::scan_policy(regroup)` 为刷新和批量纳管预扫提供同一套策略。`Library::scan_with` 负责磁盘访问和遍历预算，`ScanPolicy` 回调只查看路径和内存数据。纯 Core 使用空策略 `()`。多个策略按优先级组成 `(A, B)`，也可继续嵌套。`PROBE_DEPTH` 取最大值，`folder_id` 取从左到右第一个有效结果，`boundary`、`regroup` 和 `single_package` 只需任一策略命中。
 
 ---
 
