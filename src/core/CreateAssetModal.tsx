@@ -8,7 +8,7 @@ import { useBoothPreview } from "./useBoothPreview";
 import { useCoreHost } from "./host";
 import { importMethods, matches, type ImportContext, type ImportExtras } from "./extension";
 import { registry, renderSlots } from "./registry";
-import { builtins, conflictFor, recommended } from "./importMethods";
+import { boothConflict, builtins, conflictFor, recommended, submitBooth } from "./importMethods";
 
 interface Props {
   existing?: string;
@@ -47,6 +47,7 @@ export function CreateAssetModal({ existing, existingIsDir, forceSingle, categor
   const [version, setVersion] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const locked = useRef(false);
   const suggestion = preview && recommended(preview);
   const target = chosen ?? (existing ? parent(existing) : suggestion ?? initial);
   const defaults = {
@@ -86,12 +87,13 @@ export function CreateAssetModal({ existing, existingIsDir, forceSingle, categor
   }
 
   async function attempt(action: () => Promise<void>) {
-    if (busy) return;
+    if (locked.current) return;
+    locked.current = true;
     setBusy(true);
     setError("");
     try { await action(); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    finally { setBusy(false); }
+    finally { locked.current = false; setBusy(false); }
   }
   const add = (directory: boolean) => attempt(async () => {
     const selected = await host.pickFiles({ directory, multiple: true, title: directory ? "导入文件夹" : "导入文件" });
@@ -137,7 +139,9 @@ export function CreateAssetModal({ existing, existingIsDir, forceSingle, categor
     if (next) return <next.Component key={next.id} {...ctx}>
       {extra => render([...extras, extra])}
     </next.Component>;
-    const conflict = preview && conflictFor(extras, preview, target);
+    const conflict = preview && (method.submit === submitBooth
+      ? boothConflict(host.scan?.assets ?? [], extras, preview, target)
+      : conflictFor(extras, preview, target));
     const ready = !conflict && method.ready(ctx);
     const failure = error || (method.previewErrors && state.status === "error" ? state.message : "");
     function submit(form: HTMLFormElement) {

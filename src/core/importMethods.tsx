@@ -2,7 +2,7 @@ import { ImagePlus, X } from "lucide-react";
 import { leaf, parent, type BoothPreview } from "./api";
 import type { ImportContext, ImportMethodSpec, ImportExtras } from "./extension";
 import { FieldInputs, fields } from "./shared";
-import { itemId } from "./itemId";
+import { conflictMessage, duplicateTarget, itemId } from "./itemId";
 
 export const recommended = (preview: BoothPreview) => preview.existing_category ?? preview.suggested_category;
 
@@ -20,10 +20,20 @@ export function conflictFor(extras: ImportExtras[], item: BoothPreview, category
   }
 }
 
+export function boothConflict(
+  assets: readonly { url: string; rel_path: string }[],
+  extras: ImportExtras[],
+  item: BoothPreview,
+  category: string,
+) {
+  if (duplicateTarget(assets, item.item_id, category)) return conflictMessage;
+  return conflictFor(extras, item, category);
+}
+
 export const submitBooth: ImportMethodSpec["submit"] = async (ctx, _form, extras) => {
   const item = await ctx.lookup.load();
   const category = ctx.chosen ?? (ctx.existing ? parent(ctx.existing) : recommended(item));
-  const conflict = conflictFor(extras, item, category);
+  const conflict = boothConflict(ctx.host.scan?.assets ?? [], extras, item, category);
   if (conflict) throw Error(conflict);
   const result = await ctx.host.api.booth(item.item_id, ctx.sources, category, ctx.versionSource, origin(ctx));
   for (const extra of extras) extra.confirmed?.(item);

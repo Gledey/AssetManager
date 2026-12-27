@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api, type Asset } from "./api";
 import { Modal, ProgressPanel, StatusBanner, DisclosureCard } from "../ui";
 
@@ -10,13 +10,15 @@ interface Props {
 }
 
 export function BoothSyncModal({ total, items, close, refresh }: Props) {
+  const locked = useRef(false);
   const [step, setStep] = useState<"confirm" | "running" | "done">("confirm");
   const [index, setIndex] = useState(0);
   const [result, setResult] = useState({ updated: 0, unchanged: 0, failures: [] as string[] });
   const [refreshError, setRefreshError] = useState("");
 
   async function sync() {
-    if (step !== "confirm") return;
+    if (locked.current || step !== "confirm") return;
+    locked.current = true;
     setStep("running");
     const counts = { updated: 0, unchanged: 0, failures: [] as string[] };
     for (const [i, item] of items.entries()) {

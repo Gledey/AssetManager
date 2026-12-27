@@ -133,7 +133,7 @@ pub(crate) async fn adopt_products(
             scan,
         )
         .map_err(|e| format!("{e:#}"))?;
-        job.finish(&outcome).map_err(|e| format!("{e:#}"))?;
+        with_store(&app, |_| job.finish(&outcome))?;
         Ok(outcome)
     })
     .await

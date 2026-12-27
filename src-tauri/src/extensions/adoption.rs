@@ -85,8 +85,10 @@ pub fn write_recorded(
     fields: UpdateAssetInput,
 ) -> Result<InPlaceAsset> {
     ensure!(root == lib.index.library_root, "资源库已切换，请刷新");
+    let dir = lib.pending(&row.path)?;
+    ensure!(dir.is_dir(), "只支持原地纳管目录");
     // Recheck business rules after network I/O. Core repeats the full disk check at commit.
-    validate_product(&lib.pending(&row.path)?, row)?;
+    validate_product(&dir, row)?;
     lib.adopt_dir_in_place(&row.path, fields)
 }
 

@@ -9,3 +9,10 @@ export function itemId(input: string) {
     return "";
   }
 }
+
+export function duplicateTarget(assets: readonly { url: string; rel_path: string }[], id: string, target: string) {
+  return assets.some(asset => itemId(asset.url) === id &&
+    asset.rel_path.split("/").slice(0, -1).join("/").toLowerCase() === target.toLowerCase());
+}
+
+export const conflictMessage = "同一分类已有该商品，请更换目标分类或切到本地录入改名。";

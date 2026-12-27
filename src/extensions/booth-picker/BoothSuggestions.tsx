@@ -25,6 +25,7 @@ export function BoothSuggestions({ auto, assets, sources, existing, url, select,
   const [clues, setClues] = useState<Clues>();
   const [results, setResults] = useState<Candidate[]>();
   const [catalog, setCatalog] = useState<Product[]>();
+  const [catalogNotice, setCatalogNotice] = useState("");
   const [notice, setNotice] = useState("");
   const [source, setSource] = useState("");
   const selected = itemId(url);
@@ -38,7 +39,7 @@ export function BoothSuggestions({ auto, assets, sources, existing, url, select,
       if (!current) return;
       setSource(directory.resolverSource(saved));
       setCatalog(Object.values(saved.parts).flat());
-    }).catch(() => { if (current) { setCatalog([]); setNotice("目录缓存不可用，仍可检索当前库"); } });
+    }).catch(() => { if (current) { setCatalog([]); setCatalogNotice("目录缓存不可用，仍可检索当前库"); } });
     return () => { current = false; };
   }, []);
 
@@ -54,6 +55,7 @@ export function BoothSuggestions({ auto, assets, sources, existing, url, select,
 
   useEffect(() => {
     setResults(undefined);
+    setNotice("");
     if (!catalog || !clues || url.trim()) return;
     if (!query.trim() && !existing && !sources.length) {setResults([]);return;}
     skip.current=false;
@@ -97,6 +99,6 @@ export function BoothSuggestions({ auto, assets, sources, existing, url, select,
         </button>) : <small>{products.length ? "未找到候选，可更换关键词或切换到手填链接。" : directory ? "请先到设置中同步商品数据库，也可切换到手填链接。" : "仅检索当前资源库。库内暂无商品，可切换到手填链接。"}</small>}
     </div>
     {!results && notice && <button type="button" className="text-link" onClick={()=>{skip.current=true;setNotice("已跳过核验");}}>不等核验，先看本地结果</button>}
-    {notice && <small>{notice}</small>}
+    {(notice || catalogNotice) && <small>{notice || catalogNotice}</small>}
   </section>;
 }

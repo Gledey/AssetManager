@@ -2,7 +2,6 @@ import { createContext, useContext, useState } from "react";
 import type { ImportContext, ImportExtras } from "../../core/extension";
 import { leaf } from "../../core/api";
 import { itemId } from "../../core/itemId";
-import { duplicateTarget, conflictMessage } from "./boothProducts";
 import { BoothSuggestions } from "./BoothSuggestions";
 import { useBoothAlias } from "./useBoothAlias";
 
@@ -18,7 +17,6 @@ export function AliasSession({ host, existing, sources, lookup, children, method
   const enabled = method === "booth-link" || method === "booth-picker";
   return <Session.Provider value={{ alias, auto, disableAuto: () => setAuto(false) }}>{children(enabled ? {
     controls: <AliasOptions alias={alias} preview={!!lookup.preview} />,
-    validate: (item, category) => duplicateTarget(host.scan!.assets, item.item_id, category) ? conflictMessage : undefined,
     confirmed: item => alias.confirm(item.item_id),
   } : {})}</Session.Provider>;
 }

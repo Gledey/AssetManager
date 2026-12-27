@@ -54,6 +54,7 @@ export function BatchImport({ host, payload }: ModalProps) {
   const [message, setMessage] = useState("正在读取本机线索…");
   const [lookup, setLookup] = useState("");
   const skip = useRef(false);
+  const locked = useRef(false);
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState(false);
   const [page, setPage] = useState(0);
@@ -129,30 +130,35 @@ export function BatchImport({ host, payload }: ModalProps) {
     else back();
   }
   async function submit() {
-    if (busy || !ready.length) return;
+    if (locked.current || !ready.length) return;
+    locked.current = true;
     stop.current = false;
     setTotal(ready.length);
     setProcessed(0);
     setBusy(true);
-    let finished = 0;
-    for (const group of ready) {
-      if (stop.current) break;
-      const { id, paths: sources, source } = group;
-      const mark = (changes: Partial<Row>) => setRows(old => old.map(row =>
-        !row.result && selected(row) === id ? { ...row, ...changes } : row));
-      setMessage("正在导入 #" + id + " · " + sources.length + " 项");
-      try {
-        const item = await api.preview("https://booth.pm/ja/items/" + id);
-        if (item.item_id !== id) throw Error("返回的商品编号不一致");
-        const target = category ?? item.existing_category ?? item.suggested_category;
-        if (duplicateTarget(assets,id,target)) throw Error(conflictMessage);
-        const result = await api.booth(id, sources, target, source.path, { delete_sources: false });
-        mark({ result: result.rel_path, error: undefined });
-      } catch (e) { mark({ error: String(e) }); }
-      setProcessed(++finished);
+    try {
+      let finished = 0;
+      for (const group of ready) {
+        if (stop.current) break;
+        const { id, paths: sources, source } = group;
+        const mark = (changes: Partial<Row>) => setRows(old => old.map(row =>
+          !row.result && selected(row) === id ? { ...row, ...changes } : row));
+        setMessage("正在导入 #" + id + " · " + sources.length + " 项");
+        try {
+          const item = await api.preview("https://booth.pm/ja/items/" + id);
+          if (item.item_id !== id) throw Error("返回的商品编号不一致");
+          const target = category ?? item.existing_category ?? item.suggested_category;
+          if (duplicateTarget(assets,id,target)) throw Error(conflictMessage);
+          const result = await api.booth(id, sources, target, source.path, { delete_sources: false });
+          mark({ result: result.rel_path, error: undefined });
+        } catch (e) { mark({ error: String(e) }); }
+        setProcessed(++finished);
+      }
+      setMessage(stop.current ? "已停止，未完成项可以继续导入。" : "已处理所选项，可修改失败项后重试。");
+    } finally {
+      locked.current = false;
+      setBusy(false);
     }
-    setMessage(stop.current ? "已停止，未完成项可以继续导入。" : "已处理所选项，可修改失败项后重试。");
-    setBusy(false);
   }
   return <Modal size="wide" title="批量识别商品" busy={busy} close={finish}>
     <div className="batch-import space-y-3">

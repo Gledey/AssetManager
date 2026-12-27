@@ -1,7 +1,7 @@
 import type { Asset } from "../../core/api";
 import type { Product } from "../product";
-import { itemId } from "../../core/itemId.ts";
-export { itemId };
+import { itemId, duplicateTarget, conflictMessage } from "../../core/itemId.ts";
+export { itemId, duplicateTarget, conflictMessage };
 
 export function mergeProducts(assets: Asset[], catalog: Product[]) {
   const rows = new Map(catalog.map(p => [p.id, p]));
@@ -13,9 +13,3 @@ export function mergeProducts(assets: Asset[], catalog: Product[]) {
   }
   return [...rows.values()];
 }
-
-export function duplicateTarget(assets: Asset[], id: string, target: string) {
-  return assets.some(asset => itemId(asset.url)===id &&
-    asset.rel_path.split("/").slice(0,-1).join("/").toLowerCase()===target.toLowerCase());
-}
-export const conflictMessage="同一分类已有该商品，请更换目标分类或切到本地录入改名。";

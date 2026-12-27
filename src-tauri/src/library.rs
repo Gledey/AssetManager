@@ -158,11 +158,11 @@ impl Library {
             .tree
             .category(parent)
             .is_ok_and(|tree| tree.assets.remove(leaf));
-        if let Err(error) = self.save() {
-            if indexed {
+        if indexed {
+            if let Err(error) = self.save() {
                 self.index.tree.category(parent)?.assets.insert(leaf.into());
+                return Err(error);
             }
-            return Err(error);
         }
         let result = (|| -> Result<()> {
             fs::remove_file(&marker)?;

@@ -552,6 +552,23 @@ fn in_place_verifies_before_removing_only_created_files() -> Result<()> {
     assert!(!asset.marker.exists() && !file.exists());
     assert!(!store.library()?.index.tree.assets.contains("coat"));
     assert_eq!(fs::read(dir.join("coat_v2.3.zip"))?, b"original");
+
+    // Undoing an in-place adoption before the first rescan skips rewriting tree_index.json.
+    let unindexed = lib.adopt_dir_in_place("coat", UpdateAssetInput::default())?;
+    let saved = fs::read(&index)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&index)?;
+        lib.unadopt_dir_in_place("coat", None, |_, _| Ok(()))?;
+    }
+    #[cfg(not(windows))]
+    lib.unadopt_dir_in_place("coat", None, |_, _| Ok(()))?;
+    assert!(!unindexed.marker.exists());
+    assert_eq!(fs::read(&index)?, saved);
     Ok(())
 }
 

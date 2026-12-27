@@ -275,15 +275,29 @@ impl Library {
                 // Only ask about the outermost undecided folder. Its children may be asset content.
                 let has_direct_files = if P::PROBE_DEPTH == 0 {
                     let mut found = false;
-                    for entry in fs::read_dir(&path)? {
-                        let entry = entry?;
-                        if junk(&entry.file_name().to_string_lossy()) {
-                            continue;
-                        }
-                        let info = entry.path().symlink_metadata()?;
-                        if info.is_file() && !link(&info) {
-                            found = true;
-                            break;
+                    if probe.remaining > 0 {
+                        match fs::read_dir(&path) {
+                            Ok(entries) => {
+                                for entry in entries {
+                                    if probe.remaining == 0 {
+                                        break;
+                                    }
+                                    probe.remaining -= 1;
+                                    let Ok(entry) = entry else { continue };
+                                    if junk(&entry.file_name().to_string_lossy()) {
+                                        continue;
+                                    }
+                                    if entry
+                                        .path()
+                                        .symlink_metadata()
+                                        .is_ok_and(|info| info.is_file() && !link(&info))
+                                    {
+                                        found = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            Err(_) => eprintln!("跳过不可读目录 {}", path.display()),
                         }
                     }
                     found
