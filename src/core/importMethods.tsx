@@ -2,7 +2,8 @@ import { ImagePlus, X } from "lucide-react";
 import { leaf, parent, type BoothPreview } from "./api";
 import type { ImportContext, ImportMethodSpec, ImportExtras } from "./extension";
 import { FieldInputs, fields } from "./shared";
-import { conflictMessage, duplicateTarget, itemId } from "./itemId";
+import { conflictMessage, findDuplicateInCategory, itemId } from "./itemId";
+import { commitMerge, prepareMerge } from "./merge";
 
 function origin(ctx: ImportContext) {
   return {
@@ -18,22 +19,27 @@ export function conflictFor(extras: ImportExtras[], item: BoothPreview, category
   }
 }
 
-export function boothConflict(
-  assets: readonly { url: string; rel_path: string }[],
-  extras: ImportExtras[],
-  item: BoothPreview,
-  category: string,
-) {
-  if (duplicateTarget(assets, item.item_id, category)) return conflictMessage;
-  return conflictFor(extras, item, category);
-}
-
 export const submitBooth: ImportMethodSpec["submit"] = async (ctx, _form, extras) => {
   const item = await ctx.lookup.load();
   const category = ctx.chosen ?? (ctx.existing ? parent(ctx.existing) : ctx.host.suggestCategory(item) ?? ctx.target);
-  const conflict = boothConflict(ctx.host.scan?.assets ?? [], extras, item, category);
+  const same = findDuplicateInCategory(ctx.host.scan?.assets ?? [], item.item_id, category);
+  const conflict = conflictFor(extras, item, category);
   if (conflict) throw Error(conflict);
-  const result = await ctx.host.api.booth(item.item_id, ctx.sources, category, ctx.versionSource, origin(ctx));
+  if (same && ctx.existing) {
+    if (!ctx.lookup.preview) return;
+    throw Error(conflictMessage);
+  }
+  let result;
+  if (same) {
+    // If submit won the blur race, let the user see the target and explicitly choose merge first.
+    if (!ctx.lookup.preview || !ctx.sources.length) return;
+    const plan = await prepareMerge(ctx.host, same.rel_path, item.item_id, ctx.sources, ctx.versionSource, ctx.deleteSources);
+    const decisions = await ctx.host.resolveMergeConflicts([plan]);
+    if (!decisions) return;
+    result = await commitMerge(ctx.host, plan, decisions);
+  } else {
+    result = await ctx.host.api.booth(item.item_id, ctx.sources, category, ctx.versionSource, origin(ctx));
+  }
   for (const extra of extras) extra.confirmed?.(item);
   return result;
 };

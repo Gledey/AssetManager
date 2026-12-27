@@ -1,3 +1,4 @@
+import type { ResolveConflicts } from "./merge";
 import { createContext, useContext } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, chooseCover, type BoothPreview, type Detail, type Run, type Scan } from "./api";
@@ -28,6 +29,7 @@ export type CoreHost = Readonly<typeof files & {
   deleteSourceDefault: boolean;
   run: Run;
   refresh: (category?: string, selection?: string, regroup?: boolean) => Promise<void>;
+  resolveMergeConflicts: ResolveConflicts;
   suggestCategory: (preview: BoothPreview) => string | undefined;
   selectCategory: (path: string) => void;
   selectAsset: (relPath: string) => void;

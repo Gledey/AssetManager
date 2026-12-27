@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { leaf, type Asset } from "../../core/api";
 import { mergeProducts } from "./boothProducts";
-import { itemId } from "../../core/itemId";
 import { catalogService as catalogProvider } from "virtual:modules";
 import { collectClues } from "./api";
 import type { Candidate, Clues } from "./boothMatch";
@@ -28,8 +27,6 @@ export function BoothSuggestions({ auto, assets, sources, existing, url, select,
   const [catalogNotice, setCatalogNotice] = useState("");
   const [notice, setNotice] = useState("");
   const [source, setSource] = useState("");
-  const selected = itemId(url);
-  const duplicate = useMemo(() => selected && assets.find(a => itemId(a.url) === selected), [selected, assets]);
   const products = useMemo(() => mergeProducts(assets, catalog ?? []), [assets, catalog]);
 
   useEffect(() => {
@@ -78,8 +75,7 @@ export function BoothSuggestions({ auto, assets, sources, existing, url, select,
     return () => { clearTimeout(timer); controller.abort(); };
   }, [products, query, clues, learned, url, catalog, auto, source]);
 
-  if (url.trim()) return duplicate
-    ? <p className="note break-all">库中已有该商品 · {duplicate.rel_path}，同分类请切到本地录入改名，或选择其他分类。</p> : null;
+  if (url.trim()) return null;
 
   return <section className="field" aria-label="本地商品识别">
     <div className="flex items-center justify-between">

@@ -1,14 +1,16 @@
 import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { FilePlus, FolderOpen, Upload, X } from "lucide-react";
 import { api, leaf, parent, type Fields } from "./api";
-import { Modal, SegmentedControl } from "../ui";
+import { Modal, SegmentedControl, StatusBanner } from "../ui";
 import { CategoryTreePicker } from "./CategoryTreePicker";
 import { mergeSources } from "./useFileDrop";
 import { useBoothPreview } from "./useBoothPreview";
 import { useCoreHost } from "./host";
 import { importMethods, matches, type ImportContext, type ImportExtras } from "./extension";
 import { registry, renderSlots, useSlotChanges } from "./registry";
-import { boothConflict, builtins, conflictFor, submitBooth } from "./importMethods";
+import { conflictMessage, findDuplicateInCategory, findOtherDuplicates } from "./itemId";
+import { mergeSummary } from "./merge";
+import { builtins, conflictFor, submitBooth } from "./importMethods";
 
 interface Props {
   existing?: string;
@@ -140,16 +142,26 @@ export function CreateAssetModal({ existing, existingIsDir, forceSingle, categor
     if (next) return <next.Component key={next.id} {...ctx}>
       {extra => render([...extras, extra])}
     </next.Component>;
-    const conflict = preview && (method.submit === submitBooth
-      ? boothConflict(host.scan?.assets ?? [], extras, preview, target)
-      : conflictFor(extras, preview, target));
-    const ready = !conflict && method.ready(ctx);
+    const assets = host.scan?.assets ?? [];
+    const product = method.submit === submitBooth ? preview : undefined;
+    const same = product && findDuplicateInCategory(assets, product.item_id, target);
+    const mergeTarget = !existing && same;
+    const others = product && !same ? findOtherDuplicates(assets, product.item_id, target) : [];
+    const conflict = existing && same ? conflictMessage : preview && conflictFor(extras, preview, target);
+    const ready = !conflict && (!mergeTarget || sources.length > 0) && method.ready(ctx);
     const failure = error || (method.previewErrors && state.status === "error" ? state.message : "");
     function submit(form: HTMLFormElement) {
       if (!ready) return;
       void attempt(async () => {
-        const { rel_path: rel, source_delete_failures: failures } = await method.submit(ctx, form, extras);
-        await host.finishImport(parent(rel), rel, failures.length ? "以下源文件未能移入回收站：" + failures.join("；") : undefined);
+        const result = await method.submit(ctx, form, extras);
+        if (!result) return;
+        const { rel_path: rel, source_delete_failures: failures } = result;
+        const notices: string[] = [];
+        if ("skipped" in result && result.skipped.length) {
+          notices.push(mergeSummary(result) + "。跳过的来源已保留。");
+        }
+        if (failures.length) notices.push("以下源文件未能移入回收站：" + failures.join("；"));
+        await host.finishImport(parent(rel), rel, notices.join("\n") || undefined);
       });
     }
     return <Modal title={existing ? "原地纳管资源" : method.title} close={host.closeModal} busy={busy}>
@@ -164,7 +176,10 @@ export function CreateAssetModal({ existing, existingIsDir, forceSingle, categor
               setError("");
             }} />
           <method.Component {...ctx} />
-          {conflict && <p role="alert" className="import-error">{conflict}</p>}
+          {conflict ? <p role="alert" className="import-error">{conflict}</p> : mergeTarget ?
+            <StatusBanner>目标分类已有该商品（{mergeTarget.rel_path}），本次导入将合并文件到此资源。
+              {!sources.length && "请添加要合并的文件。"}如需独立保存，可更换分类或切到本地录入改名。</StatusBanner>
+            : others.length > 0 && <StatusBanner>其他分类已有该商品：{others.map(a => a.rel_path).join("、")}</StatusBanner>}
           {probing && probe && <small role="status">{probe.hint}</small>}
           {extras.map((extra, i) => <Fragment key={enhancements[i].id}>{extra.controls}</Fragment>)}
           <div>
@@ -211,11 +226,11 @@ export function CreateAssetModal({ existing, existingIsDir, forceSingle, categor
             <CategoryTreePicker paths={paths} value={target} change={setChosen} loading={loading} />
           </div>
         </fieldset>
-        {failure && <p role="alert" className="import-error">{failure}</p>}
+        {failure && failure !== conflict && <p role="alert" className="import-error">{failure}</p>}
         <footer>
           <button type="button" disabled={busy} className="outline-btn" onClick={host.closeModal}>取消</button>
           <button className="primary" disabled={busy || !ready}>
-            {busy ? "处理中…" : existing ? "写入并纳管" : method.submitLabel}
+            {busy ? "处理中…" : existing ? "写入并纳管" : mergeTarget ? "合并到已有资源" : method.submitLabel}
           </button>
         </footer>
       </form>

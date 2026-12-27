@@ -1,3 +1,4 @@
+import { useMergeConflicts } from "./MergeConflictModal";
 import { registry, renderSlots } from "./registry";
 import { matches, suggestCategory, type Effect } from "./extension";
 import { CoreHostProvider, files, useCoreHost, type CoreHost, type CreateOptions } from "./host";
@@ -153,10 +154,12 @@ export default function App() {
       await refresh("");
     });
   }
+  const merge = useMergeConflicts();
   const paths = scan ? categories(scan.tree) : [];
   const host: CoreHost = {
     ...files, scan, root: scan?.library_root ?? "", activeCategory: path, selectedAsset: detail,
     busy, revision, deleteSourceDefault, run, refresh, notify,
+    resolveMergeConflicts: merge.resolveMergeConflicts,
     suggestCategory: preview => suggestCategory(registry.categoryResolvers, host, { ...preview, paths }),
     selectCategory: select,
     selectAsset: rel => run(async () => setDetail(await api.detail(rel))),
@@ -359,6 +362,7 @@ export default function App() {
         </Modal>}
       </>}
     </div>
+    {merge.dialog}
     {toast && <div className="copy-toast" role="status">{toast.message}</div>}
     {notice && <Modal title={notice.title} close={() => setNotice(undefined)}>
       <p className="break-all whitespace-pre-wrap max-h-64 overflow-auto">{notice.message}</p>

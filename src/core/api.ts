@@ -34,6 +34,32 @@ export interface Scan {
   ignored_count: number;
 }
 export interface CreateResult { rel_path: string; source_delete_failures: string[] }
+export type ConflictAction = "overwrite" | "skip" | "rename";
+export interface MergeConflict {
+  source: string;
+  name: string;
+  existing_name: string;
+  incoming_is_dir: boolean;
+  existing_is_dir: boolean;
+  suggested_name: string;
+  existing_stamp: string | null;
+}
+export interface MergeRequest {
+  root: string;
+  asset_rel_path: string;
+  item_id: string;
+  sources: string[];
+  conflicts: MergeConflict[];
+  resolutions: Record<string, ConflictAction>;
+  version_source?: string;
+  delete_sources: boolean;
+}
+export interface MergeResult extends CreateResult {
+  added: string[];
+  overwritten: string[];
+  renamed: [string, string][];
+  skipped: string[];
+}
 export type Patch = Partial<Fields> & { cover_path?: string; clear_cover?: boolean };
 export interface Create extends Fields {
   category_rel_path: string;
@@ -60,6 +86,9 @@ export interface BoothPreview {
 export const api = {
   version: (sources: string[], existing?: string) => invoke<string>("detect_version", { sources, existing }),
   preview: (url: string, fresh = false) => invoke<BoothPreview>("fetch_booth_preview", { url, fresh }),
+  checkMergeConflicts: (assetRelPath: string, sources: string[], root: string, itemId: string) =>
+    invoke<MergeConflict[]>("check_merge_conflicts", { assetRelPath, sources, root, itemId }),
+  mergeIntoAsset: (request: MergeRequest) => invoke<MergeResult>("merge_into_asset", { request }),
   booth: (item_id: string, sources: string[], category: string, version_source?: string, extra?: {
     existing_rel_path?: string; existing_is_dir?: boolean; delete_sources?: boolean
   }) => invoke<CreateResult>("import_booth", { request: { item_id, sources, category, version_source, ...extra } }),

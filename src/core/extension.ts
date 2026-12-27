@@ -1,5 +1,5 @@
 import type { ComponentType, ReactNode } from "react";
-import type { Asset, BoothPreview, CreateResult, Detail, Fields, Scan } from "./api";
+import type { Asset, BoothPreview, CreateResult, MergeResult, Detail, Fields, Scan } from "./api";
 import type { CoreHost } from "./host";
 import type { WorkbenchProps } from "./UntrackedDrawer";
 import type { useBoothPreview } from "./useBoothPreview";
@@ -65,7 +65,7 @@ export interface ImportMethodSpec extends Slot<ImportScope> {
   supportsAdopt: boolean;
   Component: ComponentType<ImportContext>;
   ready: (ctx: ImportContext) => boolean;
-  submit: (ctx: ImportContext, form: HTMLFormElement, extras: ImportExtras[]) => Promise<CreateResult>;
+  submit: (ctx: ImportContext, form: HTMLFormElement, extras: ImportExtras[]) => Promise<CreateResult | MergeResult | undefined>;
   onSelect?: (ctx: ImportContext) => void;
   previewErrors?: boolean;
 }

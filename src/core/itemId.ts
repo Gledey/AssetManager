@@ -10,9 +10,22 @@ export function itemId(input: string) {
   }
 }
 
-export function duplicateTarget(assets: readonly { url: string; rel_path: string }[], id: string, target: string) {
-  return assets.some(asset => itemId(asset.url) === id &&
-    asset.rel_path.split("/").slice(0, -1).join("/").toLowerCase() === target.toLowerCase());
+type ProductAsset = { url: string; rel_path: string };
+
+function sameCategory(asset: ProductAsset, target: string) {
+  return asset.rel_path.split("/").slice(0, -1).join("/").toLowerCase() === target.toLowerCase();
+}
+
+export function findDuplicateInCategory<T extends ProductAsset>(assets: readonly T[], id: string, target: string) {
+  return assets.find(asset => !!id && itemId(asset.url) === id && sameCategory(asset, target));
+}
+
+export function findOtherDuplicates<T extends ProductAsset>(assets: readonly T[], id: string, target: string) {
+  return assets.filter(asset => !!id && itemId(asset.url) === id && !sameCategory(asset, target));
+}
+
+export function duplicateTarget(assets: readonly ProductAsset[], id: string, target: string) {
+  return !!findDuplicateInCategory(assets, id, target);
 }
 
 export const conflictMessage = "同一分类已有该商品，请更换目标分类或切到本地录入改名。";

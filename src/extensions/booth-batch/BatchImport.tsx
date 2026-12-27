@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { ModalProps } from "../../core/extension";
 import { useBoothAlias } from "../booth-picker/useBoothAlias";
-import { api, leaf, parent } from "../../core/api";
+import { leaf, parent } from "../../core/api";
 import { Modal, ProgressPanel, StatusBanner, ActionBar } from "../../ui";
-import { mergeProducts, duplicateTarget, conflictMessage } from "../booth-picker/boothProducts";
+import { mergeProducts } from "../booth-picker/boothProducts";
 import { catalogService as catalog, searchService as nameSearch } from "virtual:modules";
-import { itemId } from "../../core/itemId";
+import { findDuplicateInCategory, findOtherDuplicates, itemId } from "../../core/itemId";
+import { mergeSummary } from "../../core/merge";
+import { importBatch } from "./importBatch";
 import type { Candidate, Clues } from "../booth-picker/boothMatch";
 import { addParentClue } from "./folderClues";
 import { groupVersions } from "./versionGroups";
@@ -23,6 +25,7 @@ interface Row {
   choice: string;
   link?: string;
   result?: string;
+  summary?: string;
   error?: string;
 }
 interface BatchPayload {
@@ -106,6 +109,9 @@ export function BatchImport({ host, payload }: ModalProps) {
     return () => { current = false; controller.abort(); };
   }, [assets, learned, paths, root]);
 
+  const created = useRef<{ rel_path: string; url: string }[]>([]);
+  const [targets, setTargets] = useState(new Map<string, string>());
+  const available = [...assets, ...created.current];
   const completed = rows.filter(row => row.result);
   const pending = rows.filter(row => !row.result && selected(row));
   const known = new Set([...assets.map(a => itemId(a.url)), ...completed.map(selected)]);
@@ -118,7 +124,6 @@ export function BatchImport({ host, payload }: ModalProps) {
   const visible = review ? unresolved : rows;
   const lastPage = Math.max(0, Math.ceil(visible.length / 40) - 1);
   const currentPage = Math.min(page, lastPage);
-  const ready = groups.filter(g => !g.collision);
   const relative = (path: string) => root && path.toLowerCase().startsWith(root.toLowerCase())
     ? path.slice(root.length).replace(/^[\\/]+/, "") : path;
   function patch(path: string, changes: Partial<Row>) {
@@ -130,31 +135,29 @@ export function BatchImport({ host, payload }: ModalProps) {
     else back();
   }
   async function submit() {
-    if (locked.current || !ready.length) return;
+    if (locked.current || !groups.length) return;
     locked.current = true;
     stop.current = false;
-    setTotal(ready.length);
+    setTotal(groups.length * 2);
     setProcessed(0);
     setBusy(true);
+    const mark = (id: string, changes: Partial<Row>) => setRows(old => old.map(row =>
+      !row.result && selected(row) === id ? { ...row, ...changes } : row));
     try {
-      let finished = 0;
-      for (const group of ready) {
-        if (stop.current) break;
-        const { id, paths: sources, source } = group;
-        const mark = (changes: Partial<Row>) => setRows(old => old.map(row =>
-          !row.result && selected(row) === id ? { ...row, ...changes } : row));
-        setMessage("正在导入 #" + id + " · " + sources.length + " 项");
-        try {
-          const item = await api.preview("https://booth.pm/ja/items/" + id);
-          if (item.item_id !== id) throw Error("返回的商品编号不一致");
-          const target = category ?? host.suggestCategory(item) ?? host.activeCategory;
-          if (duplicateTarget(assets,id,target)) throw Error(conflictMessage);
-          const result = await api.booth(id, sources, target, source.path, { delete_sources: false });
-          mark({ result: result.rel_path, error: undefined });
-        } catch (e) { mark({ error: String(e) }); }
-        setProcessed(++finished);
-      }
-      setMessage(stop.current ? "已停止，未完成项可以继续导入。" : "已处理所选项，可修改失败项后重试。");
+      setMessage(await importBatch(host, groups, category, created.current, {
+        stopped: () => stop.current,
+        status(text, count) { setProcessed(count); setMessage(text); },
+        preview(id, target) {
+          setTargets(previous => new Map(previous).set(id, target));
+          mark(id, { error: undefined });
+        },
+        success(id, result, merge) {
+          mark(id, { result, error: undefined, summary: merge ? "已合并 · " + mergeSummary(merge) : "已新建" });
+        },
+        failure: (id, error) => mark(id, { error }),
+      }));
+    } catch (error) {
+      setMessage(String(error));
     } finally {
       locked.current = false;
       setBusy(false);
@@ -194,7 +197,6 @@ export function BatchImport({ host, payload }: ModalProps) {
         : <StatusBanner error={failed}>{message}</StatusBanner>}
       {lookup && <p className="note">{lookup} {!rows.length && <button className="text-link" type="button"
         onClick={() => {skip.current=true;}}>不等核验，先看本地结果</button>}</p>}
-      {groups.length > ready.length && <p role="alert">有 {groups.length-ready.length} 件存在重名，导入时会跳过，可在待核对中处理。</p>}
       {lastPage > 0 && <div className="flex gap-3">
         <button type="button" disabled={!currentPage} onClick={() => setPage(currentPage-1)}>上一页</button>
         <span>{currentPage+1} / {lastPage+1}</span>
@@ -202,7 +204,11 @@ export function BatchImport({ host, payload }: ModalProps) {
       </div>}
       <fieldset key={String(review)+currentPage} disabled={busy} className="space-y-3 max-h-[48vh] overflow-auto">
         {visible.slice(currentPage*40, currentPage*40+40).map(row => {
-          const group = byId.get(selected(row));
+          const id = selected(row);
+          const group = byId.get(id);
+          const target = category ?? targets.get(id);
+          const merge = id && target !== undefined && findDuplicateInCategory(available, id, target);
+          const others = id && !merge && target !== undefined ? findOtherDuplicates(available, id, target) : [];
           const many = row.files.length > 1 || (group?.members.length ?? 0) > 1;
           return <div className="field batch-row" key={row.path}>
           <strong className="break-all" title={row.path}>{relative(row.path)}</strong>
@@ -210,7 +216,7 @@ export function BatchImport({ host, payload }: ModalProps) {
             {expanded === row.path ? "收起" : "查看"} {row.files.length} 项
             {group?.source.version && " · 版本 " + group.source.version}
           </button>}
-          {group?.collision && <small role="alert">存在同名项，请展开拆分并跳过其中一项。</small>}
+          {group?.collision && <small>来源重名。合并时可选择保留两者，新建时请拆分或跳过其中一项。</small>}
           {many && expanded === row.path && <>
             {group && <label className="field">整件商品的版本号取自
               <select value={group.source.path} onChange={e => setPreferred(new Map(preferred).set(group.id, e.target.value))}>
@@ -230,7 +236,7 @@ export function BatchImport({ host, payload }: ModalProps) {
             }}>拆开本行并重新选择</button>}
           </>}
           {!many && row.files[0].version && <small>本地版本 · {row.files[0].version}</small>}
-          {row.result ? <small className="break-all">已导入 · {row.result}</small> : <>
+          {row.result ? <small className="break-all">{row.summary} · {row.result}</small> : <>
             <select aria-label={leaf(row.path)} value={row.choice} onChange={e => patch(row.path, { choice: e.target.value, edited:true, error: undefined })}>
               <option value="">{row.matches.length ? "跳过 · 候选 " + productLabel(row.matches[0]) : "跳过 · 未找到匹配"}</option>
               {row.matches.map(p => <option key={p.id} value={p.id}>
@@ -241,8 +247,9 @@ export function BatchImport({ host, payload }: ModalProps) {
             {row.choice === "manual" && <input placeholder="https://booth.pm/ja/items/…" value={row.link ?? ""}
               onChange={e => patch(row.path, { link: e.target.value, error: undefined })} />}
             {row.choice && !selected(row) && <small>链接无效，本项将跳过</small>}
-            {selected(row) && known.has(selected(row))
-              && <small>库中已有同一商品。同分类将跳过，请返回单件更换分类或本地录入改名。</small>}
+            {merge ? <strong className="tag break-all">将合并至 {merge.rel_path}</strong>
+              : others.length ? <small>其他分类已有该商品：{others.map(a => a.rel_path).join("、")}</small>
+              : id && known.has(id) && <small>库中已有该商品，预检时将按目标分类确定是否合并。</small>}
             <Feedback root={libraryRoot} path={row.path} busy={busy}
               id={selected(row)||(!row.choice?row.matches[0]?.id:undefined)}
               reject={()=>{
@@ -258,8 +265,8 @@ export function BatchImport({ host, payload }: ModalProps) {
     <footer>
       {busy ? <button className="outline-btn" onClick={() => { stop.current = true; setMessage("当前项完成后停止"); }}>停止后续导入</button> : <>
         <button className="outline-btn" onClick={finish}>{completed.length ? "完成并刷新" : "返回单件"}</button>
-        <button className="primary" disabled={!ready.length} onClick={submit}>
-          确认导入 {ready.length} 件商品</button>
+        <button className="primary" disabled={!groups.length} onClick={submit}>
+          确认导入 {groups.length} 件商品</button>
       </>}
     </footer>
   </Modal>;

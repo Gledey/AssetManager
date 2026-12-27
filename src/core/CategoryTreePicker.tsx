@@ -80,7 +80,7 @@ export function CategoryTreePicker({ paths, value, original, change, loading, di
       window.removeEventListener("resize", locate);
       window.removeEventListener("scroll", locate, true);
     };
-  }, [open]);
+  }, [open, value, loading]);
 
   useEffect(() => {
     if (!open) return;
