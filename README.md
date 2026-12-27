@@ -116,7 +116,7 @@ pnpm tauri dev
 
 ### 模块化构建
 
-`pnpm tauri dev` 和 `pnpm tauri build` 默认启用全部扩展。Core 以提交 `0d8d218` 的功能为边界，保留资源库管理、单件 BOOTH 预览与导入、同步、版本识别、文件夹封面和卡片标题净化。商品目录、本机识别、压缩包线索、批量导入、原地批量纳管和联网名称补查可在编译时选配。
+`pnpm tauri dev` 和 `pnpm tauri build` 默认启用全部扩展。Core 保留资源库管理、分类树、单件 BOOTH 预览/导入/同步、版本识别、文件夹封面和卡片标题净化；本机识别、压缩包线索、批量导入、旧库原地批量纳管、商品目录与联网名称补查均作为独立扩展模块在编译期按需选配。
 
 ```powershell
 pnpm build:modules core                       # 仅构建核心前端
@@ -162,3 +162,17 @@ src-tauri\target\release\asset-manager.exe
 ```
 
 将 `asset-manager.exe` 复制到任意独立可写目录（请勿直接放入资源库内部）双击即可运行；迁移时将 `asset-manager.exe` 与其同级自动生成的 `data\` 目录一并复制即可。
+
+---
+
+## 模块化架构与扩展开发
+
+本项目采用 **Core 核心层 + 编译期可插拔扩展层（Extensions）** 的模块化架构：
+
+- **编译期按需裁剪**：前后端通过单源清单同步特性开关（内置 `lite` 精简版、`standalone` 独立版、`full` 全量版三种发行预设，也支持自定义模块组合），未启用的扩展在构建产物中零代码、样式、Worker 与后端命令残留。
+- **文件标准由 Core 唯一维护**：磁盘目录结构（「一资源一目录一 `_meta.toml`」严格所见即所得）、`_meta.toml` 无损写回与索引读写均统一收口在 Core，扩展模块不得绕过 Core 自行修改文件标准，确保不同版本构建共用同一份 `data/` 数据目录无损切换。
+- **统一扩展协议与 UI 规范**：前端通过 `CoreHost` 与 `defineExtension` 声明式注册导入方式、右键菜单、顶栏、设置页、详情与拖放分流等扩展槽，共享 `src/ui/` 视觉原语与零空槽自愈布局；Rust 后端通过 `host.rs` CoreHost、可组合 `ScanPolicy` 与安全隔离数据目录接入扩展。
+
+如需了解完整架构红线、槽位速查表与新增扩展模块 Checklist，请参阅：
+- [模块化架构标准与扩展开发规范（docs/MODULARIZATION.md）](docs/MODULARIZATION.md)
+- [开发与架构说明（docs/DEVELOPMENT.md）](docs/DEVELOPMENT.md)

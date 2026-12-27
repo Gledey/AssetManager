@@ -443,7 +443,7 @@ impl Product {
 
 fn client() -> Result<Client> {
     Client::builder()
-        .user_agent("AssetManager/0.1 (Windows)")
+        .user_agent(concat!("AssetManager/", env!("CARGO_PKG_VERSION"), " (Windows)"))
         .timeout(Duration::from_secs(15))
         .https_only(true)
         .build()

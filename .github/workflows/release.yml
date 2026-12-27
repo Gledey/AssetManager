@@ -119,6 +119,27 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+      - name: Prepare release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $notes = "docs/releases/$env:GITHUB_REF_NAME.md"
+          if (-not (Test-Path -LiteralPath $notes -PathType Leaf)) {
+            $notes = "release-stage/release-body.md"
+            @'
+          ### Windows x64 便携版
+          任选一个 ZIP，解压后运行 AssetManager.exe。
+
+          - **精简版 lite** 提供资源库管理、单件 BOOTH 导入与同步。
+          - **独立版 standalone** 增加本机识别、压缩包线索、批量导入、原地纳管和任务中心，不含远程商品数据库和联网名称补查。
+          - **全量版 full** 包含全部功能，支持远程商品数据库和联网名称补查。
+
+          三个版本获取或同步 BOOTH 商品详情时均需联网。
+          '@ | Set-Content -LiteralPath $notes -Encoding utf8NoBOM
+          }
+          "RELEASE_BODY_PATH=$notes" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -126,12 +147,4 @@ jobs:
           files: release-dist/*.zip
           fail_on_unmatched_files: true
           generate_release_notes: true
-          body: |
-            ### Windows x64 便携版
-            任选一个 ZIP，解压后运行 AssetManager.exe。
-
-            - **精简版 lite** 提供资源库管理、单件 BOOTH 导入与同步。
-            - **独立版 standalone** 增加本机识别、压缩包线索、批量导入、原地纳管和任务中心，不含远程商品数据库和联网名称补查。
-            - **全量版 full** 包含全部功能，支持远程商品数据库和联网名称补查。
-
-            三个版本获取或同步 BOOTH 商品详情时均需联网。
+          body_path: ${{ env.RELEASE_BODY_PATH }}

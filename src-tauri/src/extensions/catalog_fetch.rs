@@ -15,7 +15,7 @@ fn client() -> Result<Client, String> {
     }
     let http = Client::builder()
         .redirect(Policy::none())
-        .user_agent("AssetManager/0.1")
+        .user_agent(concat!("AssetManager/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(45))
         .build()
