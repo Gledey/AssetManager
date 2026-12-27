@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { CoreHost } from "../../core/host";
+import { metaBoothLinks } from "../../core/metaLinks";
 import { itemId } from "../../core/itemId";
 import type { Row } from "../batch-import/mapping";
 import { useBoothAlias } from "../booth-picker/useBoothAlias";
@@ -34,20 +35,38 @@ export function Matcher({ host, paths, root, busy, ready, unresolved, known, set
   useEffect(() => {
     let current = true;
     const versions: string[] = [];
+    let links = metaBoothLinks([], []);
     const controller = new AbortController();
     function showResults(data: Candidate[][]) {
       if (!current) return;
       const existing = new Set(assets.map(a => itemId(a.url)));
-      const sets = productSets(paths.map((path, i) => ({path, version: versions[i], matches: data[i]})));
+      const inputs = paths.map((path, i) => {
+        const hit = links.get(path);
+        const matches = data[i] ?? [];
+        if (!hit) return { path, version: versions[i], matches };
+        const { id, meta } = hit;
+        const priority: Candidate = {
+          id, title: meta.name || "BOOTH #" + id, shop: meta.author, aliases: [],
+          score: 1000, confident: true, reason: "_meta.toml 链接",
+        };
+        return { path, version: versions[i] || meta.version,
+          matches: [priority, ...matches.filter(candidate => candidate.id !== id)] };
+      });
+      // Metadata rows stay independently editable. Submission still groups by final ID.
+      const sets = productSets(inputs, new Set(links.keys()));
       setRows(sets.map(files => {
         const {path} = files[0];
         const matches=groupCandidates(files);
         const top = matches[0];
+        const hit = links.get(path);
+        if (hit) return { path, files, matches, choice: hit.id, edited: true };
         return {path, files, matches, choice: top?.confident && !existing.has(top.id) ? top.id : ""};
       }));
-      setMessage(data.some(list => list.length) ? "已选中高置信商品，库内已有项已跳过。可直接导入已选商品。" : catalog ? "暂无匹配，可手填链接或返回设置同步数据库。" : "当前库暂无匹配，可手填 BOOTH 链接。");
+      setMessage(links.size ? "已优先选中 " + links.size + " 项 _meta.toml 链接，请核对已有商品与合并目标。" : data.some(list => list.length) ? "已选中高置信商品，库内已有项已跳过。可直接导入已选商品。" : catalog ? "暂无匹配，可手填链接或返回设置同步数据库。" : "当前库暂无匹配，可手填 BOOTH 链接。");
     }
     async function run() {
+      links = metaBoothLinks(paths, await host.api.metaInfo(paths).catch(() => []));
+      if (!current) return;
       const saved = await catalog?.loadCatalog().catch(() => null);
       const products = mergeProducts(assets, saved ? Object.values(saved.parts).flat() : []);
       const groups: Clues[] = [];
@@ -75,13 +94,14 @@ export function Matcher({ host, paths, root, busy, ready, unresolved, known, set
       if (!current) return;
       // A failed matcher must not take the manual and mapping workflows down with it.
       setRows(paths.map((path, i) => ({
-        path, files: [{ path, version: versions[i] ?? "", matches: [] }], matches: [], choice: "manual",
+        path, files: [{ path, version: versions[i] || links.get(path)?.meta.version || "", matches: [] }],
+        matches: [], choice: "manual", link: links.get(path)?.url, edited: links.has(path),
       })));
-      setMessage("识别失败，可手填链接或导入映射表。" + String(e));
+      setMessage((links.size ? "已保留 _meta.toml 链接。" : "") + "识别失败，可手填链接或导入映射表。" + String(e));
       setFailed(true);
     });
     return () => { current = false; controller.abort(); };
-  }, [assets, learned, paths, root]);
+  }, [assets, learned, paths, root, host.api]);
 
   return <>
       {search && <search.NameLookup paths={unresolved.filter(r=>!r.choice&&!r.edited).map(r=>r.path)} busy={busy} apply={data=>{

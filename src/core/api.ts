@@ -16,6 +16,10 @@ export interface Fields {
   alias: string;
   description: string;
 }
+export interface ImportedMeta extends Fields {
+  created_at: string;
+  has_local_cover: boolean;
+}
 export interface Asset extends Fields {
   rel_path: string;
   created_at: string;
@@ -63,9 +67,13 @@ export interface MergeResult extends CreateResult {
   skipped: string[];
 }
 export type Patch = Partial<Fields> & { cover_path?: string; clear_cover?: boolean };
-export interface Create extends Fields {
+export interface Create extends Omit<Fields, "alias" | "description"> {
+  alias?: string;
+  description?: string;
   category_rel_path: string;
   booth_item_id?: string;
+  version_source?: string;
+  clear_cover?: boolean;
   existing_rel_path?: string;
   existing_is_dir?: boolean;
   delete_sources?: boolean;
@@ -86,6 +94,7 @@ export interface BoothPreview {
 }
 
 export const api = {
+  metaInfo: (paths: string[]) => invoke<(ImportedMeta | null)[]>("read_meta_info", { paths }),
   version: (sources: string[], existing?: string) => invoke<string>("detect_version", { sources, existing }),
   preview: (url: string, fresh = false) => invoke<BoothPreview>("fetch_booth_preview", { url, fresh }),
   adoptBoothGroup: (root: string, itemId: string, relPaths: string[], categoryRelPath: string, versionSource?: string) =>

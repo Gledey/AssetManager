@@ -1,16 +1,19 @@
 import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { FilePlus, FolderOpen, Upload, X } from "lucide-react";
-import { api, leaf, parent, type Fields } from "./api";
+import { api, leaf, parent, type Fields, type ImportedMeta } from "./api";
 import { Modal, SegmentedControl, StatusBanner } from "../ui";
 import { CategoryTreePicker } from "./CategoryTreePicker";
 import { mergeSources } from "./useFileDrop";
 import { useBoothPreview } from "./useBoothPreview";
+import { pickSingleMeta } from "./metaLinks";
 import { useCoreHost } from "./host";
-import { importMethods, matches, type ImportContext, type ImportExtras } from "./extension";
+import { importMethods, matches, resolveDefaultMethod, type ImportContext, type ImportExtras } from "./extension";
 import { registry, renderSlots, useSlotChanges } from "./registry";
-import { conflictMessage, findDuplicateInCategory, findOtherDuplicates } from "./itemId";
+import { itemId, conflictMessage, findDuplicateInCategory, findOtherDuplicates } from "./itemId";
 import { mergeSummary } from "./merge";
 import { builtins, conflictFor, submitBooth } from "./importMethods";
+
+const defaultMethodKey = "defaultImportMethod";
 
 interface Props {
   existing?: string;
@@ -28,10 +31,37 @@ export function CreateAssetModal({ existing, existingIsDir, forceSingle, categor
   sources, dropHint, changeSources }: Props) {
   const host = useCoreHost();
   const methods = importMethods([...builtins, ...registry.importMethods], { host, sources, existing });
-  const [mode, setMode] = useState(methods[0].id);
-  const method = methods.find(item => item.id === mode) ?? methods[0];
+  const [savedDefault, setSavedDefault] = useState(() => {
+    try { return localStorage.getItem(defaultMethodKey); }
+    catch { return null; }
+  });
+  const [mode, setMode] = useState(() => resolveDefaultMethod(methods, savedDefault).id);
+  const method = resolveDefaultMethod(methods, mode);
+  const isDefault = method.id === savedDefault;
+  const [saveFailed, setSaveFailed] = useState(false);
+  function saveDefault() {
+    try {
+      localStorage.setItem(defaultMethodKey, method.id);
+      setSavedDefault(method.id);
+      setSaveFailed(false);
+    } catch { setSaveFailed(true); }
+  }
   const [probing, setProbing] = useState(false);
   const autoSources = useRef<string[] | null>(null);
+  const [checked, setChecked] = useState<{ sources: string[]; metas: (ImportedMeta | null)[] }>();
+  const manualUrl = useRef(false);
+  const dismissedSources = useRef<string[] | null>(null);
+  function recordUrlEdit(url: string) {
+    manualUrl.current = !!url.trim();
+    dismissedSources.current = manualUrl.current ? null : sources;
+  }
+  const metaChecking = !existing && sources.length > 0 && checked?.sources !== sources;
+  const metas = !existing && checked?.sources === sources ? checked.metas : [];
+  const selectedMeta = pickSingleMeta(metas);
+  const [versionSource, setVersionSource] = useState<string>();
+  const preferred = versionSource ? metas[sources.indexOf(versionSource)] : undefined;
+  const meta = preferred && selectedMeta && itemId(preferred.url) === selectedMeta.boothId
+    ? preferred : selectedMeta?.meta;
   const lookup = useBoothPreview();
   const { preview, state } = lookup;
   const loading = state.status === "loading";
@@ -39,7 +69,6 @@ export function CreateAssetModal({ existing, existingIsDir, forceSingle, categor
   const [chosen, setChosen] = useState(category);
   const [cover, setCover] = useState<string | null>();
   const [edits, setEdits] = useState<Partial<Fields>>({});
-  const [versionSource, setVersionSource] = useState<string>();
   const [existingItems, setExistingItems] = useState<{name:string;rel_path:string;is_dir:boolean}[]>([]);
   const versionItems = existing ? existingItems : sources.map(path => ({
     rel_path: path, name: leaf(path), is_dir: false,
@@ -54,10 +83,12 @@ export function CreateAssetModal({ existing, existingIsDir, forceSingle, categor
   const suggestion = preview && host.suggestCategory(preview);
   const target = chosen ?? (existing ? parent(existing) : suggestion ?? initial);
   const defaults = {
-    name: preview?.name ?? (existing && (existingIsDir ? leaf(existing) : leaf(existing).replace(/\.[^.]+$/, "") || leaf(existing))),
-    version, author: preview?.author, url: preview?.url ?? lookup.url,
-    published_at: preview?.published_at, is_adult: preview?.is_adult,
-    tags: preview?.tags,
+    alias: meta?.alias, description: meta?.description,
+    name: preview?.name ?? meta?.name ?? (existing && (existingIsDir ? leaf(existing) : leaf(existing).replace(/\.[^.]+$/, "") || leaf(existing))),
+    version: version || meta?.version, author: preview?.author ?? meta?.author,
+    url: preview?.url ?? (manualUrl.current || dismissedSources.current === sources ? lookup.url : lookup.url || meta?.url),
+    published_at: preview?.published_at ?? meta?.published_at, is_adult: preview?.is_adult ?? meta?.is_adult,
+    tags: preview?.tags ?? meta?.tags,
     ...edits,
   };
 
@@ -107,14 +138,50 @@ export function CreateAssetModal({ existing, existingIsDir, forceSingle, categor
     .filter(Boolean).join(" · ");
   const ctx: ImportContext = {
     host, method: method.id, sources, existing, existingIsDir, chosen, target, versionSource, deleteSources,
-    detecting, forceSingle, probing, lookup, summary, defaults, edits, cover, setCover, attempt,
-    edit: patch => setEdits(previous => ({ ...previous, ...patch })),
+    detecting, forceSingle, probing: probing || metaChecking, lookup, summary, defaults, edits, cover, setCover, attempt,
+    edit: patch => {
+      if (patch.url !== undefined) {
+        recordUrlEdit(patch.url);
+        autoSources.current = null;
+        if (!patch.url.trim()) lookup.change("");
+      }
+      setEdits(previous => {
+        const next = { ...previous, ...patch };
+        if (patch.url !== undefined && !patch.url.trim()) delete next.url;
+        return next;
+      });
+    },
     changeUrl(url, automatic) {
+      if (!automatic) {
+        recordUrlEdit(url);
+        setEdits(previous => {
+          if (previous.url === undefined) return previous;
+          const next = { ...previous };
+          delete next.url;
+          return next;
+        });
+      }
       autoSources.current = automatic ? sources : null;
       setError("");
       lookup.change(url);
     },
   };
+  const applyMeta = useEffectEvent((records: (ImportedMeta | null)[]) => {
+    setChecked({ sources, metas: records });
+    const hit = pickSingleMeta(records);
+    if (!hit?.boothId || manualUrl.current || dismissedSources.current === sources) return;
+    ctx.changeUrl(hit.meta.url, true);
+    void lookup.load(hit.meta.url, true).catch(() => {});
+  });
+  useEffect(() => {
+    if (existing || !sources.length) return;
+    let active = true;
+    api.metaInfo(sources).then(records => {
+      if (active) applyMeta(records);
+    }, () => { if (active) applyMeta([]); });
+    return () => { active = false; };
+  }, [existing, sources]);
+
   const controls = registry.importSourceControls;
   const probe = controls.find(item => item.probe && matches(item, ctx))?.probe;
   const accept = useEffectEvent((paths: string[]) => probe?.accept(ctx, paths));
@@ -126,7 +193,7 @@ export function CreateAssetModal({ existing, existingIsDir, forceSingle, categor
     }
     let active = true;
     setProbing(false);
-    if (probe && !forceSingle && !lookup.url && !existing && sources.length) {
+    if (!metaChecking && !(sources.length === 1 && meta) && probe && !forceSingle && !lookup.url && !existing && sources.length) {
       setProbing(true);
       probe.detect(sources)
         .then(paths => { if (active && paths.length > 1) accept(paths); })
@@ -134,7 +201,7 @@ export function CreateAssetModal({ existing, existingIsDir, forceSingle, categor
         .finally(() => { if (active) setProbing(false); });
     }
     return () => { active = false; };
-  }, [sources, existing, method.id, probe, forceSingle, lookup.url]);
+  }, [sources, existing, method.id, probe, forceSingle, lookup.url, metaChecking, meta]);
 
   const enhancements = registry.importEnhancers.filter(item => matches(item, ctx));
   function render(extras: ImportExtras[]): ReactNode {
@@ -148,7 +215,7 @@ export function CreateAssetModal({ existing, existingIsDir, forceSingle, categor
     const mergeTarget = !existing && same;
     const others = product && !same ? findOtherDuplicates(assets, product.item_id, target) : [];
     const conflict = existing && same ? conflictMessage : preview && conflictFor(extras, preview, target);
-    const ready = !conflict && (!mergeTarget || sources.length > 0) && method.ready(ctx);
+    const ready = !metaChecking && !conflict && (!mergeTarget || sources.length > 0) && method.ready(ctx);
     const failure = error || (method.previewErrors && state.status === "error" ? state.message : "");
     function submit(form: HTMLFormElement) {
       if (!ready) return;
@@ -168,14 +235,27 @@ export function CreateAssetModal({ existing, existingIsDir, forceSingle, categor
       <form className="min-w-0" onSubmit={e => { e.preventDefault(); submit(e.currentTarget); }}>
         <fieldset data-source-form={existing ? undefined : ""} disabled={busy} className="min-w-0 space-y-4">
           {existing && <p className="note break-all">待纳管{existingIsDir ? "文件夹" : "散文件"}：{existing}</p>}
-          <SegmentedControl label="导入方式" options={methods.map(({ id, label }) => ({ value: id, label }))}
-            value={method.id} onChange={value => {
-              if (value === method.id) return;
-              methods.find(item => item.id === value)?.onSelect?.(ctx);
-              setMode(value);
-              setError("");
-            }} />
+          {methods.length >= 2 && <div className="-mt-1 mb-2 [&>.theme-modes]:mt-0">
+            <SegmentedControl label="导入方式" options={methods.map(({ id, label }) => ({ value: id, label }))}
+              value={method.id} onChange={value => {
+                if (value === method.id) return;
+                methods.find(item => item.id === value)?.onSelect?.(ctx);
+                setMode(value);
+                setSaveFailed(false);
+                setError("");
+              }} />
+            <div className="mt-1 flex justify-end items-center gap-2 leading-4">
+              {saveFailed && <small role="alert">无法保存默认方式，仍可继续导入。</small>}
+              <button type="button" disabled={busy || isDefault} onClick={saveDefault}
+                className={isDefault ? "muted text-[11px] cursor-default" : "text-[11px] text-[var(--green)] enabled:hover:underline"}>
+                {isDefault ? "已设默认" : "设为默认"}
+              </button>
+            </div>
+          </div>}
           <method.Component {...ctx} />
+          {meta && <small className="block muted">{mergeTarget
+            ? "已读取 _meta.toml，合并时保留目标资料和封面。"
+            : "已读取 _meta.toml，新建时继承备注、入库时间与描述。"}</small>}
           {conflict ? <p role="alert" className="import-error">{conflict}</p> : mergeTarget ?
             <StatusBanner>目标分类已有该商品（{mergeTarget.rel_path}），本次导入将合并文件到此资源。
               {!sources.length && "请添加要合并的文件。"}如需独立保存，可更换分类或切到本地录入改名。</StatusBanner>

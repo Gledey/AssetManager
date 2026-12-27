@@ -1,6 +1,7 @@
 import { useVersions } from "./useVersions";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ModalProps } from "../../core/extension";
+import { metaBoothLinks } from "../../core/metaLinks";
 import { parent } from "../../core/api";
 import { Modal, StatusBanner } from "../../ui";
 import { batchMatcher } from "virtual:modules";
@@ -42,6 +43,27 @@ export function BatchImport({ host, payload }: ModalProps) {
   const [dialog, setDialog] = useState(false);
   const detecting = useVersions(host, paths, setRows, !!batchMatcher);
 
+  const [readingMeta, setReadingMeta] = useState(!batchMatcher);
+  useEffect(() => {
+    if (batchMatcher) return;
+    let active = true;
+    setReadingMeta(true);
+    host.api.metaInfo(paths).then(records => {
+      if (!active) return;
+      const links = metaBoothLinks(paths, records);
+      if (!links.size) return;
+      setRows(old => old.map(row => {
+        const hit = links.get(row.path);
+        return hit && !row.edited && !row.result
+          ? { ...row, choice: "manual", link: hit.url, edited: true } : row;
+      }));
+      setMessage("从 _meta.toml 读取到 " + links.size + " 项链接，已自动填入未编辑的行。");
+    }).catch(() => {
+      if (active) setMessage("未能读取来源描述，可手填链接或导入映射表。");
+    }).finally(() => { if (active) setReadingMeta(false); });
+    return () => { active = false; };
+  }, [paths, host.api]);
+
   const created = useRef<{ rel_path: string; url: string }[]>([]);
   const [targets, setTargets] = useState(new Map<string, string>());
   const available = [...assets, ...created.current];
@@ -70,7 +92,7 @@ export function BatchImport({ host, payload }: ModalProps) {
     else back();
   }
   async function submit() {
-    if (locked.current || !groups.length) return;
+    if (locked.current || readingMeta || !groups.length) return;
     locked.current = true;
     setFailed(false);
     stop.current = false;
@@ -184,7 +206,7 @@ export function BatchImport({ host, payload }: ModalProps) {
     </div>
     {!busy && <footer>
         <button className="outline-btn" disabled={dialog} onClick={finish}>{completed.length ? "完成并刷新" : "返回单件"}</button>
-        <button className="primary" disabled={!groups.length || dialog} onClick={submit}>
+        <button className="primary" disabled={readingMeta || !groups.length || dialog} onClick={submit}>
           确认导入 {groups.length} 件商品</button>
     </footer>}
   </Modal>;

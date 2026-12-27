@@ -87,7 +87,10 @@ export const builtins: ImportMethodSpec[] = [
       if (preview && ctx.edits.tags === undefined) input.tags = preview.tags;
       return ctx.host.api.create({
         ...input, ...origin(ctx), category_rel_path: ctx.target, sources: ctx.sources,
+        version_source: ctx.versionSource, clear_cover: ctx.cover === null,
         cover_path: ctx.cover ?? undefined,
+        alias: ctx.edits.alias === undefined ? undefined : input.alias,
+        description: ctx.edits.description === undefined ? undefined : input.description,
         booth_item_id: ctx.cover === undefined && preview?.has_cover ? preview.item_id : undefined,
       });
     },

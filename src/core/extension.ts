@@ -199,6 +199,10 @@ export function importMethods(items: ImportMethodSpec[], ctx: ImportScope) {
   return ordered(items).filter(item => (!ctx.existing || item.supportsAdopt) && matches(item, ctx));
 }
 
+export function resolveDefaultMethod(methods: ImportMethodSpec[], savedId: string | null) {
+  return methods.find(method => method.id === savedId) ?? methods[0];
+}
+
 export function routeDrop(handlers: FileDropHandler[], ctx: DropContext, fallback: () => void) {
   if (!handlers.some(handler => matches(handler, ctx) && handler.handle(ctx))) fallback();
 }

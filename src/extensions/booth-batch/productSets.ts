@@ -26,7 +26,7 @@ export function fileClues(path: string, clues: Clues, root?: string) {
 
 // Group local sources before consulting their strongest candidate. A weak
 // substring hit on a zip must not split it from its extracted directory.
-export function productSets(files: FileMatch[]) {
+export function productSets(files: FileMatch[], independent?: ReadonlySet<string>) {
   const siblings=new Map<string,FileMatch[]>();
   files.forEach((file,i)=>{
     const leaf=file.path.split(/[\\/]/).at(-1)!;
@@ -35,7 +35,7 @@ export function productSets(files: FileMatch[]) {
     const core=stem && (coreName(leaf)||stem);
     const top=file.matches[0];
     const conflict=!top?.confident && file.matches.some(m=>m.score>=82);
-    const key=core && core.length>=4 && !conflict ? JSON.stringify([parent,core]) : "single:"+i;
+    const key=!independent?.has(file.path) && core && core.length>=4 && !conflict ? JSON.stringify([parent,core]) : "single:"+i;
     const list=siblings.get(key)??[];
     list.push(file);
     siblings.set(key,list);
@@ -44,7 +44,7 @@ export function productSets(files: FileMatch[]) {
   let count=0;
   function add(list:FileMatch[]) {
     const top=list[0].matches[0];
-    const key=top?.confident ? "id:"+top.id : "review:"+count++;
+    const key=independent?.has(list[0].path) ? "meta:"+count++ : top?.confident ? "id:"+top.id : "review:"+count++;
     const group=grouped.get(key)??[];
     group.push(...list);
     grouped.set(key,group);

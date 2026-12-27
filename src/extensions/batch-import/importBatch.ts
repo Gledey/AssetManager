@@ -36,7 +36,7 @@ export async function importBatch(host: CoreHost, groups: Group[], category: str
     progress.status("正在预检 #" + id, index);
     try {
       const url = "https://booth.pm/ja/items/" + id;
-      const item = await host.api.preview(url);
+      const item = await host.api.preview(url, !moving);
       if (item.item_id !== id) throw Error("返回的商品编号不一致");
       const target = moving ? host.suggestCategory(item) ?? group.sourceCategory
         : category ?? host.suggestCategory(item) ?? host.activeCategory;

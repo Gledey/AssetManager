@@ -31,16 +31,16 @@ export function useBoothPreview() {
     }
   }
 
-  function load(input = url): Promise<BoothPreview> {
+  function load(input = url, fresh = false): Promise<BoothPreview> {
     const id = itemId(input);
     if (!id) return Promise.reject(new Error("请输入有效的 Booth 商品链接"));
     const old = current.current;
-    if (old.status === "ready" && old.id === id) return Promise.resolve(old.preview);
+    if (!fresh && old.status === "ready" && old.id === id) return Promise.resolve(old.preview);
     if (old.status === "loading" && old.id === id) return old.promise;
     const ticket = ++seq.current;
     let promise = requests.current.get(id);
     if (!promise) {
-      promise = api.preview(input);
+      promise = api.preview(input, fresh);
       requests.current.set(id, promise);
     }
     publish({ status: "loading", id, promise });
