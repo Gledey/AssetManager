@@ -1,10 +1,15 @@
 //! Read-only previews. Never extract an archive into the library or a temporary directory.
-use crate::booth_clues::Clues;
 use std::{
     fs::File,
     io::{BufReader, Read},
     path::Path,
 };
+
+#[derive(Default)]
+pub(super) struct Hints {
+    pub names: Vec<String>,
+    pub documents: Vec<(String, Vec<u8>)>,
+}
 
 fn document(name: &str) -> bool {
     let n = name.to_lowercase();
@@ -12,23 +17,28 @@ fn document(name: &str) -> bool {
         && (n.ends_with(".txt") || n.ends_with(".md"))
 }
 
-fn name_hint(c: &mut Clues, path: &str) {
+fn name_hint(c: &mut Hints, path: &str) {
     let leaf = path.rsplit(['/', '\\']).next().unwrap_or("").trim();
     let ext = leaf.rsplit('.').next().unwrap_or("").to_lowercase();
     if matches!(
         ext.as_str(),
         "unitypackage" | "prefab" | "unity" | "fbx" | "vrm" | "blend"
     ) && leaf.len() <= 256
-        && c.archive_names.len() < 32
-        && !c.archive_names.iter().any(|s| s == leaf)
+        && c.names.len() < 32
+        && !c.names.iter().any(|s| s == leaf)
     {
-        c.archive_names.push(leaf.into());
+        c.names.push(leaf.into());
     }
 }
 
 // Unity exports a gzip tar with <guid>/pathname and <guid>/asset in either order.
 // Stop at 16 MiB of expanded data even for multi-gigabyte packages.
-fn unity(file: File, c: &mut Clues) -> std::io::Result<()> {
+fn unity(
+    file: File,
+    c: &mut Hints,
+    active: &dyn Fn() -> bool,
+    candidate: fn(&[u8]) -> bool,
+) -> std::io::Result<()> {
     use std::collections::BTreeMap;
     let mut input =
         BufReader::new(flate2::read::GzDecoder::new(file.take(16 << 20)).take(16 << 20));
@@ -36,6 +46,9 @@ fn unity(file: File, c: &mut Clues) -> std::io::Result<()> {
     let mut assets = BTreeMap::new();
     let mut budget = 512 * 1024;
     for _ in 0..1024 {
+        if !active() {
+            break;
+        }
         let mut header = [0u8; 512];
         if input.read_exact(&mut header).is_err() || header[0] == 0 {
             break;
@@ -91,7 +104,7 @@ fn unity(file: File, c: &mut Clues) -> std::io::Result<()> {
                 if document(leaf) {
                     names.insert(guid.to_owned(), leaf.to_owned());
                 }
-            } else if data.windows(8).any(|w| w.eq_ignore_ascii_case(b"booth.pm")) {
+            } else if candidate(&data) {
                 budget -= size;
                 assets.insert(guid.to_owned(), data);
             }
@@ -103,8 +116,8 @@ fn unity(file: File, c: &mut Clues) -> std::io::Result<()> {
         }
     }
     for (key, name) in names.into_iter().take(4) {
-        if let Some(data) = assets.get(&key) {
-            c.document(&name, data)
+        if let Some(data) = assets.remove(&key) {
+            c.documents.push((name, data));
         }
     }
     Ok(())
@@ -112,7 +125,10 @@ fn unity(file: File, c: &mut Clues) -> std::io::Result<()> {
 
 // Windows ships bsdtar. Use a fixed executable, no shell, stdin prompts or disk extraction.
 #[cfg(windows)]
-fn stream(path: &Path, entry: Option<&str>) -> Option<Vec<u8>> {
+fn stream(path: &Path, entry: Option<&str>, active: &dyn Fn() -> bool) -> Option<Vec<u8>> {
+    if !active() {
+        return None;
+    }
     use std::{
         os::windows::process::CommandExt,
         process::{Command, Stdio},
@@ -148,7 +164,7 @@ fn stream(path: &Path, entry: Option<&str>) -> Option<Vec<u8>> {
                     .then(|| reader.join().ok().flatten())
                     .flatten()
             }
-            Ok(None) if start.elapsed() < Duration::from_secs(2) => {
+            Ok(None) if active() && start.elapsed() < Duration::from_secs(2) => {
                 std::thread::sleep(Duration::from_millis(10))
             }
             _ => {
@@ -160,7 +176,12 @@ fn stream(path: &Path, entry: Option<&str>) -> Option<Vec<u8>> {
     }
 }
 
-pub fn inspect(path: &Path, c: &mut Clues) {
+pub(super) fn inspect(
+    path: &Path,
+    c: &mut Hints,
+    active: &dyn Fn() -> bool,
+    candidate: fn(&[u8]) -> bool,
+) {
     use std::io::{Seek, SeekFrom};
     let Ok(mut file) = File::open(path) else {
         return;
@@ -175,7 +196,7 @@ pub fn inspect(path: &Path, c: &mut Clues) {
             .is_some_and(|e| e.eq_ignore_ascii_case("unitypackage"))
     {
         if file.seek(SeekFrom::Start(0)).is_ok() {
-            let _ = unity(file, c);
+            let _ = unity(file, c, active, candidate);
         }
         return;
     }
@@ -184,7 +205,7 @@ pub fn inspect(path: &Path, c: &mut Clues) {
         || header.starts_with(b"Rar!\x1a\x07")
         || header == *b"7z\xbc\xaf\x27\x1c"
     {
-        let Some(list) = stream(path, None) else {
+        let Some(list) = stream(path, None, active) else {
             return;
         };
         let mut remaining = 3;
@@ -201,8 +222,8 @@ pub fn inspect(path: &Path, c: &mut Clues) {
             let leaf = n.rsplit('/').next().unwrap_or("");
             if remaining > 0 && document(leaf) {
                 remaining -= 1;
-                if let Some(bytes) = stream(path, Some(n)) {
-                    c.document(leaf, &bytes);
+                if let Some(bytes) = stream(path, Some(n), active) {
+                    c.documents.push((leaf.to_owned(), bytes));
                 }
             }
         }
@@ -234,11 +255,15 @@ fn read_zip_and_unity_without_extracting() {
             .status()
             .unwrap()
             .success());
-        let mut c = Clues::default();
-        inspect(&dir.join(name), &mut c);
-        assert_eq!(c.product_ids, ["123456"], "{name}");
+        let mut c = Hints::default();
+        inspect(&dir.join(name), &mut c, &|| true, |_| true);
+        assert_eq!(
+            c.documents,
+            [("README.txt".to_owned(), page.as_bytes().to_vec())],
+            "{name}"
+        );
         if name.ends_with(".zip") {
-            assert_eq!(c.archive_names, ["BlueDress.prefab"]);
+            assert_eq!(c.names, ["BlueDress.prefab"]);
         }
     }
 }

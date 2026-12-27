@@ -1,5 +1,6 @@
+use super::booth_clues;
 use crate::{
-    booth, booth_clues,
+    booth,
     index_store::{link, Library},
     metadata::{self, UpdateAssetInput, MARKER},
     version,

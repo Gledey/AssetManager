@@ -1,4 +1,5 @@
 use reqwest::{blocking::Client, redirect::Policy};
+use sha2::{Digest, Sha256};
 use std::{io::Read, time::Duration};
 use url::Url;
 
@@ -21,6 +22,14 @@ fn client() -> Result<Client, String> {
         .map_err(|_| "无法初始化网络，请检查系统代理")?;
     *cache = Some((Instant::now(), http.clone()));
     Ok(http)
+}
+
+fn valid_digest(hex: &str) -> bool {
+    hex.len() == Sha256::output_size() * 2 && hex.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+fn valid_part_hash(hex: &str) -> bool {
+    valid_digest(hex) && !hex.bytes().any(|c| c.is_ascii_uppercase())
 }
 
 fn address(value: &str) -> Option<Url> {
@@ -46,11 +55,7 @@ fn address(value: &str) -> Option<Url> {
     }
     let name = url.path_segments()?.next_back()?;
     let hash = name.strip_suffix(".json")?;
-    let valid = hash == "manifest"
-        || (hash.len() == 64
-            && hash
-                .bytes()
-                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+    let valid = hash == "manifest" || valid_part_hash(hash);
     (valid
         && url.scheme() == "https"
         && url.host().is_some()
@@ -148,6 +153,7 @@ pub async fn resolve_catalog_ids(
     resolve(url, "resolve", serde_json::json!(ids)).await
 }
 
+#[cfg(feature = "name-search")]
 #[tauri::command]
 pub async fn search_catalog_names(
     url: String,
@@ -225,7 +231,7 @@ pub async fn fetch_catalog_part(
         let conditional = manifest && validator.is_some();
         if manifest {
             if let Some(tag) = validator {
-                if tag.len() != 64 || !tag.bytes().all(|b| b.is_ascii_hexdigit()) {
+                if !valid_digest(&tag) {
                     return Err("目录摘要无效".into());
                 }
                 request = request.header("If-None-Match", format!(r#""{tag}""#));
@@ -323,204 +329,200 @@ fn authenticated_catalog_smoke_test() {
         .unwrap();
 }
 
-#[derive(serde::Deserialize)]
-pub struct Descriptor {
-    digest: String,
-    size: usize,
-}
+#[cfg(feature = "booth-adopt")]
+pub(super) mod details {
+    use super::*;
+    use crate::extensions::Descriptor;
 
-fn detail_digest(data: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    use std::fmt::Write;
-    let mut digest = String::from("sha256:");
-    for byte in Sha256::digest(data) {
-        write!(&mut digest, "{byte:02x}").unwrap();
+    fn detail_digest(data: &[u8]) -> String {
+        use std::fmt::Write;
+        let mut digest = String::from("sha256:");
+        for byte in Sha256::digest(data) {
+            write!(&mut digest, "{byte:02x}").unwrap();
+        }
+        digest
     }
-    digest
-}
 
-fn decode_detail(
-    id: &str,
-    desc: &Descriptor,
-    data: &[u8],
-    now: u64,
-) -> Option<crate::booth::Product> {
-    if data.len() != desc.size || detail_digest(data) != desc.digest {
-        return None;
-    }
-    decode_payload(id, data, now)
-}
-fn decode_payload(id: &str, data: &[u8], now: u64) -> Option<crate::booth::Product> {
-    if data.len() > 131072 {
-        return None;
-    }
-    let raw: serde_json::Value = serde_json::from_slice(data).ok()?;
-    if raw["id"].as_str()? != id
-        || now.checked_sub(raw["fetched"].as_u64()?)? > 86400
-        || !raw["is_adult"].is_boolean()
-        || !raw["tags"].is_array()
-        || !raw["images"].is_array()
-        || raw["name"].as_str()?.trim().is_empty()
-        || raw["shop"]["name"].as_str()?.trim().is_empty()
-    {
-        return None;
-    }
-    if let Some(url) = raw["url"].as_str() {
-        if crate::booth::item_id(url).ok()? != id {
+    fn decode_detail(
+        id: &str,
+        desc: &Descriptor,
+        data: &[u8],
+        now: u64,
+    ) -> Option<crate::booth::Product> {
+        if data.len() != desc.size || detail_digest(data) != desc.digest {
             return None;
         }
+        decode_payload(id, data, now)
     }
-    let product: crate::booth::Product = serde_json::from_value(raw).ok()?;
-    if let Some(src) = product.cover() {
-        let url = Url::parse(src).ok()?;
-        if url.scheme() != "https"
-            || url.host_str() != Some("booth.pximg.net")
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.port().is_some()
+    fn decode_payload(id: &str, data: &[u8], now: u64) -> Option<crate::booth::Product> {
+        if data.len() > 131072 {
+            return None;
+        }
+        let raw: serde_json::Value = serde_json::from_slice(data).ok()?;
+        if raw["id"].as_str()? != id
+            || now.checked_sub(raw["fetched"].as_u64()?)? > 86400
+            || !raw["is_adult"].is_boolean()
+            || !raw["tags"].is_array()
+            || !raw["images"].is_array()
+            || raw["name"].as_str()?.trim().is_empty()
+            || raw["shop"]["name"].as_str()?.trim().is_empty()
         {
             return None;
         }
+        if let Some(url) = raw["url"].as_str() {
+            if crate::booth::item_id(url).ok()? != id {
+                return None;
+            }
+        }
+        let product: crate::booth::Product = serde_json::from_value(raw).ok()?;
+        if let Some(src) = product.cover() {
+            let url = Url::parse(src).ok()?;
+            if url.scheme() != "https"
+                || url.host_str() != Some("booth.pximg.net")
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || url.port().is_some()
+            {
+                return None;
+            }
+        }
+        Some(product)
     }
-    Some(product)
-}
 
-pub struct Demand {
-    endpoint: Url,
-    token: String,
-    http: Client,
-}
-impl Demand {
-    pub fn connect(source: &str) -> Option<Self> {
+    pub struct Demand {
+        endpoint: Url,
+        token: String,
+        http: Client,
+    }
+    impl Demand {
+        pub fn connect(source: &str) -> Option<Self> {
+            let manifest = address(source)?;
+            if !manifest.path().ends_with("/manifest.json") {
+                return None;
+            }
+            let token = vault::read(&scope(&manifest)).ok()??;
+            let http = client().ok()?;
+            let res = http
+                .get(manifest.clone())
+                .bearer_auth(&token)
+                .header("Accept", "application/vnd.assetmanager.catalog.v2+json")
+                .timeout(Duration::from_secs(8))
+                .send()
+                .ok()?;
+            if !res.status().is_success() {
+                return None;
+            }
+            let json: serde_json::Value =
+                serde_json::from_reader(res.take(4 * 1024 * 1024)).ok()?;
+            if json["version"] != 2 || json["capabilities"]["detail"] != "resolve" {
+                return None;
+            }
+            Some(Self {
+                http,
+                token,
+                endpoint: manifest.join("resolve").ok()?,
+            })
+        }
+        pub fn get(&self, id: &str) -> Option<crate::booth::Product> {
+            if !(5..=9).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let res = self
+                .http
+                .post(self.endpoint.clone())
+                .bearer_auth(&self.token)
+                .json(&serde_json::json!({"detail":id}))
+                .timeout(Duration::from_secs(9))
+                .send()
+                .ok()?;
+            if !res.status().is_success() {
+                return None;
+            }
+            let mut data = Vec::new();
+            res.take(131073).read_to_end(&mut data).ok()?;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_secs();
+            decode_payload(id, &data, now)
+        }
+    }
+
+    // Only reuse credentials scoped to the selected manifest directory.
+    // Never forward the token to an image host or follow a redirect.
+    pub fn detail(source: &str, id: &str, desc: &Descriptor) -> Option<crate::booth::Product> {
+        let hash = desc.digest.strip_prefix("sha256:")?;
+        if !valid_part_hash(hash) || !(1..=131072).contains(&desc.size) {
+            return None;
+        }
         let manifest = address(source)?;
         if !manifest.path().ends_with("/manifest.json") {
             return None;
         }
+        let url = manifest.join(&format!("{hash}.json")).ok()?;
         let token = vault::read(&scope(&manifest)).ok()??;
-        let http = client().ok()?;
-        let res = http
-            .get(manifest.clone())
-            .bearer_auth(&token)
-            .header("Accept", "application/vnd.assetmanager.catalog.v2+json")
+        let client = client().ok()?;
+        let response = client
+            .get(url)
             .timeout(Duration::from_secs(8))
+            .bearer_auth(token)
             .send()
+            .ok()?
+            .error_for_status()
             .ok()?;
-        if !res.status().is_success() {
-            return None;
-        }
-        let json: serde_json::Value = serde_json::from_reader(res.take(4 * 1024 * 1024)).ok()?;
-        if json["version"] != 2 || json["capabilities"]["detail"] != "resolve" {
-            return None;
-        }
-        Some(Self {
-            http,
-            token,
-            endpoint: manifest.join("resolve").ok()?,
-        })
-    }
-    pub fn get(&self, id: &str) -> Option<crate::booth::Product> {
-        if !(5..=9).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        let res = self
-            .http
-            .post(self.endpoint.clone())
-            .bearer_auth(&self.token)
-            .json(&serde_json::json!({"detail":id}))
-            .timeout(Duration::from_secs(9))
-            .send()
-            .ok()?;
-        if !res.status().is_success() {
-            return None;
-        }
         let mut data = Vec::new();
-        res.take(131073).read_to_end(&mut data).ok()?;
+        response
+            .take(desc.size as u64 + 1)
+            .read_to_end(&mut data)
+            .ok()?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .ok()?
             .as_secs();
-        decode_payload(id, &data, now)
+        decode_detail(id, desc, &data, now)
     }
-}
 
-// Only reuse credentials scoped to the selected manifest directory.
-// Never forward the token to an image host or follow a redirect.
-pub fn detail(source: &str, id: &str, desc: &Descriptor) -> Option<crate::booth::Product> {
-    let hash = desc.digest.strip_prefix("sha256:")?;
-    if hash.len() != 64
-        || !hash
+    #[test]
+    fn verify_on_demand_details() {
+        let data=br#"{"id":"123456","fetched":123,"name":"coat","shop":{"name":"shop"},"tags":["VR"],"images":[{"original":"https://booth.pximg.net/1.jpg"}],"is_adult":false}"#;
+        let desc = Descriptor {
+            size: data.len(),
+            digest: detail_digest(data),
+        };
+        assert!(decode_detail("123456", &desc, data, 125).is_some());
+        assert!(decode_detail("123456", &desc, data, 86524).is_none());
+        assert!(decode_detail("123457", &desc, data, 125).is_none());
+        let mut bad = *data;
+        bad[9] = b'9';
+        assert!(decode_detail("123456", &desc, &bad, 125).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires a deployed catalog, an indexed ID and a Windows credential"]
+    fn live_layer_and_demand() {
+        let source = std::env::var("ASSET_CATALOG_TEST_URL").unwrap();
+        let id = std::env::var("BOOTH_TEST_ID").unwrap();
+        let manifest = address(&source).unwrap();
+        let token = vault::read(&scope(&manifest)).unwrap().unwrap();
+        let raw = client()
+            .unwrap()
+            .get(manifest.clone())
+            .bearer_auth(token)
+            .header("Accept", "application/vnd.assetmanager.catalog.v2+json")
+            .send()
+            .unwrap()
+            .error_for_status()
+            .unwrap()
             .bytes()
-            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
-        || !(1..=131072).contains(&desc.size)
-    {
-        return None;
+            .unwrap();
+        let tag = detail_digest(&raw)[7..].to_owned();
+        let data: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        let hash = &data["layers"][0]["digest"].as_str().unwrap()[7..];
+        let layer = manifest.join(&format!("{hash}.json")).unwrap();
+        tauri::async_runtime::block_on(fetch_catalog_part(None, layer.to_string(), None)).unwrap();
+        tauri::async_runtime::block_on(fetch_catalog_part(Some(tag), source.clone(), None))
+            .unwrap();
+        assert!(Demand::connect(&source).unwrap().get(&id).is_some());
     }
-    let manifest = address(source)?;
-    if !manifest.path().ends_with("/manifest.json") {
-        return None;
-    }
-    let url = manifest.join(&format!("{hash}.json")).ok()?;
-    let token = vault::read(&scope(&manifest)).ok()??;
-    let client = client().ok()?;
-    let response = client
-        .get(url)
-        .timeout(Duration::from_secs(8))
-        .bearer_auth(token)
-        .send()
-        .ok()?
-        .error_for_status()
-        .ok()?;
-    let mut data = Vec::new();
-    response
-        .take(desc.size as u64 + 1)
-        .read_to_end(&mut data)
-        .ok()?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_secs();
-    decode_detail(id, desc, &data, now)
-}
-
-#[test]
-fn verify_on_demand_details() {
-    let data=br#"{"id":"123456","fetched":123,"name":"coat","shop":{"name":"shop"},"tags":["VR"],"images":[{"original":"https://booth.pximg.net/1.jpg"}],"is_adult":false}"#;
-    let desc = Descriptor {
-        size: data.len(),
-        digest: detail_digest(data),
-    };
-    assert!(decode_detail("123456", &desc, data, 125).is_some());
-    assert!(decode_detail("123456", &desc, data, 86524).is_none());
-    assert!(decode_detail("123457", &desc, data, 125).is_none());
-    let mut bad = *data;
-    bad[9] = b'9';
-    assert!(decode_detail("123456", &desc, &bad, 125).is_none());
-}
-
-#[cfg(windows)]
-#[test]
-#[ignore = "requires a deployed catalog, an indexed ID and a Windows credential"]
-fn live_layer_and_demand() {
-    let source = std::env::var("ASSET_CATALOG_TEST_URL").unwrap();
-    let id = std::env::var("BOOTH_TEST_ID").unwrap();
-    let manifest = address(&source).unwrap();
-    let token = vault::read(&scope(&manifest)).unwrap().unwrap();
-    let raw = client()
-        .unwrap()
-        .get(manifest.clone())
-        .bearer_auth(token)
-        .header("Accept", "application/vnd.assetmanager.catalog.v2+json")
-        .send()
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .bytes()
-        .unwrap();
-    let tag = detail_digest(&raw)[7..].to_owned();
-    let data: serde_json::Value = serde_json::from_slice(&raw).unwrap();
-    let hash = &data["layers"][0]["digest"].as_str().unwrap()[7..];
-    let layer = manifest.join(&format!("{hash}.json")).unwrap();
-    tauri::async_runtime::block_on(fetch_catalog_part(None, layer.to_string(), None)).unwrap();
-    tauri::async_runtime::block_on(fetch_catalog_part(Some(tag), source.clone(), None)).unwrap();
-    assert!(Demand::connect(&source).unwrap().get(&id).is_some());
 }

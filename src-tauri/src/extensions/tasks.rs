@@ -1,5 +1,5 @@
+use super::adoption::{write_recorded, Outcome, Row};
 use crate::{
-    adoption::{write_recorded, Outcome, Row},
     index_store::{atomic_write, link, Library, Store},
     metadata::{self, UpdateAssetInput, MARKER},
 };
