@@ -86,7 +86,7 @@ jobs:
             $stage = "release-stage/$variant"
             New-Item -ItemType Directory -Path $stage | Out-Null
             Copy-Item -LiteralPath "src-tauri/target/release/asset-manager.exe" -Destination "$stage/AssetManager.exe"
-            foreach ($file in @("README.md", "LICENSE")) {
+            foreach ($file in @("README.md", "LICENSE", "THIRD_PARTY_LICENSES.md")) {
               if (Test-Path -LiteralPath $file -PathType Leaf) {
                 Copy-Item -LiteralPath $file -Destination $stage
               }
