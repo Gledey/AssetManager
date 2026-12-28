@@ -542,7 +542,7 @@ Logo=.\_cover.png
 
 ## 显示与识别算法
 ### 卡片标题净化
-若优先显示备注且备注非空，卡片直接显示备注。其他情况由 `cardTitleTransforms` 按序转换原名。`title-cleaner` 默认按符号与文字边界分词，递归处理成对括号，只保留含拉丁字母的词并过滤促销词。缺少连续两个拉丁字母、或原文含中日韩文字且仅剩括号时回退原名。详情、排序和磁盘不变。具体规则见[脚本说明](MODULARIZATION.md#规则脚本)。
+若优先显示备注且备注非空，卡片直接显示备注。其他情况由 `cardTitleTransforms` 按序转换原名。`title-cleaner` 先将花体与全角英数定点折为标准 ASCII，再按符号与文字边界分词（保留英文间 `+` 及常见词内连接符），递归处理成对括号，只保留含拉丁字母的词并过滤促销词。缺少连续两个拉丁字母、或原文含中日韩文字且仅剩括号时回退原名。详情、排序和磁盘不变。具体格式与示例见[规则脚本编写指南](SCRIPTS.md)。
 
 ### version.rs
 从候选路径提取末段，跳过没有可用名称的路径。目录保留原名。文件只剥离已知扩展名，避免把纯数字版本最后一段误当成扩展名。优先包为 `unitypackage zip 7z rar`。目录与优先包同级，稳定排序保持组内输入顺序。
@@ -573,7 +573,7 @@ Tauri 启动前运行 `pnpm dev`，开发服务使用固定端口 1420。只运�
 
 ### 按模块构建
 
-Core 以 `0d8d218` 的功能为边界，保留单件 BOOTH 流程、文件夹封面与版本检测，以及后续的兼容修复。九项扩展在编译时选择。`pnpm build`、`pnpm tauri dev` 和 `pnpm tauri build` 默认全量。需要指定模块时从仓库根使用以下入口，逗号列表在 PowerShell 中加引号。
+Core 保留单件 BOOTH 流程、文件夹封面、版本检测、同名合并与直属 `_meta.toml` 读取等核心能力；11 项扩展在编译期按需选择。`pnpm build`、`pnpm tauri dev` 和 `pnpm tauri build` 默认全量。需要指定模块时从仓库根使用以下入口，逗号列表在 PowerShell 中加引号。
 
 ```powershell
 pnpm build:modules core
@@ -585,19 +585,20 @@ pnpm desktop:build full
 node scripts/audit-modules.mjs full
 ```
 
-`build:modules` 只构建前端，`desktop:dev` 和 `desktop:build` 同步传入 Vite 与 Cargo。省略参数时读取进程变量 `VITE_MODULES`，未设置时默认全量。预设支持 `core` / 空字符串（不启用扩展）、`lite`（`auto-category,batch-import,title-cleaner`）、`standalone`（独立版，在精简版基础上增加 `archive-clues,booth-adopt,booth-batch,booth-picker`，不含远程数据库与联网补查）、`full` / `extensions`（全部 9 项）。自定义列表自动补齐依赖，但不可与预设混拼。比如 `booth-batch,name-search` 同时启用 `batch-import`、`booth-picker` 和 `booth-catalog`。名称补查至少需要 `booth-batch` 或 `booth-adopt` 之一。切换组合后重启开发服务。
+`build:modules` 只构建前端，`desktop:dev` 和 `desktop:build` 同步传入 Vite 与 Cargo。省略参数时读取进程变量 `VITE_MODULES`，未设置时默认全量。预设支持 `core` / 空字符串（不启用扩展）、`lite`（`archive-export,auto-category,batch-import,bundled-font,title-cleaner`）、`standalone`（独立版，在精简版基础上增加 `archive-clues,booth-adopt,booth-batch,booth-picker`，不含远程数据库与联网补查）、`full` / `extensions`（全部 11 项）。自定义列表自动补齐依赖，但不可与预设混拼。比如 `booth-batch,name-search` 同时启用 `batch-import`、`booth-picker` 和 `booth-catalog`。名称补查至少需要 `booth-batch` 或 `booth-adopt` 之一。切换组合后重启开发服务。
 
-Rust 按特性注册 14 个扩展命令。前端核心只调用 `src/core/api.ts` 中的 26 条命令，扩展命令封装在各模块的 `api.ts`。Core 和 UI 不能直接导入扩展。运行时通过 `virtual:modules` 使用构建时选中的静态入口。没有目录服务时，识别使用当前库的已有商品和别名，单件导入、同步和原地纳管仍会访问 BOOTH。
+Rust 按特性注册 16 个扩展命令。前端核心只调用 `src/core/api.ts` 中的 27 条命令，扩展命令封装在各模块的 `api.ts`。Core 和 UI 不能直接导入扩展。运行时通过 `virtual:modules` 使用构建时选中的静态入口。没有目录服务时，识别使用当前库的已有商品和别名，单件导入、同步和原地纳管仍会访问 BOOTH。
 
 扩展专属 CSS 由其入口导入，Tailwind 只扫描 core、ui 和启用的前端扩展目录。请让 `main.tsx` 先加载全局样式，以固定 Tailwind 的层叠顺序。
 
-嵌入前端时 `build.rs` 会从 `dist/modules.txt` 取出 Rust 模块，按排序去重后与 Cargo 实际启用的七个扩展特性比对，普通 `cargo check` 和测试无需先生成 dist。前端构建后用 `node scripts/audit-modules.mjs --web` 检查 JS、Worker 和样式。Windows 桌面构建后省略 `--web`（可选传入预期预设名如 `lite` / `standalone` / `full`），同时核对 Release EXE 的命令名、版本匹配及资源标记。静态审计无法代替原生交互测试。
+嵌入前端时 `build.rs` 会从 `dist/modules.txt` 取出 Rust 模块，按排序去重后与 Cargo 实际启用的八个扩展特性比对，普通 `cargo check` 和测试无需先生成 dist。前端构建后用 `node scripts/audit-modules.mjs --web` 检查 JS、Worker、字体分片和样式。Windows 桌面构建后省略 `--web`（可选传入预期预设名如 `lite` / `standalone` / `full`），同时核对 Release EXE 的命令名、版本匹配及资源标记。静态审计无法代替原生交互测试。
 
 #### Rust 扩展接口
 
 | 特性 | 作用与命令 |
 |---|---|
-| 无扩展 | 保留 26 个核心命令，含单件 BOOTH、版本检测和文件夹封面。扫描忽略 `regroup`，保留分类的 `explicit`，发现项的 `folder_id` 为 `null`。 |
+| 无扩展 | 保留 27 个核心命令，含单件 BOOTH、版本检测、文件夹封面、同名合并、直属 `_meta.toml` 读取与拖放脚本读取 `read_script_file`。扫描忽略 `regroup`，保留分类的 `explicit`，发现项的 `folder_id` 为 `null`。 |
+| `archive-export` | 依赖可选 `zip` crate，提供 `export_asset_archive`（原生另存为、流式平铺打包并内存中移除 `_meta.toml` 的 `created_at`、过滤系统垃圾与链接）与 `reveal_exported_archive`（凭会话 `request_id` 在资源管理器定位选中刚导出的文件）。 |
 | `booth-picker` | 提供 `booth_clues` 与共享的 `batch_clues`。 |
 | `archive-clues` | 为 picker 提供只读压缩包文件名和说明文档，不增加命令。 |
 | `batch-import` | `export_batch_mapping` 接收文件标识数组 `items`，返回保存路径。`import_batch_mapping` 无参数，返回 `{file, url}[]`。取消均返回 `null`。由 Rust 阻塞线程调原生对话框选择文件，前端不能指定读写路径。见 [TOML 格式和匹配规则](BOOTH_BATCH.md#临时-toml-映射表)。 |
