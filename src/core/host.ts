@@ -37,7 +37,12 @@ export type CoreHost = Readonly<typeof files & {
   closeModal: () => void;
   openCreate: (options?: CreateOptions) => void;
   openDiscover: () => void;
-  notify: (message: string, options?: { title?: string; kind?: "toast" | "modal" | "error" }) => void;
+  notify: (message: string, options?: {
+    title?: string;
+    kind?: "toast" | "modal" | "error";
+    duration?: number;
+    action?: { label: string; onClick: () => void };
+  }) => void;
   finishImport: (category: string, selection: string, notice?: string) => Promise<void>;
 }>;
 

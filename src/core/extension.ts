@@ -113,6 +113,7 @@ export interface ExtensionDefinition {
   id: string;
   effects?: Effect[];
   toolbarActions?: View<HostProps>[];
+  overlays?: View<HostProps>[];
   modals?: View<ModalProps>[];
   settingsSections?: SettingsSectionSpec[];
   assetContextMenu?: MenuItem<AssetMenu>[];
@@ -151,6 +152,7 @@ export function assemble(definitions: readonly ExtensionDefinition[]) {
   return {
     effects: collect(d => d.effects),
     toolbarActions: collect(d => d.toolbarActions),
+    overlays: collect(d => d.overlays),
     modals: collect(d => d.modals),
     settingsSections: collect(d => d.settingsSections),
     assetContextMenu: collect(d => d.assetContextMenu),

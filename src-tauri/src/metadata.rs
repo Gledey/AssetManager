@@ -104,6 +104,13 @@ fn timestamp(t: SystemTime) -> String {
     DateTime::<Local>::from(t).to_rfc3339_opts(SecondsFormat::Millis, false)
 }
 
+#[allow(dead_code)]
+pub(crate) fn export_marker(dir: &Path) -> Result<Vec<u8>> {
+    let mut doc = document(dir)?;
+    doc.remove("created_at");
+    Ok(doc.to_string().into_bytes())
+}
+
 fn document(dir: &Path) -> Result<DocumentMut> {
     let file = dir.join(MARKER);
     let info = file.symlink_metadata()?;

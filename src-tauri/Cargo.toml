@@ -5,10 +5,11 @@ edition = "2021"
 
 [features]
 default = ["extensions"]
-extensions = ["batch-import", "booth-catalog", "booth-picker", "archive-clues", "booth-batch", "booth-adopt", "name-search"]
+extensions = ["batch-import", "booth-catalog", "booth-picker", "archive-clues", "archive-export", "booth-batch", "booth-adopt", "name-search"]
 booth-catalog = ["dep:windows-sys", "dep:flate2", "dep:sha2"]
 booth-picker = []
 archive-clues = ["booth-picker", "dep:flate2"]
+archive-export = ["dep:zip"]
 batch-import = []
 booth-batch = ["batch-import", "booth-picker"]
 booth-adopt = ["batch-import", "booth-picker", "dep:sha2"]
@@ -23,6 +24,7 @@ tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 flate2 = { version = "1", optional = true }
+zip = { version = "2", default-features = false, features = ["deflate"], optional = true }
 sha2 = { version = "0.11", optional = true }
 toml_edit = "0.23"
 chrono = "0.4"

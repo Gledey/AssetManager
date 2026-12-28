@@ -13,8 +13,9 @@ fn main() {
         println!("cargo:rerun-if-changed={MANIFEST}");
         let frontend =
             fs::read_to_string(MANIFEST).expect("missing dist/modules.txt: run pnpm build");
-        const EXTENSIONS: [&str; 7] = [
+        const EXTENSIONS: [&str; 8] = [
             "archive-clues",
+            "archive-export",
             "batch-import",
             "booth-adopt",
             "booth-batch",
