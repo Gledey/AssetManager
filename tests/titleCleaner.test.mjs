@@ -20,9 +20,26 @@ test("all twelve pairs are standalone nested tokens, unmatched delimiters never 
 
 test("spaces, emoji and symbols split words while protected connectors stay attached", () => {
   assert.deepEqual(tokenizeTitle("✧Moon　Star✦Sky🌙Sun—A/B_C☆D♡E|F…G、H，I🚀"), "Moon Star Sky Sun A B C D E F G H I".split(" ").map(word));
-  const terms = "Sci-Fi Off-Shoulder T-Shirt Witch's Witch’s v1.2 Ver.2 R&B 50%OFF 30% %OFF 20％off";
+  const terms = "Sci-Fi Off-Shoulder T-Shirt Witch's Witch’s v1.2 Ver.2 R&B Face+Body+Eye V1+V2 50%OFF 30% %OFF 20％off";
   assert.deepEqual(tokenizeTitle(terms), terms.split(" ").map(word));
-  assert.deepEqual(tokenizeTitle("-Zero & One... 'Two' -- %"), ["Zero", "One", "Two"].map(word));
+  assert.deepEqual(tokenizeTitle("-Zero & One... 'Two' -- % +Three+"), ["Zero", "One", "Two", "Three"].map(word));
+  assert.deepEqual(tokenizeTitle("Face＋Body＋Eye"), [word("Face+Body+Eye")]);
+  assert.equal(cleanCardTitle("Face+Body+Eye 表情セット"), "Face+Body+Eye");
+  assert.equal(cleanCardTitle("Face＋Body＋Eye 衣装"), "Face+Body+Eye");
+  assert.equal(cleanCardTitle("日+Luna+韓 +【18+】"), "Luna");
+  assert.equal(applyTitleRules(tokenizeTitle("1+2")), "");
+  assert.equal(cleanCardTitle("Face + Body"), "Face Body");
+});
+
+test("styled Unicode Latin and fullwidth alphanumerics fold to ASCII without disturbing punctuation or emoji", () => {
+  assert.equal(cleanCardTitle("𝓑𝓘𝓣𝓔 𝓜𝓔"), "BITE ME");
+  assert.equal(cleanCardTitle("【VRChat】𝓑𝓘𝓣𝓔 𝓜𝓔 衣装"), "【VRChat】 BITE ME");
+  assert.equal(cleanCardTitle("𝑺𝑨𝑳𝑬 𝓑𝓘𝓣𝓔 𝓜𝓔 ５０％ＯＦＦ"), "BITE ME");
+  assert.equal(cleanCardTitle("ℬℐℳℛ ℯℊℴ ℂℍℕℙℚℝℤ"), "BIMR ego CHNPQRZ");
+  assert.equal(cleanCardTitle("𝐁𝐨𝐥𝐝 𝐼𝑡𝑎𝑙𝑖𝑐 𝔅𝔩𝔞𝔠𝔨 𝔹𝕠𝕒𝕣𝕕 𝖲𝖺𝗇𝗌 𝙼𝚘𝚗𝚘 𝟏𝟐𝟑"), "Bold Italic Black Board Sans Mono");
+  assert.equal(cleanCardTitle("𝓕𝓪𝓬𝓮+𝓑𝓸𝓭𝔂+𝓔𝔂𝓮 衣装"), "Face+Body+Eye");
+  assert.equal(cleanCardTitle("ＶＲＣｈａｔ Ｆａｃｅ＋Ｂｏｄｙ"), "VRChat Face+Body");
+  assert.equal(cleanCardTitle("ℹ️Luna（Blue）™ ① Ⅰ 𝜶"), "Luna （Blue） Ⅰ");
 });
 
 test("CJK boundaries split without spaces, all three scripts and bare numbers drop", () => {

@@ -9,9 +9,16 @@ const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hang
 const letterOrNumber = /[\p{L}\p{N}]/u;
 const latin = /\p{Script=Latin}/u;
 const latinWord = /\p{Script=Latin}{2,}/u;
+const styledAlphanumeric = /[\u{1D400}-\u{1D7FF}\u2100-\u214F\uFF10-\uFF19\uFF21-\uFF3A\uFF41-\uFF5A]/u;
 
 export function tokenizeTitle(raw: string): TitleToken[] {
-  const chars = Array.from(raw);
+  const rawChars = Array.from(raw);
+  // Fold only single ASCII letters and digits. Keep punctuation and emoji intact.
+  const chars = rawChars.map((char, i) => {
+    if (!styledAlphanumeric.test(char) || (char === "\u2139" && rawChars[i + 1] === "\uFE0F")) return char;
+    const normalized = char.normalize("NFKC");
+    return /^[A-Za-z0-9]$/.test(normalized) ? normalized : char;
+  });
   const root: TitleToken[] = [];
   const stack: { open: string; parent: TitleToken[] }[] = [];
   let tokens = root;
@@ -34,13 +41,13 @@ export function tokenizeTitle(raw: string): TitleToken[] {
       continue;
     }
     // Never join two language runs through a hyphen or a promotion marker.
-    if (/[-'’.&%％]/.test(char)) {
+    if (/[-'’.&+＋%％]/.test(char)) {
       const left = chars[i - 1] ?? "", right = chars[i + 1] ?? "";
       const before = letterOrNumber.test(left) && !cjk.test(left);
       const after = letterOrNumber.test(right) && !cjk.test(right);
       if (/[%％]/.test(char) ? before || after : before && after) {
         if (word && isCjk) flush();
-        word += char;
+        word += char === "＋" ? "+" : char;
         isCjk = false;
         continue;
       }
