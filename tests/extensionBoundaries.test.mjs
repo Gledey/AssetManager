@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { posix } from "node:path";
 import ts from "typescript";
-import { buildPlan, modules, registrySource, resolveModules, styleSources } from "../scripts/modules.mjs";
+import { buildPlan, modules, registrySource, resolveModules, rustModules, styleSources } from "../scripts/modules.mjs";
 import { batchClues } from "../src/extensions/booth-picker/api.ts";
 import { assemble, cardTitle, suggestCategory, defineExtension, importMethods, matches, menuGroups, resolveDefaultMethod, routeDrop } from "../src/core/extension.ts";
 import { matchProducts } from "../src/extensions/booth-picker/worker.ts";
@@ -14,7 +14,7 @@ const read = path => readFileSync(new URL(path, sourceRoot), "utf8");
 
 test("every valid module closure registers only its own frontend and style entries", () => {
   const ids = Object.keys(modules);
-  assert.equal(2 ** ids.length, 512);
+  assert.equal(2 ** ids.length, 2048);
   for (let mask = 0; mask < 2 ** ids.length; mask++) {
     const selected = ids.filter((_, i) => mask & (1 << i));
     const input = selected.join(",");
@@ -24,7 +24,7 @@ test("every valid module closure registers only its own frontend and style entri
     }
     const enabled = resolveModules(input);
     const plan = buildPlan(input);
-    const rust = enabled.filter(id => !["auto-category", "title-cleaner"].includes(id));
+    const rust = rustModules(enabled);
     assert.deepEqual(plan.cargoFeatures, rust);
     assert.deepEqual(plan.cargoArgs, rust.length ? ["--no-default-features", "--features", rust.join(",")] : ["--no-default-features"]);
     const source = registrySource(enabled);
@@ -103,17 +103,18 @@ test("static imports follow the DAG and each command has a single API owner", ()
     visit(ast);
   }
   assert.deepEqual(coreImports, ["core/registry.ts"]);
-  assert.equal(owners.size, 40);
+  assert.equal(owners.size, 43);
+  for (const cmd of ["export_asset_archive", "reveal_exported_archive"]) assert.equal(owners.get(cmd), "archive-export");
   for (const cmd of ["export_batch_mapping", "import_batch_mapping"]) assert.equal(owners.get(cmd), "batch-import");
-  assert.equal([...owners.values()].filter(id => id === "core").length, 26);
-  for (const name of ["read_meta_info", "adopt_booth_group", "check_merge_conflicts", "merge_into_asset"]) {
+  assert.equal([...owners.values()].filter(id => id === "core").length, 27);
+  for (const name of ["read_script_file", "read_meta_info", "adopt_booth_group", "check_merge_conflicts", "merge_into_asset"]) {
     assert.equal(owners.get(name), "core");
     assert.ok(read("core/api.ts").includes('"' + name + '"'));
   }
   assert.doesNotMatch(read("extensions/booth-picker/BoothSuggestions.tsx"), /库中已有该商品|duplicate/);
   const handler = read("../src-tauri/src/main.rs").split("generate_handler![")[1].split("])")[0];
   const commands = [...handler.matchAll(/(?:#\[cfg\(feature = "([\w-]+)"\)\]\s*)?(?:extensions::\w+::)?(\w+)\s*(?:,|$)/g)];
-  assert.equal(commands.length, 40);
+  assert.equal(commands.length, 43);
   assert.deepEqual(new Map(commands.map(([, feature, name]) => [name, feature ?? "core"])), owners);
   assert.doesNotMatch(read("styles.css"), /\.batch-import|\.scan-depth/);
   assert.match(read("extensions/batch-import/batch.css"), /\.batch-import/);
@@ -249,13 +250,13 @@ test("worker lifetime ends on success, failure and cancellation", async t => {
   assert.equal(stopped, 3);
 });
 
-test("independent toolbar actions, dialogs and settings sort stably and filter by context", () => {
+test("independent toolbar actions, overlays, dialogs and settings sort stably and filter by context", () => {
   const make = (id, order) => {
     const slot = { id, order, when: ({ host }) => !host.busy, Component: () => null };
-    return defineExtension({ id, toolbarActions: [slot], modals: [slot], settingsSections: [slot] });
+    return defineExtension({ id, toolbarActions: [slot], overlays: [slot], modals: [slot], settingsSections: [slot] });
   };
   const registry = assemble([make("first"), make("early", 5), make("last", 100)]);
-  for (const slots of [registry.toolbarActions, registry.modals, registry.settingsSections]) {
+  for (const slots of [registry.toolbarActions, registry.overlays, registry.modals, registry.settingsSections]) {
     assert.deepEqual(slots.map(s => s.id), ["early", "first", "last"]);
     assert.equal(slots.filter(s => matches(s, { host: { busy: true } })).length, 0);
     assert.equal(slots.find(s => s.id === "last" && matches(s, { host: {} })).id, "last");

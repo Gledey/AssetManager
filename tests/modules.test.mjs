@@ -3,18 +3,22 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildPlan, modules, registrySource, resolveModules, rustModules, styleSources } from "../scripts/modules.mjs";
 
-test("full includes nine modules, lite includes manual batch import and web rules and core is empty", () => {
+test("full includes eleven modules, lite includes archive export, manual batch import and web extensions and core is empty", () => {
   const full = Object.keys(modules).sort();
-  assert.equal(full.length, 9);
+  assert.equal(full.length, 11);
   for (const preset of [undefined, "full", "extensions"]) {
     assert.deepEqual(resolveModules(preset), full);
   }
-  const lite = ["auto-category", "batch-import", "title-cleaner"];
+  const lite = ["archive-export", "auto-category", "batch-import", "bundled-font", "title-cleaner"];
   assert.deepEqual(buildPlan("lite"), {
-    enabled: lite, selection: lite.join(","), cargoFeatures: ["batch-import"],
-    cargoArgs: ["--no-default-features", "--features", "batch-import"],
+    enabled: lite, selection: lite.join(","), cargoFeatures: ["archive-export", "batch-import"],
+    cargoArgs: ["--no-default-features", "--features", "archive-export,batch-import"],
   });
-  for (const id of ["auto-category", "title-cleaner"]) {
+  assert.deepEqual(buildPlan("archive-export"), {
+    enabled: ["archive-export"], selection: "archive-export", cargoFeatures: ["archive-export"],
+    cargoArgs: ["--no-default-features", "--features", "archive-export"],
+  });
+  for (const id of ["auto-category", "bundled-font", "title-cleaner"]) {
     assert.deepEqual(resolveModules(id), [id]);
     assert.deepEqual(buildPlan(id).cargoFeatures, []);
     assert.equal(modules[id].rust, false);
@@ -27,8 +31,8 @@ test("full includes nine modules, lite includes manual batch import and web rule
 });
 
 test("standalone enables all local extensions and excludes both catalog services", () => {
-  const cargoFeatures = ["archive-clues", "batch-import", "booth-adopt", "booth-batch", "booth-picker"];
-  const enabled = [...cargoFeatures, "auto-category", "title-cleaner"].sort();
+  const cargoFeatures = ["archive-clues", "archive-export", "batch-import", "booth-adopt", "booth-batch", "booth-picker"];
+  const enabled = [...cargoFeatures, "auto-category", "bundled-font", "title-cleaner"].sort();
   const selection = enabled.join(",");
   assert.deepEqual(buildPlan("standalone"), {
     enabled, selection, cargoFeatures, cargoArgs: ["--no-default-features", "--features", cargoFeatures.join(",")],
@@ -99,7 +103,7 @@ test("Cargo feature declarations match the build manifest", () => {
   const features = Object.fromEntries([...section.matchAll(/^([\w-]+)\s*=\s*(\[.*\])/gm)]
     .map(([, id, list]) => [id, JSON.parse(list).filter(dep => !dep.startsWith("dep:")).sort()]));
   assert.deepEqual(features.default, ["extensions"]);
-  assert.equal(features.extensions.length, 7);
+  assert.equal(features.extensions.length, 8);
   assert.deepEqual(features.extensions, rustModules(resolveModules()));
   for (const [id, { requires }] of Object.entries(modules)) {
     if (modules[id].rust === false) assert.equal(features[id], undefined);

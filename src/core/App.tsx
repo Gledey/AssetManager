@@ -79,10 +79,26 @@ export default function App() {
   const [preferAlias, setPreferAlias] = useState(() => localStorage.getItem("preferAlias") !== "false");
   const [deleteSourceDefault, setDeleteSourceDefault] = useState(() => localStorage.getItem("deleteSourceDefault") === "true");
   const [notice, setNotice] = useState<{ message: string; title: string }>();
-  const [toast, setToast] = useState<{ message: string }>();
+  const toastElement = useRef<HTMLDivElement>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    duration: number;
+    action?: { label: string; onClick: () => void };
+  }>();
+  // Ordinary fixed elements sit behind native modal dialogs.
+  useLayoutEffect(() => {
+    const element = toastElement.current;
+    if (!element || !document.querySelector("dialog[open]") || !element.showPopover) return;
+    element.popover = "manual";
+    element.showPopover();
+    return () => {
+      if (element.matches(":popover-open")) element.hidePopover();
+      element.removeAttribute("popover");
+    };
+  }, [toast]);
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(undefined), 2000);
+    const timer = window.setTimeout(() => setToast(undefined), toast.duration);
     return () => window.clearTimeout(timer);
   }, [toast]);
   const [treeLines, setTreeLines] = useState(() => localStorage.getItem("treeLines") !== "false");
@@ -94,8 +110,8 @@ export default function App() {
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
-  const notify: CoreHost["notify"] = (message, { title, kind = "toast" } = {}) => {
-    if (kind === "toast") setToast({ message });
+  const notify: CoreHost["notify"] = (message, { title, kind = "toast", duration = 2000, action } = {}) => {
+    if (kind === "toast") setToast({ message, duration, action });
     else setNotice({ message, title: title ?? (kind === "error" ? "操作未完成" : "操作结果") });
   };
   const showError = (message: string) => notify(message, { kind: "error" });
@@ -318,7 +334,17 @@ export default function App() {
       </>}
     </div>
     {merge.dialog}
-    {toast && <div className="copy-toast" role="status">{toast.message}</div>}
+    {renderSlots(registry.overlays, { host })}
+    {toast && <div ref={toastElement} className={toast.action ? "copy-toast copy-toast-actionable" : "copy-toast"} role="status">
+      {toast.action ? <>
+        <span className="truncate" title={toast.message}>{toast.message}</span>
+        <button type="button" className="copy-toast-btn" onClick={() => {
+          const action = toast.action;
+          setToast(undefined);
+          action?.onClick();
+        }}>{toast.action.label}</button>
+      </> : toast.message}
+    </div>}
     {notice && <Modal title={notice.title} close={() => setNotice(undefined)}>
       <p className="break-all whitespace-pre-wrap max-h-64 overflow-auto">{notice.message}</p>
       <footer><button className="primary" onClick={() => setNotice(undefined)}>知道了</button></footer>

@@ -1368,3 +1368,112 @@ key = 42
         Ok(())
     }
 }
+
+#[test]
+fn export_marker_strips_created_at_losslessly_and_reimport_assigns_fresh_timestamp() -> Result<()> {
+    let tmp = TempDir::new()?;
+    let source = tmp.path().join("source");
+    fs::create_dir(&source)?;
+    let original = "\u{feff}# header comment\nname = \"Raincoat\" # keep inline\nurl = \"https://booth.pm/items/12345\"\nauthor = \"Maker\"\nversion = \"2.0\"\ncover = \"_cover.jpg\"\nis_adult = false\ncreated_at = \"2025-01-02T03:04:05.000+08:00\"\ntags = [\"VRChat\", \"Clothing\"]\nalias = \"雨衣\"\ndescription = \"用户简介\"\nschema_version = 1\n\n[[extra_urls]]\nlabel = \"文档\"\nurl = \"https://example.com/doc\"\n\n[custom]\nkeep = 7\n";
+    fs::write(source.join("_meta.toml"), original)?;
+    fs::write(source.join("_cover.jpg"), "cover-bytes")?;
+
+    let exported = metadata::export_marker(&source)?;
+    assert_eq!(fs::read(source.join("_meta.toml"))?, original.as_bytes());
+    let text = String::from_utf8(exported)?;
+    assert!(!text.contains("created_at"));
+    assert!(text.contains("# header comment"));
+    assert!(text.contains("# keep inline"));
+    assert!(text.contains("alias = \"雨衣\""));
+    assert!(text.contains("description = \"用户简介\""));
+    assert!(text.contains("[[extra_urls]]"));
+    assert!(text.contains("keep = 7"));
+
+    // Importing an unpacked exported folder back should inherit personal fields and create a new created_at.
+    let reimport = tmp.path().join("reimport");
+    fs::create_dir(&reimport)?;
+    fs::write(reimport.join("_meta.toml"), &text)?;
+    fs::write(reimport.join("_cover.jpg"), "cover-bytes")?;
+    let (base, imported) = metadata::read_direct_meta(&reimport).expect("exported meta readable");
+    assert_eq!(imported.created_at, "");
+    assert_eq!(imported.alias, "雨衣");
+    assert_eq!(imported.description, "用户简介");
+    assert!(imported.has_local_cover);
+
+    let dest = tmp.path().join("imported");
+    fs::create_dir(&dest)?;
+    fs::write(dest.join("_cover.jpg"), "cover-bytes")?;
+    metadata::write_with_base(
+        &dest,
+        &UpdateAssetInput {
+            name: Some("Raincoat".into()),
+            url: Some("https://booth.pm/items/12345".into()),
+            ..Default::default()
+        },
+        true,
+        Some(base),
+    )?;
+    let detail = metadata::read(&dest, "imported", true)?;
+    assert!(!detail.asset.created_at.is_empty());
+    assert_ne!(detail.asset.created_at, "2025-01-02T03:04:05.000+08:00");
+    assert_eq!(detail.asset.alias, "雨衣");
+    assert_eq!(detail.asset.description, "用户简介");
+    assert_eq!(detail.extra_urls.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn read_script_text_accepts_bounded_utf8_and_rejects_binary_links_or_oversized() -> Result<()> {
+    let tmp = TempDir::new()?;
+    let valid = tmp.path().join("rules.txt");
+    fs::write(&valid, "\u{feff}# comment\n* => Other\n")?;
+    assert_eq!(crate::read_script_text(&valid)?, "# comment\n* => Other\n");
+
+    let exact = tmp.path().join("exact.txt");
+    fs::write(&exact, vec![b'a'; 256 * 1024])?;
+    assert_eq!(crate::read_script_text(&exact)?.len(), 256 * 1024);
+
+    let too_big = tmp.path().join("big.txt");
+    fs::write(&too_big, vec![b'a'; 256 * 1024 + 1])?;
+    assert!(crate::read_script_text(&too_big)
+        .unwrap_err()
+        .to_string()
+        .contains("256 KB"));
+
+    let binary = tmp.path().join("bin.dat");
+    fs::write(&binary, b"abc\0def")?;
+    assert!(crate::read_script_text(&binary)
+        .unwrap_err()
+        .to_string()
+        .contains("二进制"));
+
+    let bad_utf8 = tmp.path().join("gbk.txt");
+    fs::write(&bad_utf8, [0xff, 0xfe, 0x61])?;
+    assert!(crate::read_script_text(&bad_utf8)
+        .unwrap_err()
+        .to_string()
+        .contains("UTF-8"));
+
+    assert!(crate::read_script_text(tmp.path()).is_err());
+    assert!(crate::read_script_text(std::path::Path::new("")).is_err());
+
+    let alias = tmp.path().join("alias.txt");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&valid, &alias)?;
+    #[cfg(windows)]
+    if let Err(e) = std::os::windows::fs::symlink_file(&valid, &alias) {
+        if e.raw_os_error() == Some(1314) {
+            assert!(std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .arg(&alias)
+                .arg(tmp.path())
+                .output()?
+                .status
+                .success());
+        } else {
+            return Err(e.into());
+        }
+    }
+    assert!(crate::read_script_text(&alias).is_err());
+    Ok(())
+}

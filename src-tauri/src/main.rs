@@ -157,6 +157,51 @@ fn open_url(url: String) -> Reply<()> {
     launch(&url).map_err(|e| e.to_string())
 }
 
+pub(crate) fn read_script_text(path: &std::path::Path) -> Result<String> {
+    use std::{fs::File, io::Read};
+
+    const LIMIT: u64 = 256 * 1024;
+    const TOO_BIG: &str = "文件过大，仅支持 256 KB 以内的文本文件";
+    ensure!(!path.as_os_str().is_empty(), "请选择脚本文本文件");
+    let info = path.symlink_metadata().context("无法检查脚本文件")?;
+    ensure!(info.is_file() && !index_store::link(&info), "请拖入普通文本文件");
+    ensure!(info.len() <= LIMIT, "{TOO_BIG}");
+    let mut bytes = Vec::new();
+    File::open(path)
+        .context("无法打开脚本文件")?
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .context("读取脚本文件失败")?;
+    ensure!(bytes.len() as u64 <= LIMIT, "{TOO_BIG}");
+    ensure!(!bytes.contains(&0), "不支持二进制文件，请拖入 UTF-8 文本文件");
+    let text = std::str::from_utf8(&bytes).context("文件编码不受支持，请使用 UTF-8 文本文件")?;
+    Ok(text.trim_start_matches('\u{feff}').to_owned())
+}
+
+// Only a native drop grants a short-lived, single-use read of that exact file.
+#[derive(Default)]
+struct ScriptDrop(Mutex<Option<(std::path::PathBuf, std::time::Instant)>>);
+
+impl ScriptDrop {
+    fn remember(&self, paths: &[std::path::PathBuf]) {
+        let mut last = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        *last = match paths {
+            [path] => Some((path.clone(), std::time::Instant::now())),
+            _ => None,
+        };
+    }
+}
+
+#[tauri::command(async)]
+fn read_script_file(state: tauri::State<'_, ScriptDrop>, path: String) -> Reply<String> {
+    let (file, when) = state.0.lock().map_err(|_| "拖放状态异常")?
+        .take().ok_or("请重新拖入脚本文件")?;
+    if file != std::path::Path::new(&path) || when.elapsed().as_secs() >= 30 {
+        return Err("请重新拖入脚本文件".into());
+    }
+    read_script_text(&file).map_err(|e| e.to_string())
+}
+
 #[tauri::command(async)]
 fn read_meta_info(paths: Vec<String>) -> Reply<Vec<Option<metadata::ImportedMeta>>> {
     Ok(paths.iter().map(|path| {
@@ -335,6 +380,17 @@ async fn merge_into_asset(
 fn main() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(ScriptDrop::default())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                window.state::<ScriptDrop>().remember(paths);
+            }
+        })
+        .on_webview_event(|webview, event| {
+            if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                webview.state::<ScriptDrop>().remember(paths);
+            }
+        })
         .manage(booth::Pending::default())
         .manage(Mutex::new(Store::resolve().expect("无法初始化数据目录")));
     extensions::configure(builder)
@@ -344,11 +400,16 @@ fn main() {
             check_merge_conflicts,
             merge_into_asset,
             read_meta_info,
+            read_script_file,
             detect_version,
             #[cfg(feature = "booth-picker")]
             extensions::booth_clues::booth_clues,
             #[cfg(feature = "booth-picker")]
             extensions::booth_clues::batch_clues,
+            #[cfg(feature = "archive-export")]
+            extensions::archive_export::export_asset_archive,
+            #[cfg(feature = "archive-export")]
+            extensions::archive_export::reveal_exported_archive,
             #[cfg(feature = "batch-import")]
             extensions::batch_mapping::export_batch_mapping,
             #[cfg(feature = "batch-import")]

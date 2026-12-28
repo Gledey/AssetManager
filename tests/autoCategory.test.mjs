@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_CATEGORY_SCRIPT, parseCategoryScript, resolveCategory } from "../src/extensions/auto-category/resolver.ts";
+import {
+  DEFAULT_CATEGORY_SCRIPT,
+  VRCHAT_DETAILED_CATEGORY_SCRIPT,
+  normalizeCategoryText,
+  parseCategoryScript,
+  resolveCategory,
+} from "../src/extensions/auto-category/resolver.ts";
+import { ruleStore } from "../src/extensions/rules.ts";
 import { store } from "../src/extensions/auto-category/store.ts";
 
 const item = { name: "Luna Hair", author: "Moon Shop", booth_category: "3D Clothing", item_id: "42",
@@ -71,4 +78,117 @@ test("independent category switch and saved rules survive a reload without mutat
   assert.equal(reloaded.get().enabled, false);
   assert.equal(resolveCategory(item, reloaded.get().rules), "My/Hair");
   assert.equal(data.get("cleanTitle"), "false");
+});
+
+test("VRChat detailed preset classifies all themes, respects priority, avoids false positives and falls back to default", () => {
+  const rules = parseCategoryScript(VRCHAT_DETAILED_CATEGORY_SCRIPT);
+  const pick = patch => resolveCategory({ ...item, ...patch }, rules);
+
+  // Nade (title or tag) and boundary protection against grenade/serenade.
+  assert.equal(pick({ booth_category: "3D Tools & Systems", name: "Head Pat System", tags: [] }), "Function/Nade");
+  assert.equal(pick({ booth_category: "3D Props", name: "Cute Pack", tags: ["頭撫で", "VRChat"] }), "Function/Nade");
+  assert.equal(pick({ booth_category: "3D Props", name: "Fragment Grenade & Serenade", tags: [] }), "3D Props");
+
+  // Non-Clothing R18 -> Function/JUST.
+  assert.equal(pick({ booth_category: "3D Tools & Systems", name: "Adult System", is_adult: true, tags: [] }), "Function/JUST");
+
+  // Texture/Makeup & Texture/Skin with NFKC halfwidth kana and boundary guard against Skinny.
+  assert.equal(pick({ booth_category: "3D Textures", name: "Cute ﾒｲｸ Set", tags: [] }), "Texture/Makeup");
+  assert.equal(pick({ booth_category: "3D Textures", name: "Pack", tags: ["Make-Up"] }), "Texture/Makeup");
+  assert.equal(pick({ booth_category: "3D Textures", name: "素肌 Texture", tags: [] }), "Texture/Skin");
+  assert.equal(pick({ booth_category: "3D Textures", name: "Skinny Jeans Pattern", tags: [] }), "Textures");
+
+  // Motion & Animation/FaceTracking (title or tag), boundary guard against left/soft.
+  assert.equal(pick({ booth_category: "3D Motion & Animation", name: "FaceTracking_2.0", tags: [] }), "Motion & Animation/FaceTracking");
+  assert.equal(pick({ booth_category: "3D Motion & Animation", name: "Shinano Addon", tags: ["VRCFT"] }), "Motion & Animation/FaceTracking");
+  assert.equal(pick({ booth_category: "3D Motion & Animation", name: "Soft Left Turn", tags: [] }), "Motion & Animation");
+
+  // Clothing/EvilFall outranks R18 and checks text (not author).
+  assert.equal(pick({ booth_category: "3D Clothing", name: "𝑬𝒗𝒊𝒍𝑭𝒂𝒍𝒍 Dress", is_adult: true, tags: [] }), "Clothing/EvilFall");
+  assert.equal(pick({ booth_category: "3D Clothing", name: "Night Dress", author: "EvilFall", is_adult: true, tags: [] }), "Clothing/Echi");
+  assert.equal(pick({ booth_category: "3D Clothing", name: "Lingerie", is_adult: true, tags: [] }), "Clothing/Echi");
+
+  // Clothing sub-themes & machina boundary guard.
+  assert.equal(pick({ booth_category: "3D Clothing", name: "ChinaDress 旗袍", tags: [] }), "Clothing/China");
+  assert.equal(pick({ booth_category: "3D Clothing", name: "Deus Ex Machina Coat", tags: [] }), "Clothing");
+  assert.equal(pick({ booth_category: "3D Clothing", name: "Ｃｙｂｅｒ テックウェア", tags: [] }), "Clothing/Cyber");
+  assert.equal(pick({ booth_category: "3D Clothing", name: "夏の競泳水着", tags: [] }), "Clothing/Swimsuit");
+  assert.equal(pick({ booth_category: "3D Clothing", name: "大正ロマン 浴衣", tags: [] }), "Clothing/Kimono");
+
+  // Fallback to default rules when no detailed rule matches.
+  assert.equal(pick({ booth_category: "3D Clothing", name: "Casual Hoodie", tags: [] }), "Clothing");
+  assert.equal(pick({ booth_category: "3D Environments / World", name: "Sky Island", tags: [] }), "Environments & World");
+  assert.equal(pick({ booth_category: "3D Models (Other)", name: "Misc", tags: [] }), "Other");
+});
+
+test("negation, text/all fields, keyword lists and normalization errors", () => {
+  assert.equal(normalizeCategoryText("ℹ️ Ｆａｃｅ　Ｔｒａｃｋｉｎｇ ﾒｲｸ"), "ℹ️ Face Tracking メイク");
+  const script = [
+    'all has ["foo, bar", special] && category != "3D Props" => Special',
+    'text !has [banned] && name !~ "skip" && tag !/blocked/i => Allowed',
+    "* => Fallback",
+  ].join("\n");
+  assert.equal(run(script, { author: "foo, bar studio", booth_category: "3D Clothing" }), "Special");
+  assert.equal(run(script, { author: "foo, bar studio", booth_category: "3D Props", name: "ok", tags: [] }), "Allowed");
+  assert.equal(run(script, { name: "Skip this", tags: [] }), "Fallback");
+  assert.equal(run(script, { name: "Normal", tags: ["Blocked"] }), "Fallback");
+  assert.equal(run(script, { name: "Banned item", tags: [] }), "Fallback");
+  for (const bad of ["text has [] => A", "text has [*] => A", "text has [a => A", "text has [a b] c => A", "text has a => A"]) {
+    assert.throws(() => parseCategoryScript(bad), /第 1 行/, bad);
+  }
+});
+
+test("ruleStore manages builtin and named custom presets, legacy scripts and safe rollback", t => {
+  const data = new Map();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: k => data.get(k) ?? null,
+    setItem: (k, v) => data.set(k, String(v)),
+    removeItem: k => data.delete(k),
+  } });
+  t.after(() => { delete globalThis.localStorage; });
+
+  const make = () => ruleStore("en", "sc", DEFAULT_CATEGORY_SCRIPT, parseCategoryScript, [
+    { id: "builtin:vrchat-detailed", name: "VRChat 细分分类", script: VRCHAT_DETAILED_CATEGORY_SCRIPT },
+  ]);
+  const s = make();
+  assert.equal(s.get().presets.length, 2);
+  assert.equal(s.get().activeId, "builtin:default");
+
+  // Selecting builtin preset persists active ID.
+  s.select("builtin:vrchat-detailed");
+  assert.equal(s.get().activeId, "builtin:vrchat-detailed");
+  assert.equal(s.get().script, VRCHAT_DETAILED_CATEGORY_SCRIPT);
+
+  // Builtin presets cannot be deleted or overwritten by name.
+  assert.throws(() => s.remove("builtin:default"), /内置/);
+  assert.throws(() => s.remove("builtin:vrchat-detailed"), /内置/);
+  assert.throws(() => s.saveAs("默认脚本", "* => X"), /重名/);
+  assert.throws(() => s.saveAs("   ", "* => X"), /1 至 40/);
+  assert.throws(() => s.saveAs("x".repeat(41), "* => X"), /1 至 40/);
+  assert.throws(() => s.saveAs("坏脚本", "bad rule"), /第 1 行/);
+
+  // Save as named custom preset, update in place, overwrite by same name, then delete -> fallback to default.
+  s.saveAs("我的分类", "* => Custom/One");
+  const customId = s.get().activeId;
+  assert.ok(customId.startsWith("custom:"));
+  assert.equal(s.get().presets.length, 3);
+  s.save("* => Custom/Two");
+  assert.equal(s.get().activeId, customId);
+  assert.equal(s.get().presets.find(p => p.id === customId).script, "* => Custom/Two");
+  s.saveAs("我的分类", "* => Custom/Three");
+  assert.equal(s.get().presets.length, 3);
+  assert.equal(s.get().script, "* => Custom/Three");
+  s.remove(customId);
+  assert.equal(s.get().presets.length, 2);
+  assert.equal(s.get().activeId, "builtin:default");
+  assert.equal(s.get().script, DEFAULT_CATEGORY_SCRIPT);
+
+  // Legacy unnamed script and corrupted presets JSON survive reload cleanly.
+  data.clear();
+  data.set("sc", "* => Legacy");
+  data.set("sc:presets", "{corrupt");
+  const legacy = make();
+  assert.equal(legacy.get().script, "* => Legacy");
+  assert.equal(legacy.get().activeId, "");
+  assert.equal(legacy.get().presets.length, 2);
 });

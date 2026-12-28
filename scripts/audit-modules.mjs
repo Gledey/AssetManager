@@ -25,6 +25,8 @@ for (const token of ["打开商品总目录", "product_roots", "suggested_catego
 }
 assert.equal(worker.length > 0, enabled("booth-picker"), "worker chunk");
 assert.equal(js.includes("boothWorker"), enabled("booth-picker"), "worker URL");
+assert.equal(files.some(name => name.endsWith(".woff2")), enabled("bundled-font"), "woff2 font chunks");
+assert.equal(css.includes("Noto Sans SC Variable"), enabled("bundled-font"), "Noto Sans SC Variable");
 assert.equal(css.includes(".batch-import"), enabled("batch-import"));
 assert.equal(css.includes(".scan-depth"), enabled("booth-batch"));
 if (!enabled("booth-batch")) {
@@ -33,6 +35,7 @@ if (!enabled("booth-batch")) {
   }
 }
 for (const [id, marker] of Object.entries({
+  "archive-export": "导出压缩包",
   "title-cleaner": "卡片标题净化", "auto-category": "自动分类识别",
   "booth-picker": "本地商品识别", "booth-batch": "批量识别商品",
   "booth-catalog": "BOOTH 商品数据库", "name-search": "联网补查商品名",
@@ -40,8 +43,9 @@ for (const [id, marker] of Object.entries({
   assert.equal(js.includes(marker), enabled(id), marker);
 }
 for (const [id, markers] of Object.entries({
+  "archive-export": ["正在导出 ", "打开导出目录", "archive-export:save", "archive-export-started"],
   "title-cleaner": ["默认标题净化脚本", "titleCleanerScript", "cleanTitle"],
-  "auto-category": ["默认自动分类脚本", "autoCategoryEnabled", "autoCategoryScript"],
+  "auto-category": ["默认自动分类脚本", "VRChat 细分分类", "autoCategoryEnabled", "autoCategoryScript"],
   "booth-adopt": ["批量任务中心", "暂停并保存进度", "重新识别旧版下载库"],
   "batch-import": ["导出映射表 (.toml)", "导入映射表 (.toml)", "batch-import:modal", "确认移动纳管", "未纳管文件与文件夹"],
   "booth-batch": ["选中高置信项（跳过库内已有）", "松开以批量识别商品", "预览文件夹拆分与识别", "正在检查文件夹结构"],
@@ -56,9 +60,9 @@ if (!enabled("booth-catalog")) {
 }
 const handlers = readFileSync("src-tauri/src/main.rs", "utf8").split("generate_handler![")[1].split("])")[0];
 const commands = [...handlers.matchAll(/(?:#\[cfg\(feature = "([\w-]+)"\)\]\s*)?(?:extensions::\w+::)?(\w+)\s*(?:,|$)/g)];
-assert.equal(commands.length, 40);
-assert.equal(commands.filter(([, feature]) => !feature).length, 26);
-for (const command of ["read_meta_info", "adopt_booth_group", "check_merge_conflicts", "merge_into_asset"]) {
+assert.equal(commands.length, 43);
+assert.equal(commands.filter(([, feature]) => !feature).length, 27);
+for (const command of ["read_script_file", "read_meta_info", "adopt_booth_group", "check_merge_conflicts", "merge_into_asset"]) {
   assert.ok(commands.some(([, feature, name]) => !feature && name === command));
 }
 for (const marker of ["合并到已有资源", "确认合并", "全部跳过"]) assert.ok(js.includes(marker), marker);

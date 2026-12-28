@@ -392,6 +392,16 @@
     padding: 8px 16px; border-radius: 9px; color: var(--ink); background: var(--popover);
     box-shadow: var(--popover-shadow); border: 1px solid var(--popover-border); font-size: 13px; pointer-events: none;
   }
+  .copy-toast[popover] { top: auto; right: auto; margin: 0; max-width: calc(100vw - 3rem); overflow-wrap: anywhere }
+  .copy-toast-actionable {
+    pointer-events: auto; display: flex; align-items: center; gap: 12px;
+    width: max-content; max-width: min(560px, calc(100vw - 3rem));
+  }
+  .copy-toast-btn {
+    flex-shrink: 0; padding: 4px 8px; border-radius: 6px;
+    color: var(--green); font-size: 12px; font-weight: 600;
+  }
+  .copy-toast-btn:hover { background: var(--hover) }
   .reading h2 { font-size: 19px; line-height: 1.4 }
   .reading .tag { font-size: 12px; padding: 2px 7px }
   .category-path { overflow-wrap: anywhere; font-size: 13px; color: var(--secondary) }

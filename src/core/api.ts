@@ -94,6 +94,7 @@ export interface BoothPreview {
 }
 
 export const api = {
+  readScriptFile: (path: string) => invoke<string>("read_script_file", { path }),
   metaInfo: (paths: string[]) => invoke<(ImportedMeta | null)[]>("read_meta_info", { paths }),
   version: (sources: string[], existing?: string) => invoke<string>("detect_version", { sources, existing }),
   preview: (url: string, fresh = false) => invoke<BoothPreview>("fetch_booth_preview", { url, fresh }),

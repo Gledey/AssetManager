@@ -2,9 +2,11 @@
 export const modules = {
   "title-cleaner": { requires: [], entry: true, rust: false },
   "auto-category": { requires: [], entry: true, rust: false },
+  "bundled-font": { requires: [], entry: true, rust: false },
   "booth-catalog": { requires: [], entry: true, service: "catalogService" },
   "booth-picker":  { requires: [], entry: true },
   "archive-clues": { requires: ["booth-picker"] },
+  "archive-export": { requires: [], entry: true },
   "batch-import":  { requires: [], entry: true },
   "booth-batch":   { requires: ["batch-import", "booth-picker"], entry: true, service: "batchMatcher" },
   "booth-adopt":   { requires: ["batch-import", "booth-picker"], entry: true, service: "adoptMatcher" },
@@ -13,8 +15,8 @@ export const modules = {
 
 const presets = {
   core: [],
-  lite: ["auto-category", "batch-import", "title-cleaner"],
-  standalone: ["archive-clues", "auto-category", "batch-import", "booth-adopt", "booth-batch", "booth-picker", "title-cleaner"],
+  lite: ["archive-export", "auto-category", "batch-import", "bundled-font", "title-cleaner"],
+  standalone: ["archive-clues", "archive-export", "auto-category", "batch-import", "booth-adopt", "booth-batch", "booth-picker", "bundled-font", "title-cleaner"],
   full: Object.keys(modules),
 };
 

@@ -60,11 +60,18 @@
     color: var(--secondary); font-size: 13px;
   }
   .rule-editor > h4 { color: var(--ink); font-size: inherit; font-weight: 600 }
+  .rule-presets { display: flex; align-items: center; gap: 6px }
+  .rule-presets select { flex: 1; min-width: 0 }
+  .rule-presets .icon { flex-shrink: 0 }
+  .rule-presets .icon:hover { color: var(--danger) }
   .rule-script {
     font: 12px/1.65 Consolas, "Cascadia Mono", monospace;
     white-space: pre; tab-size: 2; min-height: 100px;
   }
   .rule-script[aria-invalid=true] { border-color: var(--danger) }
+  .rule-script[data-drop-active="true"] {
+    border: 1px dashed var(--green); outline: 2px solid var(--focus); background: var(--tint);
+  }
   .rule-preview { display: grid; gap: 7px; grid-template-columns: minmax(0, 1fr) }
   .rule-preview output { display: block; color: var(--ink); font-weight: 550; overflow-wrap: anywhere }
   .rule-preview + .action-bar { margin-top: 3px }

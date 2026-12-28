@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, CircleAlert, Inbox, Info, X } from "lucide-react";
 import "./primitives.css";
 
@@ -132,44 +132,172 @@ export function StatusBanner({ children, error = false }: Content & { error?: bo
   </div>;
 }
 
-export function RuleScriptEditor<T>({ label, value, defaults, parse, save, help, preview }: {
+async function browserScript(file: File) {
+  const limit = 256 * 1024;
+  const tooBig = "文件过大，仅支持 256 KB 以内的文本文件";
+  if (file.size > limit) throw Error(tooBig);
+  const bytes = new Uint8Array(await file.slice(0, limit + 1).arrayBuffer());
+  if (bytes.length > limit) throw Error(tooBig);
+  if (bytes.includes(0)) throw Error("不支持二进制文件，请拖入 UTF-8 文本文件");
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+  catch { throw Error("文件编码不受支持，请使用 UTF-8 文本文件"); }
+}
+
+function message(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function RuleScriptEditor<T>({ label, value, defaults, parse, save, help, preview,
+  presets, activeId, select, saveAs, remove, readFile, notify }: {
   label: string;
   value: string;
   defaults: string;
   parse: (script: string) => T;
   save: (script: string) => void;
+  presets: readonly { id: string; name: string; script: string; builtin: boolean }[];
+  activeId: string;
+  select: (id: string) => void;
+  saveAs: (name: string, script: string) => void;
+  remove: (id: string) => void;
+  readFile: (path: string) => Promise<string>;
+  notify: (text: string, options: { kind: "toast"; duration: number }) => void;
   help: ReactNode;
   preview: (rules: T) => ReactNode;
 }) {
   const [draft, setDraft] = useState(value);
   const [failure, setFailure] = useState("");
+  const [modal, setModal] = useState<"name" | "delete">();
+  const [name, setName] = useState("");
+  const [modalError, setModalError] = useState("");
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const revision = useRef(0);
+  const active = presets.find(p => p.id === activeId);
   const dirty = draft !== value;
   let result: ReactNode;
   let error = "";
   try { result = preview(parse(draft)); }
-  catch (e) { error = e instanceof Error ? e.message : String(e); }
+  catch (e) { error = message(e); }
 
   function change(text: string) {
+    revision.current++;
     setDraft(text);
     setFailure("");
   }
   function apply() {
-    try { save(draft); setFailure(""); }
-    catch (e) { setFailure("保存失败，原规则仍生效。" + String(e)); }
+    try { save(draft); change(draft); }
+    catch (e) { setFailure("保存失败，原规则仍生效。" + message(e)); }
   }
+  function choose(id: string) {
+    const next = presets.find(p => p.id === id);
+    if (!next) return;
+    try { select(id); change(next.script); }
+    catch (e) { setFailure(message(e)); }
+  }
+  function openDialog(kind: "name" | "delete") {
+    revision.current++;
+    setModalError("");
+    setName(active && !active.builtin ? active.name : "");
+    setModal(kind);
+  }
+  const close = () => setModal(undefined);
+  async function load(count: number, read: () => Promise<string>) {
+    const ticket = ++revision.current;
+    const toast = (text: string) => notify(text, { kind: "toast", duration: 3500 });
+    if (count !== 1) return toast("一次只能拖入一个脚本文本文件");
+    try {
+      const text = await read();
+      if (ticket !== revision.current) return;
+      change(text);
+      toast("已载入脚本文件");
+    } catch (e) {
+      if (ticket === revision.current) toast(message(e));
+    }
+  }
+  const desktopDrop = useEffectEvent((event: Event) => {
+    const { paths } = (event as CustomEvent<{ paths: string[] }>).detail;
+    void load(paths.length, () => readFile(paths[0]));
+  });
+  useEffect(() => {
+    const element = editor.current!;
+    element.addEventListener("assetmanager:script-drop", desktopDrop);
+    return () => {
+      revision.current++;
+      element.removeEventListener("assetmanager:script-drop", desktopDrop);
+    };
+  }, []);
+
   return <section className="rule-editor">
     <h4>{label}</h4>
     <p>{help}</p>
-    <textarea className="rule-script" aria-label={label} aria-invalid={!!error}
-      value={draft} spellCheck={false} wrap="off" rows={8} onChange={e => change(e.target.value)} />
+    <div className="rule-presets">
+      <select aria-label="选择脚本" value={activeId} onChange={e => choose(e.target.value)}>
+        {!activeId && <option value="" disabled>未命名脚本（当前生效）</option>}
+        {presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select>
+      {active && !active.builtin && <button type="button" className="icon" title="删除脚本"
+        aria-label="删除脚本" onClick={() => openDialog("delete")}><X /></button>}
+    </div>
+    <textarea ref={editor} data-script-drop="true" className="rule-script" aria-label={label} aria-invalid={!!error}
+      value={draft} spellCheck={false} wrap="off" rows={8} onChange={e => change(e.target.value)}
+      onDragOver={e => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        e.currentTarget.dataset.dropActive = "true";
+      }}
+      onDragLeave={e => { delete e.currentTarget.dataset.dropActive; }}
+      onDrop={e => {
+        delete e.currentTarget.dataset.dropActive;
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const files = e.dataTransfer.files;
+        const file = files[0];
+        const directory = e.dataTransfer.items[0]?.webkitGetAsEntry?.()?.isDirectory;
+        void load(files.length, async () => {
+          if (directory) throw Error("请拖入普通文本文件");
+          return browserScript(file);
+        });
+      }} />
+    <p>可拖入一个 UTF-8 文本文件（最大 256 KB）替换草稿。应用或命名保存后生效。</p>
     {error ? <StatusBanner error>{error}。原规则仍生效。</StatusBanner> : result}
     {failure && <StatusBanner error>{failure}</StatusBanner>}
     <ActionBar>
       <button type="button" className="outline-btn" disabled={draft === defaults}
         title="将默认脚本载入编辑区，点击应用后保存" onClick={() => change(defaults)}>恢复默认</button>
       <span className="ml-auto" role="status">{error ? "请修正规则" : dirty ? "校验通过 · 待应用" : "已保存"}</span>
+      <button type="button" className="outline-btn" disabled={!!error} onClick={() => openDialog("name")}>命名并保存</button>
       <button type="button" className="primary" disabled={!dirty || !!error} onClick={apply}>应用</button>
     </ActionBar>
+    {modal === "name" && <Modal title="命名并保存脚本" close={close}>
+      <form onSubmit={e => {
+        e.preventDefault();
+        try { saveAs(name, draft); change(draft); close(); }
+        catch (e) { setModalError(message(e)); }
+      }}>
+        <label className="field">脚本名称
+          <input autoFocus placeholder="请输入名称（1 至 40 个字符）" value={name}
+            onChange={e => { setName(e.target.value); setModalError(""); }} />
+        </label>
+        {presets.some(p => !p.builtin && p.name === name.trim()) &&
+          <p className="mt-2">保存将覆盖同名自定义脚本。</p>}
+        {modalError && <StatusBanner error>{modalError}</StatusBanner>}
+        <footer>
+          <button type="button" className="outline-btn" onClick={close}>取消</button>
+          <button type="submit" className="primary">保存</button>
+        </footer>
+      </form>
+    </Modal>}
+    {modal === "delete" && active && !active.builtin && <Modal title="删除脚本" close={close}>
+      <p className="break-all">确定删除「{active.name}」并切换到默认脚本？</p>
+      {modalError && <StatusBanner error>{modalError}</StatusBanner>}
+      <footer>
+        <button type="button" className="outline-btn" onClick={close}>取消</button>
+        <button type="button" className="destructive" onClick={() => {
+          try { remove(active.id); change(defaults); close(); }
+          catch (e) { setModalError(message(e)); }
+        }}>确认删除</button>
+      </footer>
+    </Modal>}
   </section>;
 }
 

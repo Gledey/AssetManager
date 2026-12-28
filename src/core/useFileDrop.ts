@@ -15,6 +15,13 @@ export function mergeSources(current: string[], incoming: string[]) {
   return unique.size === current.length ? current : [...unique.values()];
 }
 
+function scriptTarget({ x, y }: { x: number; y: number }) {
+  const scale = window.devicePixelRatio || 1;
+  const hit = (left: number, top: number) => document.elementsFromPoint(left, top)
+    .find(element => element.matches("[data-script-drop]"));
+  return hit(x / scale, y / scale) ?? (scale !== 1 ? hit(x, y) : undefined);
+}
+
 type Destination = "main" | "create" | null;
 
 export function useFileDrop(host: CoreHost, destination: Destination, locked: () => boolean, append: (paths: string[]) => void) {
@@ -23,6 +30,18 @@ export function useFileDrop(host: CoreHost, destination: Destination, locked: ()
 
   // Listen once per WebView. The event callback always sees the current popup and busy state.
   const handle = useEffectEvent((event: DragDropEvent) => {
+    const target = event.type !== "leave" && !locked() && !host.busy && scriptTarget(event.position);
+    const previous = document.querySelector("[data-script-drop][data-drop-active]");
+    if (previous && (previous !== target || event.type === "drop")) previous.removeAttribute("data-drop-active");
+    if (target) {
+      setHover(null);
+      if (event.type === "drop") {
+        target.dispatchEvent(new CustomEvent("assetmanager:script-drop", { detail: { paths: event.paths } }));
+      } else {
+        target.setAttribute("data-drop-active", "true");
+      }
+      return;
+    }
     if (event.type === "leave" || !destination || locked() ||
         (destination === "main" && document.querySelector("dialog[open], [data-asset-editor], .tree-rename, .tree-menu")) ||
         (destination === "create" && !document.querySelector("dialog[open] [data-source-form]:enabled"))) {
