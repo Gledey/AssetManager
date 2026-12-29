@@ -132,3 +132,10 @@ export async function updateCatalog(source: string, previous: Catalog, request =
   report?.(stats);
   return Object.fromEntries(layers.map(({hash})=>[hash,next[hash]]));
 }
+
+type IndexSnapshot = {source:string; parts:Record<string,unknown>};
+export function catalogDiffers(before:IndexSnapshot, after:IndexSnapshot) {
+  const keys=Object.keys(before.parts);
+  return before.source!==after.source || keys.length!==Object.keys(after.parts).length ||
+    keys.some(hash=>!Object.hasOwn(after.parts,hash));
+}

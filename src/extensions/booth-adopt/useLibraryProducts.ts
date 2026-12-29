@@ -9,6 +9,25 @@ import { useBoothAlias } from "../booth-picker/useBoothAlias";
 import type { Candidate, Clues } from "../booth-picker/boothMatch";
 import { libraryPlan } from "./libraryPlan";
 
+export async function libraryClues(scan: Scan, signal: AbortSignal) {
+  const dirs = scan.untracked_dirs;
+  const detected: string[] = [];
+  const groups: Clues[] = dirs.map(d => ({
+    ids: [], names: [d.rel_path.split("/").at(-1)!], folder_id: d.folder_id || undefined
+  }));
+  for (let i = 0; i < dirs.length; i += 128) {
+    const paths = dirs.slice(i, i + 128).map(d => d.rel_path);
+    const info = await batchClues(paths, signal, scan.library_root);
+    info.forEach(([clues, version], j) => {
+      const entry = dirs[i + j];
+      detected.push(version);
+      groups[i + j] = { ...clues, primary: entry.rel_path.split("/").at(-1),
+        folder_id: entry.folder_id || clues.folder_id };
+    });
+  }
+  return {groups,detected};
+}
+
 export function useLibraryProducts(scan: Scan) {
   const { learned } = useBoothAlias(scan.library_root, "");
   const [matches, setMatches] = useState<Candidate[][]>();
@@ -27,22 +46,8 @@ export function useLibraryProducts(scan: Scan) {
     async function preview() {
       const saved = await catalog?.loadCatalog().catch(() => null);
       if (!current) return;
-      const detected: string[] = [];
       const products = mergeProducts(scan.assets, saved ? Object.values(saved.parts).flat() : []);
-      const groups: Clues[] = dirs.map(d => ({
-        ids: [], names: [d.rel_path.split("/").at(-1)!], folder_id: d.folder_id || undefined
-      }));
-      for (let i = 0; current && i < dirs.length; i += 128) {
-        const paths = dirs.slice(i, i + 128).map(d => d.rel_path);
-        const info = await batchClues(paths, controller.signal, scan.library_root);
-        if (!current) return;
-        info.forEach(([clues, version], j) => {
-          const entry = dirs[i + j];
-          detected.push(version);
-          groups[i + j] = { ...clues, primary: entry.rel_path.split("/").at(-1),
-            folder_id: entry.folder_id || clues.folder_id };
-        });
-      }
+      const {groups,detected}=await libraryClues(scan,controller.signal);
       if (!current) return;
       setVersions(detected);
       evidence.current=new Map(dirs.map((dir,i)=>[dir.rel_path,groups[i]]));
