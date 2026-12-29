@@ -7,7 +7,6 @@ import { Cover, FieldInputs } from "./shared";
 
 import { useCoreHost } from "./host";
 import { registry, renderSlots } from "./registry";
-import { openAssetItem } from "./extension";
 import { itemId } from "./itemId";
 
 interface Props {
@@ -110,7 +109,7 @@ function ReadInfo({ asset, run, edit }: Props & { edit: () => void }) {
     <section className="part">
       <h3>本体内容 · {asset.items.length}</h3>
       {asset.items.map(item => <button key={item.name} title={"双击打开 " + item.name} className="item"
-        onDoubleClick={() => run(() => openAssetItem(registry.itemOpened,{host,asset},item.rel_path))}>
+        onDoubleClick={() => run(() => host.openItem(asset,item.rel_path))}>
         <ItemIcon {...item} /><span className="truncate">{item.name}</span>
       </button>)}
       <button className="outline-btn w-full mt-3" title={rel} onClick={() => run(() => api.explore(rel))}><FolderOpen />在资源管理器中打开</button>

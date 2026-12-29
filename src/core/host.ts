@@ -33,6 +33,7 @@ export type CoreHost = Readonly<typeof files & {
   resolveMergeConflicts: ResolveConflicts;
   suggestCategory: (preview: BoothPreview) => string | undefined;
   selectCategory: (path: string) => void;
+  openItem: (asset: Detail, path: string) => Promise<void>;
   selectAsset: (relPath: string) => void;
   openModal: (id: string, payload?: unknown) => void;
   closeModal: () => void;

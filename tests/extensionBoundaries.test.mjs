@@ -84,6 +84,8 @@ test("static imports follow the DAG and each command has a single API owner", ()
         const specifier = node.moduleSpecifier.text;
         if (specifier.startsWith(".")) {
           const target = posix.join(posix.dirname(path), specifier);
+          // The registry loads extensions. A reverse edge can break secondary entry points.
+          if (owner !== "core") assert.doesNotMatch(target, /^core\/registry(?:\.ts)?$/, path);
           if (isolated) assert.ok(!target.startsWith("extensions/"), path + " -> " + target);
           if (target.startsWith("extensions/") && !["extensions/product", "extensions/rules.ts"].includes(target)) {
             const id = target.split("/")[1];

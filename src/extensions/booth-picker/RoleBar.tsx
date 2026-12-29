@@ -1,7 +1,5 @@
 import { useEffect, useReducer } from "react";
 import { FileSearch, Star, X } from "lucide-react";
-import { openAssetItem } from "../../core/extension";
-import { registry } from "../../core/registry";
 import type { BadgeProps, DetailProps, HostProps } from "../../core/extension";
 import { inspectAssetFiles } from "./api";
 import { avatarIndex, subscribe, type Filter } from "./avatarIndex";
@@ -134,7 +132,7 @@ export function FilePanel({host,asset}:DetailProps) {
           const evidence=role && file.evidence.get(role);
           return <button key={file.path} className="fit-file" disabled={!item}
             title={item ? "双击打开 "+item.name : file.path}
-            onDoubleClick={()=>item && host.run(()=>openAssetItem(registry.itemOpened,{host,asset},item.rel_path))}>
+            onDoubleClick={()=>item && host.run(()=>host.openItem(asset,item.rel_path))}>
             <span>{file.path}</span>
             {file.version && <small>版本 {file.version}</small>}
             {evidence && evidence!==file.path && <small>包内 · {evidence}</small>}
