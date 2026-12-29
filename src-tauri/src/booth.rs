@@ -17,32 +17,7 @@ use std::{
 use tempfile::NamedTempFile;
 use url::Url;
 
-pub fn item_id(input: &str) -> Result<String> {
-    let invalid = "请输入有效的 Booth 商品链接，例如 https://booth.pm/zh-cn/items/<商品ID>";
-    let url = Url::parse(input.trim()).context(invalid)?;
-    let host = url.host_str().context(invalid)?;
-    ensure!(
-        matches!(url.scheme(), "https" | "http")
-            && (host == "booth.pm" || host.ends_with(".booth.pm")),
-        invalid
-    );
-    let parts: Vec<_> = url.path().trim_matches('/').split('/').collect();
-    let id = match parts.as_slice() {
-        ["items", id] => *id,
-        [locale, "items", id]
-            if !locale.is_empty()
-                && locale.chars().all(|c| c.is_ascii_alphabetic() || c == '-') =>
-        {
-            *id
-        }
-        _ => bail!(invalid),
-    };
-    ensure!(
-        !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()),
-        invalid
-    );
-    Ok(id.into())
-}
+pub use crate::asset_format::item_id;
 
 #[derive(Deserialize)]
 pub struct Import {
