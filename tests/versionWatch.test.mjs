@@ -24,3 +24,38 @@ test("local evidence uses files as well as metadata and preserves divergent vari
  assert.equal(localVersions([detail("","Dress_2026-05-01","VRChat SDK v3.7","VRCFury_v1.2")]).value,"");
  assert.equal(localVersions([detail("1.2.0","Dress_v1.2.zip")]).conflict,false);
 });
+
+import { assess, releaseNotes } from "../src/extensions/booth-picker/versions.ts";
+const page=(body,title="Dress",heading="更新履歴")=>({title,sections:[{heading,body}]});
+const check=(body,version="1.0")=>assess(localVersions([detail(version,"Dress_v"+version+".zip")]),releaseNotes(page(body)));
+test("log ordering and release notes ignore dates, technical constraints and version minimums",()=>{
+ const r=check("2024.12.03 v1.10 公開\n2024/1/1 v1.0\nUnity 2022.3.22\nlilToon v2.5.0\nRequires version 7.1\nVer3.0以上\n2025.02.17");
+ assert.equal(r.status,"new");assert.equal(r.latest.version,"1.10");
+ assert.equal(check("2025.2.17 更新\n1.2 MB\nVRChat SDK v3.6").status,"unknown");
+ assert.equal(check("2026/7/2 v1.0").status,"current");
+ assert.equal(check("V1.1 β版予定").status,"unknown");
+});
+test("variant, prerelease, missing local version and disagreement never produce a definitive reminder",()=>{
+ assert.equal(check("2026/1/10 [Maya Ver.1.3] ウェイト修正").status,"possible");
+ assert.equal(check("v2.0-beta2").status,"possible");
+ assert.equal(check("v1.2","").status,"unknown");
+ const conflict=localVersions([detail("1.0","Dress_v1.2.zip")]);
+ assert.equal(assess(conflict,releaseNotes(page("v1.5"))).status,"possible");
+ assert.equal(assess(conflict,releaseNotes(page("v1.2"))).status,"current");
+});
+test("title and inline changelog work without trusting normal description text",()=>{
+ const local=localVersions([detail("1.0","Dress_v1.0.zip")]);
+ assert.equal(assess(local,releaseNotes(page("","Dress Ver. 1.2",""))).status,"new");
+ assert.equal(assess(local,releaseNotes(page("Use v4.0 shader\n更新履歴\n2025年2月3日 Ver. 1.3 修正","Dress",""))).latest.version,"1.3");
+ assert.equal(assess(local,releaseNotes(page("Maya Ver2.0 compatible","Dress",""))).status,"unknown");
+});
+test("alternate separators, release variants, duplicate metadata and irregular dates are conservative",()=>{
+ assert.equal(localVersions([detail("1","DynamicGesture_v1_2_3.zip")]).value,"1.2.3");
+ assert.equal(localVersions([detail("","Jacket2_V1.00.zip")]).value,"1.00");
+ assert.equal(check("Mayo 1.1.0 (2026,07.20)","1.1.0").status,"current");
+ assert.equal(check("- Release v1.01 (Selestia)").status,"possible");
+ assert.equal(check("2025/5/12 v1.01 - プラムちゃん用を修正").status,"possible");
+ assert.equal(check("2025/5/12 v1.01 - プラムちゃん用を修正\n2025/5/15 v1.03").status,"new");
+ const twice=localVersions([detail("1.0"),detail("1.0")]);
+ assert.equal(assess(twice,releaseNotes(page("v2.0"))).status,"possible");
+});

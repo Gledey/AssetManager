@@ -62,6 +62,7 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "dom_query",
  "dunce",
  "flate2",
  "open",

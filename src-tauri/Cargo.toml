@@ -7,7 +7,7 @@ edition = "2021"
 default = ["extensions"]
 extensions = ["batch-import", "booth-catalog", "booth-picker", "archive-clues", "archive-export", "booth-batch", "booth-adopt", "name-search"]
 booth-catalog = ["dep:windows-sys", "dep:flate2", "dep:sha2"]
-booth-picker = []
+booth-picker = ["dep:dom_query"]
 archive-clues = ["booth-picker", "dep:flate2"]
 archive-export = ["dep:zip"]
 batch-import = []
@@ -28,6 +28,7 @@ zip = { version = "2", default-features = false, features = ["deflate"], optiona
 sha2 = { version = "0.11", optional = true }
 toml_edit = "0.23"
 chrono = "0.4"
+dom_query = { version = "0.30.1", default-features = false, optional = true }
 rayon = "1"
 trash = "5"
 open = "5"
