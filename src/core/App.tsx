@@ -1,6 +1,6 @@
 import { useMergeConflicts } from "./MergeConflictModal";
 import { registry, renderSlots } from "./registry";
-import { matches, suggestCategory, type Effect } from "./extension";
+import { matches, openAssetItem, suggestCategory, type Effect } from "./extension";
 import { CoreHostProvider, files, useCoreHost, type CoreHost, type CreateOptions } from "./host";
 import { UntrackedDrawer } from "./UntrackedDrawer";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -160,10 +160,11 @@ export default function App() {
   const merge = useMergeConflicts();
   const paths = scan ? categories(scan.tree) : [];
   const host: CoreHost = {
-    ...files, scan, root: scan?.library_root ?? "", activeCategory: path, selectedAsset: detail,
+    ...files, scan, root: scan?.library_root ?? "", activeCategory: path, adult, selectedAsset: detail,
     busy, revision, deleteSourceDefault, run, refresh, notify,
     resolveMergeConflicts: merge.resolveMergeConflicts,
     suggestCategory: preview => suggestCategory(registry.categoryResolvers, host, { ...preview, paths }),
+    openItem: (asset,path) => openAssetItem(registry.itemOpened,{host,asset},path),
     selectCategory: select,
     selectAsset: rel => run(async () => setDetail(await api.detail(rel))),
     openModal(id, payload) {

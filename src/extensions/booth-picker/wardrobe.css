@@ -1,0 +1,21 @@
+.ward-bar { margin: 0 24px 10px; font-size: 13px }
+.ward-bar select { width: auto; max-width: min(100%, 240px); height: 32px; padding-block: 4px }
+.ward-details { padding: 0 0 12px; font-size: 13px }
+.ward-details button[aria-pressed=true], .ward-heart { color: var(--green) }
+.ward-bar small, .ward-details small { display:block; margin-top: 5px; overflow-wrap: anywhere }
+.ward-bar > small { max-height: 48px; overflow: auto; white-space: pre-wrap }
+.ward-heart, .ward-part { position:absolute; left:8px; background:var(--surface); border-radius:6px; box-shadow:0 1px 4px #0002 }
+.ward-heart { top:8px; padding:5px }
+.ward-part { top:38px; padding:3px 7px; font-size:11px }
+.cards article:is(:hover,:has(:focus-visible)) .ward-heart { display:none }
+.ward-form { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; font-size:13px }
+.ward-form textarea { min-height:68px }
+.ward-pair { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(172px,100%),1fr)); gap:10px }
+.ward-row { display:flex; align-items:center; gap:10px; padding-block:10px; border-bottom:1px solid var(--line); font-size:13px }
+.ward-row > :first-child { flex:1; min-width:0; overflow-wrap:anywhere }
+.ward-row label { display:flex; align-items:center; gap:10px; cursor:pointer }
+.ward-row select { max-width:42%; width:auto }
+.ward-preview { display:block; max-width:100%; max-height:55vh; object-fit:contain; margin:auto }
+.ward-results { max-height:160px; overflow:auto; border:1px solid var(--line); padding:6px; border-radius:8px }
+.ward-results button { display:block; width:100%; text-align:left; padding:6px; overflow-wrap:anywhere }
+.ward-results button:hover { background:var(--hover) }

@@ -109,6 +109,13 @@ export function cardTitle(slots: CardTitleTransform[], host: CoreHost, asset: As
 }
 
 export type BadgeProps = HostProps & { asset: Asset };
+type OpenListener = Slot<BadgeProps> & { record:(ctx:BadgeProps)=>void };
+
+export async function openAssetItem(listeners:OpenListener[],ctx:BadgeProps,path:string) {
+  await ctx.host.api.open(path);
+  for(const listener of listeners) if(matches(listener,ctx)) listener.record(ctx);
+}
+
 export interface ExtensionDefinition {
   id: string;
   effects?: Effect[];
@@ -119,7 +126,8 @@ export interface ExtensionDefinition {
   assetContextMenu?: MenuItem<AssetMenu>[];
   categoryContextMenu?: MenuItem<CategoryMenu>[];
   gridActions?: View<GridProps>[];
-  detailSections?: (View<DetailProps> & { placement: "top" | "bottom" })[];
+  gridFilters?: (View<HostProps> & { subscribe: (fn:()=>void)=>()=>void; accepts?: (ctx:BadgeProps)=>boolean; arrange?: (host:CoreHost,items:Asset[])=>Asset[] })[];
+  detailSections?: (View<DetailProps> & { placement: "top" | "bottom" | "files" })[];
   detailActions?: (View<DetailProps> & { placement: "read" | "edit-toolbar" })[];
   importMethods?: ImportMethodSpec[];
   importEnhancers?: Enhancer[];
@@ -127,6 +135,8 @@ export interface ExtensionDefinition {
   fileDropHandlers?: FileDropHandler[];
   cardTitleTransforms?: CardTitleTransform[];
   categoryResolvers?: CategoryResolver[];
+  cardActions?: View<BadgeProps>[];
+  itemOpened?: OpenListener[];
   cardBadges?: View<BadgeProps>[];
   discoverySummary?: Slot<HostProps> & { format: (scan: Scan) => string };
   discoveryWorkbenches?: (View<WorkbenchProps & HostProps> & { canHandle: (scan: Scan) => boolean })[];
@@ -158,6 +168,7 @@ export function assemble(definitions: readonly ExtensionDefinition[]) {
     assetContextMenu: collect(d => d.assetContextMenu),
     categoryContextMenu: collect(d => d.categoryContextMenu),
     gridActions: collect(d => d.gridActions),
+    gridFilters: collect(d => d.gridFilters),
     detailSections: collect(d => d.detailSections),
     detailActions: collect(d => d.detailActions),
     importMethods: collect(d => d.importMethods),
@@ -166,6 +177,8 @@ export function assemble(definitions: readonly ExtensionDefinition[]) {
     fileDropHandlers: collect(d => d.fileDropHandlers),
     cardTitleTransforms: collect(d => d.cardTitleTransforms),
     categoryResolvers: collect(d => d.categoryResolvers),
+    cardActions: collect(d => d.cardActions),
+    itemOpened: collect(d => d.itemOpened),
     cardBadges: collect(d => d.cardBadges),
     summaries: collect(d => d.discoverySummary && [d.discoverySummary]),
     discoveryWorkbenches: collect(d => d.discoveryWorkbenches),

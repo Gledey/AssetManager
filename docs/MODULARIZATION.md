@@ -55,8 +55,8 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 | `bundled-font` | 无 | 是 | — | 纯前端 | 全局内嵌思源黑体 SC 可变字体（OFL-1.1），零 Rust 依赖 |
 | `archive-export` | 无 | 是 | — | `zip` | 资源卡片右键导出平铺 ZIP（去 `created_at`）、非阻塞进度胶囊与定位选中文件（`export_asset_archive`、`reveal_exported_archive`） |
 | `booth-catalog` | 无 | 是 | `catalogService` | `windows-sys`、`flate2`、`sha2` | 离线目录同步、凭据、编号核验、详情补取（4 命令） |
-| `booth-picker` | 无 | 是 | — | — | 本机商品线索、Worker 匹配、别名与反馈（`booth_clues`、`batch_clues`） |
-| `archive-clues` | `booth-picker` | 否（纯 Rust） | — | `flate2` | 只读压缩包与 UnityPackage 线索提取（0 新增命令） |
+| `booth-picker` | 无 | 是 | — | — | 本机商品线索、Worker 匹配、别名与反馈、角色适配、文件分类、智能集合与搭配方案（`booth_clues`、`batch_clues`、`inspect_asset_files`） |
+| `archive-clues` | `booth-picker` | 否（纯 Rust） | — | `flate2`、`zip` | 只读压缩包与 UnityPackage 线索提取（0 新增命令） |
 | `batch-import` | 无 | 是 | — | — | 手动批量导入、版本分组、合并、移动纳管与 TOML 映射表（`export_batch_mapping`、`import_batch_mapping`） |
 | `booth-batch` | `batch-import`、`booth-picker` | 是 | `batchMatcher` | — | 自动匹配、下载目录拆分（`split_booth_folder`） |
 | `booth-adopt` | `batch-import`、`booth-picker` | 是 | `adoptMatcher` | `sha2` | 目录边界扫描策略、新发现识别、历史任务中心与撤销（4 命令） |
@@ -89,7 +89,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 
 ### Windows x64 便携版发布
 
-`.github/workflows/release.yml` 在单个 Windows 作业中先运行类型检查、Node 测试和四组 Rust 锁定测试（含零扩展 Core）。随后依次构建 `lite`（31 条命令）、`standalone`（38 条）和 `full`（43 条）。每次构建后立即核对预设、审计并打包，避免下一次构建覆盖当前 EXE。独立版包含本机识别、压缩包线索、批量导入、移动纳管和历史任务中心，去掉远程商品数据库和联网名称补查。三个版本获取 BOOTH 商品详情时都需要联网。
+`.github/workflows/release.yml` 在单个 Windows 作业中先运行类型检查、Node 测试和四组 Rust 锁定测试（含零扩展 Core）。随后依次构建 `lite`（31 条命令）、`standalone`（39 条）和 `full`（44 条）。每次构建后立即核对预设、审计并打包，避免下一次构建覆盖当前 EXE。独立版包含本机识别、压缩包线索、批量导入、移动纳管和历史任务中心，去掉远程商品数据库和联网名称补查。三个版本获取 BOOTH 商品详情时都需要联网。
 
 推送 `v*` 标签或手动触发均生成三份 Actions 构件。仅在 `v*` 标签上发布 GitHub Release。文件名为 `AssetManager-<ref>-windows-x64-<variant>-portable.zip`，分支名中的 `/` 会替换为 `-`。包内放入 `AssetManager.exe` 与仓库中的 `README.md`、`LICENSE`、`THIRD_PARTY_LICENSES.md`。
 
@@ -116,7 +116,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 
 ### 4.3 同商品合并导入
 
-全量共 43 条命令。`read_meta_info` 与 `read_script_file`（配合原生 `ScriptDrop` 30 秒单次拖放令牌）属于 Core。单件与批量共用 `src/core/metaLinks.ts` 的链接选择与路径映射。扩展须尊重 `ctx.probing`，优先使用来源直属描述的 BOOTH 链接。目录拆分遇到直属标记就停止。外部单目录的解包、版本检测、个人字段继承与合并回收均由 Rust Core 实现。
+全量共 44 条命令。`read_meta_info` 与 `read_script_file`（配合原生 `ScriptDrop` 30 秒单次拖放令牌）属于 Core。单件与批量共用 `src/core/metaLinks.ts` 的链接选择与路径映射。扩展须尊重 `ctx.probing`，优先使用来源直属描述的 BOOTH 链接。目录拆分遇到直属标记就停止。外部单目录的解包、版本检测、个人字段继承与合并回收均由 Rust Core 实现。
 
 `adopt_booth_group`、`check_merge_conflicts` 与 `merge_into_asset` 是所有版本常驻的 Core 命令。`src/core/itemId.ts` 提供 `findDuplicateInCategory` 和 `findOtherDuplicates`，按 BOOTH 编号和完整父路径查找。`CreateAssetModal` 统一显示单件重复提示，识别扩展仅提供候选与别名。手填链接和数据库识别复用 `submitBooth`，手动录入可改名独立新建。
 

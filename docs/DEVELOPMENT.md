@@ -599,7 +599,7 @@ Rust 按特性注册 16 个扩展命令。前端核心只调用 `src/core/api.ts
 |---|---|
 | 无扩展 | 保留 27 个核心命令，含单件 BOOTH、版本检测、文件夹封面、同名合并、直属 `_meta.toml` 读取与拖放脚本读取 `read_script_file`。扫描忽略 `regroup`，保留分类的 `explicit`，发现项的 `folder_id` 为 `null`。 |
 | `archive-export` | 依赖可选 `zip` crate，提供 `export_asset_archive`（原生另存为、流式平铺打包并内存中移除 `_meta.toml` 的 `created_at`、过滤系统垃圾与链接）与 `reveal_exported_archive`（凭会话 `request_id` 在资源管理器定位选中刚导出的文件）。 |
-| `booth-picker` | 提供 `booth_clues` 与共享的 `batch_clues`。 |
+| `booth-picker` | 提供 `booth_clues` 与共享的 `batch_clues`。`inspect_asset_files` 只读检查已纳管资源，供角色适配和详情分类使用。 |
 | `archive-clues` | 为 picker 提供只读压缩包文件名和说明文档，不增加命令。 |
 | `batch-import` | `export_batch_mapping` 接收文件标识数组 `items`，返回保存路径。`import_batch_mapping` 无参数，返回 `{file, url}[]`。取消均返回 `null`。由 Rust 阻塞线程调原生对话框选择文件，前端不能指定读写路径。见 [TOML 格式和匹配规则](BOOTH_BATCH.md#临时-toml-映射表)。 |
 | `booth-batch` | 另依赖 `batch-import`，提供 `split_booth_folder`。 |

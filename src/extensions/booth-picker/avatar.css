@@ -1,0 +1,13 @@
+.avatar-controls { margin: 0 24px 16px; padding: 10px 12px; border: 1px solid var(--line); background: var(--surface); border-radius: 10px }
+.avatar-controls select { max-width: 100%; width: auto; height: 32px; padding-block: 4px }
+.avatar-controls select:first-child { max-width: min(100%, 208px) }
+.avatar-controls > small, .fit-panel small { display: block; margin-top: 5px; overflow-wrap: anywhere }
+.avatar-controls button[aria-pressed=true] { color: var(--green) }
+.fit-badge { position:absolute; bottom:8px; right:8px; background:var(--surface); color:var(--secondary); padding:3px 7px; border-radius:6px; font-size:11px; box-shadow:0 1px 4px #0002 }
+.fit-badge[data-fit=local], .fit-panel button[aria-pressed=true] { background:var(--accent); color:white }
+.fit-status { padding:10px; border-radius:8px; background:var(--tint); margin-bottom:10px; font-size:13px }
+.fit-status select { margin-top:8px }
+.fit-panel summary { cursor:pointer; font-size:13px; padding:7px 0 }
+.fit-panel details { border-bottom:1px solid var(--line); margin-top:4px }
+.fit-file { display:block; width:100%; text-align:left; font-size:12px; padding:6px; overflow-wrap:anywhere; border-radius:5px }
+.fit-file:hover { background:var(--hover) }

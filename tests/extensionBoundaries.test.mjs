@@ -84,6 +84,8 @@ test("static imports follow the DAG and each command has a single API owner", ()
         const specifier = node.moduleSpecifier.text;
         if (specifier.startsWith(".")) {
           const target = posix.join(posix.dirname(path), specifier);
+          // The registry loads extensions. A reverse edge can break secondary entry points.
+          if (owner !== "core") assert.doesNotMatch(target, /^core\/registry(?:\.ts)?$/, path);
           if (isolated) assert.ok(!target.startsWith("extensions/"), path + " -> " + target);
           if (target.startsWith("extensions/") && !["extensions/product", "extensions/rules.ts"].includes(target)) {
             const id = target.split("/")[1];
@@ -103,7 +105,7 @@ test("static imports follow the DAG and each command has a single API owner", ()
     visit(ast);
   }
   assert.deepEqual(coreImports, ["core/registry.ts"]);
-  assert.equal(owners.size, 43);
+  assert.equal(owners.size, 44);
   for (const cmd of ["export_asset_archive", "reveal_exported_archive"]) assert.equal(owners.get(cmd), "archive-export");
   for (const cmd of ["export_batch_mapping", "import_batch_mapping"]) assert.equal(owners.get(cmd), "batch-import");
   assert.equal([...owners.values()].filter(id => id === "core").length, 27);
@@ -114,7 +116,7 @@ test("static imports follow the DAG and each command has a single API owner", ()
   assert.doesNotMatch(read("extensions/booth-picker/BoothSuggestions.tsx"), /库中已有该商品|duplicate/);
   const handler = read("../src-tauri/src/main.rs").split("generate_handler![")[1].split("])")[0];
   const commands = [...handler.matchAll(/(?:#\[cfg\(feature = "([\w-]+)"\)\]\s*)?(?:extensions::\w+::)?(\w+)\s*(?:,|$)/g)];
-  assert.equal(commands.length, 43);
+  assert.equal(commands.length, 44);
   assert.deepEqual(new Map(commands.map(([, feature, name]) => [name, feature ?? "core"])), owners);
   assert.doesNotMatch(read("styles.css"), /\.batch-import|\.scan-depth/);
   assert.match(read("extensions/batch-import/batch.css"), /\.batch-import/);
@@ -329,4 +331,19 @@ test("drop handlers can decline, intercept once, or fall through to the current 
   assert.deepEqual(drop("main", ["a", "b"]), ["pass", "take"]);
   assert.deepEqual(drop("main", ["a"]), ["pass", "take", "last", "main"]);
   assert.deepEqual(drop("create", ["a", "b"]), ["create"]);
+});
+
+test("item usage is emitted once after a successful open only",async()=>{
+  const {openAssetItem}=await import("../src/core/extension.ts");
+  const calls=[],asset={rel_path:"Dress"};
+  const {itemOpened}=assemble([{id:"sample",itemOpened:[
+    {id:"used",record:ctx=>calls.push(ctx.asset.rel_path)},
+    {id:"hidden",when:()=>false,record:()=>calls.push("hidden")}
+  ]}]);
+  const host={api:{open:async()=>{throw Error("cancelled")}}};
+  await assert.rejects(openAssetItem(itemOpened,{asset,host},"Dress/file"),/cancelled/);
+  assert.deepEqual(calls,[]);
+  host.api.open=async path=>calls.push(path);
+  await openAssetItem(itemOpened,{asset,host},"Dress/file");
+  assert.deepEqual(calls,["Dress/file","Dress"]);
 });
