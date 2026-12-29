@@ -18,3 +18,6 @@ export async function batchClues(paths: string[], signal: AbortSignal, root?: st
     signal.removeEventListener("abort", cancel);
   }
 }
+
+export const readReleasePage=(id:string)=>
+  invoke<import("./versions").ReleasePage>("read_release_page",{id});
