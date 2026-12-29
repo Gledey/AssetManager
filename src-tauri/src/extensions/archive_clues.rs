@@ -187,6 +187,74 @@ fn stream(path: &Path, entry: Option<&str>, active: &dyn Fn() -> bool) -> Option
     }
 }
 
+// Bound total reads including the central directory, local headers and compressed data.
+struct LimitedZip {
+    file: File,
+    remaining: usize,
+}
+
+impl Read for LimitedZip {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.remaining == 0 {
+            return Err(std::io::Error::other("ZIP read limit"));
+        }
+        let max = self.remaining.min(buf.len());
+        let n = self.file.read(&mut buf[..max])?;
+        self.remaining -= n;
+        Ok(n)
+    }
+}
+impl std::io::Seek for LimitedZip {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        std::io::Seek::seek(&mut self.file, pos)
+    }
+}
+
+fn inspect_zip(file: File, c: &mut Hints, active: &dyn Fn() -> bool) {
+    let Ok(mut archive) = zip::ZipArchive::new(LimitedZip {
+        file,
+        remaining: 2 << 20,
+    }) else {
+        return;
+    };
+    let mut docs = 3;
+    for i in 0..archive.len().min(1024) {
+        if !active() {
+            break;
+        }
+        let Ok(entry) = archive.by_index_raw(i) else {
+            continue;
+        };
+        let name = entry.name();
+        if !entry.is_file()
+            || entry.encrypted()
+            || entry.enclosed_name().is_none()
+            || name.len() > 512
+            || name.contains([':', '\u{fffd}'])
+            || name.chars().any(char::is_control)
+            || name
+                .split(['/', '\\'])
+                .any(|part| part == ".." || part == "__MACOSX")
+        {
+            continue;
+        }
+        name_hint(c, name);
+        let leaf = name.rsplit(['/', '\\']).next().unwrap_or("");
+        if docs > 0 && document(leaf) && entry.size() <= 65536 && entry.compressed_size() <= 131072
+        {
+            docs -= 1;
+            let leaf = leaf.to_owned();
+            drop(entry);
+            if let Ok(doc) = archive.by_index(i) {
+                let mut data = Vec::new();
+                if doc.take(65537).read_to_end(&mut data).is_ok() && data.len() <= 65536 {
+                    c.documents.push((leaf, data));
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn inspect(
     path: &Path,
     c: &mut Hints,
@@ -211,11 +279,12 @@ pub(super) fn inspect(
         }
         return;
     }
+    if header.starts_with(b"PK\x03\x04") {
+        inspect_zip(file, c, active);
+        return;
+    }
     #[cfg(windows)]
-    if header.starts_with(b"PK\x03\x04")
-        || header.starts_with(b"Rar!\x1a\x07")
-        || header == *b"7z\xbc\xaf\x27\x1c"
-    {
+    if header.starts_with(b"Rar!\x1a\x07") || header == *b"7z\xbc\xaf\x27\x1c" {
         let Some(list) = stream(path, None, active) else {
             return;
         };
@@ -278,4 +347,21 @@ fn read_zip_and_unity_without_extracting() {
             assert!(c.members.contains(&"BlueDress.prefab".to_owned()));
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn zip_names_are_data_even_with_brackets_and_unicode() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("服装 しなの.zip");
+    let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+    for member in ["[服装]/Shinano.unitypackage", "../Maya.fbx"] {
+        zip.start_file(member, zip::write::SimpleFileOptions::default())
+            .unwrap();
+    }
+    zip.finish().unwrap();
+    let mut hints = Hints::default();
+    inspect(&path, &mut hints, &|| true, |_| true);
+    assert_eq!(hints.members, ["[服装]/Shinano.unitypackage"]);
+    assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 1);
 }

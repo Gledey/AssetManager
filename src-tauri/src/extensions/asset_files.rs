@@ -64,7 +64,7 @@ pub(super) fn inspect(dir: &Path, cover: Option<&Path>, active: &dyn Fn() -> boo
     let mut remaining = 2048;
     let mut documents = 12;
     #[cfg(feature = "archive-clues")]
-    let mut packages = 24;
+    let mut packages = 32;
     'walk: while let Some((folder, depth)) = queue.pop_front() {
         if !active() {
             result.partial = true;
