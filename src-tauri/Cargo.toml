@@ -6,7 +6,7 @@ edition = "2021"
 [features]
 default = ["extensions"]
 extensions = ["batch-import", "booth-catalog", "booth-picker", "archive-clues", "archive-export", "booth-batch", "booth-adopt", "name-search", "disk-analysis"]
-disk-analysis = ["dep:windows-sys", "dep:sha2"]
+disk-analysis = ["dep:windows-sys", "dep:sha2", "dep:zip"]
 booth-catalog = ["dep:windows-sys", "dep:flate2", "dep:sha2"]
 booth-picker = []
 archive-clues = ["booth-picker", "dep:flate2"]

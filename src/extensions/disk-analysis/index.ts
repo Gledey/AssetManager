@@ -1,3 +1,9 @@
 import { defineExtension } from "../../core/extension";
 
-export default defineExtension({ id:"disk-analysis" });
+import { DiskButton, DiskPanel } from "./DiskPanel";
+
+export default defineExtension({
+  id:"disk-analysis",
+  toolbarActions:[{id:"disk:button", Component:DiskButton}],
+  modals:[{id:"disk:inspect", Component:DiskPanel}],
+});

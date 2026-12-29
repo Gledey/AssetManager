@@ -1,8 +1,8 @@
 export type Entry={
   path:string; size:number; allocated:number; aliases:string[]; links:number; protected:boolean;
 };
-export type Report={files:Entry[];groups:number[][];products:Record<string,string>;skipped:number};
-export type Hint={kind:string;paths:string[];label:string};
+export type Report={files:Entry[];groups:number[][];products:Record<string,string>;verified?:Record<string,number>;skipped:number};
+export type Hint={kind:string;paths:string[];label:string;count?:number;allocated?:number};
 
 export function bytes(n:number){
   if(n<1024) return n+" B";
@@ -49,10 +49,10 @@ function suggestions(report:Report){
     if(!versions.has(key)) versions.set(key,new Map());
     versions.get(key)!.set(m[2],path);
   }
-  for(const {path} of report.files){
+  for(const {path,allocated} of report.files){
     if(!/\.(zip|7z|rar|tar\.gz)$/i.test(path)) continue;
     const dir=directories.get(path.replace(/\.(zip|7z|rar|tar\.gz)$/i,"").toLowerCase());
-    if(dir) hints.push({kind:"压缩包与目录",label:leaf(dir),paths:[path,dir+"/"]});
+    if(dir) hints.push({kind:"压缩包与目录",label:leaf(dir),paths:[path,dir+"/"],count:report.verified?.[path],allocated});
   }
   for(const [key,values] of versions) if(values.size>1){
     hints.push({kind:"不同版本",label:leaf(key),paths:[...values.values()].sort((a,b)=>b.localeCompare(a,"en",{numeric:true}))});
@@ -82,7 +82,24 @@ export function analyze(report:Report){
     bucket.count++;bucket.size+=f.size;bucket.allocated+=f.allocated;
     buckets.set(name,bucket);
   }
-  return {exact,related:suggestions(report),total:sum(files,f=>f.size),allocated:sum(files,f=>f.allocated),
+  const related=suggestions(report);
+  const archives=sum(related,h=>h.count ? h.allocated! : 0);
+  // Optional alternative, not additive: preserve every verified directory, including
+  // nested archives. Omit exact groups involving matching ZIPs from the extra allowance.
+  const zipPaths=new Set(Object.keys(report.verified??{}));
+  const folders=new Set([...zipPaths].map(p=>p.slice(0,-4)));
+  function preserved(f:Entry) {
+    if(f.protected || f.links>1) return true;
+    for(let dir=parent(f.path);dir;dir=parent(dir)) if(folders.has(dir)) return true;
+    return false;
+  }
+  const archiveEligible=sum(files,f=>zipPaths.has(f.path) && !preserved(f)?f.allocated:0);
+  const backupEstimate=archiveEligible+sum(exact,g=>{
+    if(g.entries.some(f=>zipPaths.has(f.path))) return 0;
+    if(!g.entries.some(preserved)) return g.savings;
+    return sum(g.entries,f=>preserved(f)?0:f.allocated);
+  });
+  return {exact,related,archives,archiveEligible,backupEstimate,total:sum(files,f=>f.size),allocated:sum(files,f=>f.allocated),
     empty:files.filter(f=>!f.size).length,links:sum(files,f=>f.aliases.length),
     duplicates:sum(exact,g=>g.entries.length-1),logical:sum(exact,g=>g.logical),savings:sum(exact,g=>g.savings),
     largest:[...files].sort((a,b)=>b.allocated-a.allocated || b.size-a.size),

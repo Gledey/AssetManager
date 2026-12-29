@@ -34,6 +34,7 @@ pub struct Report {
     products: BTreeMap<String, String>,
     skipped: usize,
     groups: Vec<Vec<usize>>,
+    verified: BTreeMap<String, usize>,
 }
 
 #[cfg(windows)]
@@ -319,6 +320,177 @@ fn scan(root: &Path, progress: &mut Progress) -> Result<Report> {
     Ok(report)
 }
 
+// Limit directory reads before trusting the member count. No member is written to disk.
+struct Limited(File, std::rc::Rc<std::cell::Cell<usize>>);
+impl std::io::Read for Limited {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let limit = buf.len().min(self.1.get());
+        let n = std::io::Read::read(&mut self.0, &mut buf[..limit])?;
+        self.1.set(self.1.get() - n);
+        Ok(n)
+    }
+}
+impl std::io::Seek for Limited {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        std::io::Seek::seek(&mut self.0, pos)
+    }
+}
+
+fn zip_matches(
+    root: &Path,
+    row: &Entry,
+    folder: &str,
+    files: &HashMap<&str, &Entry>,
+    active: &mut dyn FnMut() -> bool,
+) -> Result<usize> {
+    use std::io::Read;
+    let file = read_file(root, &root.join(&row.path))?;
+    unchanged(&file, row)?;
+    let budget = std::rc::Rc::new(std::cell::Cell::new(4 << 20));
+    let mut archive = zip::ZipArchive::new(Limited(file.try_clone()?, budget.clone()))?;
+    ensure!(archive.len() <= 8192, "成员过多");
+    budget.set(usize::MAX);
+    let mut names = vec![];
+    let mut total = 0u64;
+    for i in 0..archive.len() {
+        ensure!(active(), "已取消");
+        let member = archive.by_index_raw(i)?;
+        ensure!(
+            !member.encrypted() && !member.is_symlink() && member.enclosed_name().is_some(),
+            "不支持的成员"
+        );
+        if member.is_dir() {
+            continue;
+        }
+        let path = member.name().replace('\\', "/");
+        ensure!(
+            path.len() <= 1024
+                && !path.contains([':', '\u{fffd}'])
+                && path.split('/').all(|part| !matches!(part, ".." | "." | "")),
+            "无效成员"
+        );
+        total = total.saturating_add(member.size());
+        ensure!(total <= 16 << 30, "解码上限");
+        names.push((i, path, member.size()));
+    }
+    ensure!(total > 0, "空包");
+    let prefix = names[0]
+        .1
+        .split_once('/')
+        .map(|(first, _)| format!("{first}/"))
+        .unwrap_or_default();
+    let resolve = |prefix: &str| {
+        names
+            .iter()
+            .map(|(i, path, size)| {
+                let rel = format!("{folder}/{}", path.strip_prefix(prefix)?);
+                let f = *files.get(rel.as_str())?;
+                (f.size == *size).then_some((*i, f))
+            })
+            .collect::<Option<Vec<_>>>()
+    };
+    let pairs = resolve("")
+        .or_else(|| resolve(&prefix))
+        .ok_or_else(|| anyhow::anyhow!("未全部匹配"))?;
+    let mut buf = vec![0; 256 * 1024];
+    let mut cmp = vec![0; buf.len()];
+    for (i, f) in pairs {
+        let mut member = archive.by_index(i)?;
+        let mut source = read_file(root, &root.join(&f.path))?;
+        unchanged(&source, f)?;
+        let mut left = f.size;
+        while left > 0 {
+            ensure!(active(), "已取消");
+            let n = left.min(buf.len() as u64) as usize;
+            member.read_exact(&mut buf[..n])?;
+            source.read_exact(&mut cmp[..n])?;
+            ensure!(buf[..n] == cmp[..n], "内容不同");
+            left -= n as u64;
+        }
+        ensure!(member.read(&mut buf[..1])? == 0, "长度不同");
+        unchanged(&source, f)?;
+    }
+    unchanged(&file, row)?;
+    Ok(names.len())
+}
+
+fn check_archives(root: &Path, report: &mut Report, progress: &mut Progress) -> Result<()> {
+    let files: HashMap<_, _> = report.files.iter().map(|f| (f.path.as_str(), f)).collect();
+    let dirs: std::collections::HashSet<_> = files
+        .keys()
+        .flat_map(|p| p.match_indices('/').map(|(i, _)| &p[..i]))
+        .collect();
+    let candidates: Vec<_> = report
+        .files
+        .iter()
+        .filter_map(|f| {
+            let (folder, ext) = f.path.rsplit_once('.')?;
+            (ext.eq_ignore_ascii_case("zip") && dirs.contains(folder)).then_some((f, folder))
+        })
+        .collect();
+    let total = candidates.len() as u64;
+    for (i, (row, folder)) in candidates.into_iter().enumerate() {
+        let mut active = || progress("archive", i as u64, total);
+        ensure!(active(), "扫描已取消");
+        if let Ok(n) = zip_matches(root, row, folder, &files, &mut active) {
+            report.verified.insert(row.path.clone(), n);
+        }
+        ensure!(active(), "扫描已取消");
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn analyze_disk(
+    app: tauri::AppHandle,
+    root: String,
+    request_id: String,
+    deep: bool,
+    progress: tauri::ipc::Channel<(String, u64, u64)>,
+) -> crate::host::Reply<Report> {
+    use std::{
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        },
+        time::{Duration, Instant},
+    };
+    use tauri::Listener;
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let flag = cancelled.clone();
+    let listener = app.listen("cancel-disk-analysis", move |e| {
+        if serde_json::from_str::<String>(e.payload()).is_ok_and(|id| id == request_id) {
+            flag.store(true, Ordering::Release);
+        }
+    });
+    let handle = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || -> crate::host::Reply<Report> {
+        let library = crate::host::with_store(&handle, |s| s.library_for(&root))?;
+        let mut last = Instant::now();
+        let mut phase = String::new();
+        let mut report_progress = |stage: &str, done: u64, total: u64| {
+            if last.elapsed() >= Duration::from_millis(140) || phase != stage {
+                phase = stage.to_owned();
+                last = Instant::now();
+                if progress.send((phase.clone(), done, total)).is_err() {
+                    cancelled.store(true, Ordering::Release);
+                }
+            }
+            !cancelled.load(Ordering::Acquire)
+        };
+        let mut report = scan(&library.root, &mut report_progress).map_err(|e| e.to_string())?;
+        if deep {
+            check_archives(&library.root, &mut report, &mut report_progress)
+                .map_err(|e| e.to_string())?;
+        }
+        crate::host::with_store(&handle, |s| s.library_for(&root).map(|_| ()))?;
+        Ok(report)
+    })
+    .await;
+    app.unlisten(listener);
+    result.map_err(|_| "磁盘分析未完成".to_owned())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,7 +575,37 @@ mod comparisons {
     #[ignore = "read-only library benchmark, requires ASSET_BENCH_ROOT"]
     fn benchmark_disk() {
         let root = std::path::PathBuf::from(std::env::var_os("ASSET_BENCH_ROOT").unwrap());
-        let report = scan(&root, &mut |_, _, _| true).unwrap();
+        let mut report = scan(&root, &mut |_, _, _| true).unwrap();
+        check_archives(
+            &root.canonicalize().unwrap(),
+            &mut report,
+            &mut |_, _, _| true,
+        )
+        .unwrap();
         println!("DISK_JSON={}", serde_json::to_string(&report).unwrap());
+    }
+}
+
+#[test]
+fn zip_check_requires_all_members_and_same_bytes() {
+    use std::io::Write;
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().canonicalize().unwrap();
+    let mut writer = zip::ZipWriter::new(File::create(root.join("a.zip")).unwrap());
+    for name in ["wrapper/x", "wrapper/y"] {
+        writer
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"same").unwrap();
+    }
+    writer.finish().unwrap();
+    fs::create_dir(root.join("a")).unwrap();
+    fs::write(root.join("a/x"), b"same").unwrap();
+    for (content, expected) in [("size", 0), ("same", 1)] {
+        fs::write(root.join("a/y"), content).unwrap();
+        let mut r = inventory(&root, &mut |_, _, _| true).unwrap();
+        check_archives(&root, &mut r, &mut |_, _, _| true).unwrap();
+        assert_eq!(r.verified.len(), expected);
+        assert!(check_archives(&root, &mut r, &mut |_, _, _| false).is_err());
     }
 }

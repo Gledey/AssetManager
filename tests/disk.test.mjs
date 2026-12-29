@@ -26,3 +26,14 @@ test("empty entries are separate, dependencies tagged, groups can be reviewed in
  assert.equal(v.empty,1);assert.equal(v.exact[0].kind,"公共依赖");
  assert.equal(v.exact[0].cross,true);assert.equal(v.exact[0].entries.length,2);
 });
+test("ZIP member checks are separate from file savings even when the archive has a duplicate",()=>{
+ const report={files:[entry("x.zip"),entry("y.zip"),entry("x/a")],groups:[[0,1]],products:{},verified:{"x.zip":1}};
+ const view=analyze(report);
+ assert.equal(view.archives,4096);assert.equal(view.savings,4096);
+ assert.equal(view.related[0].count,1);
+});test("alternative estimate preserves all verified directories and never adds the same ZIP twice",()=>{
+ const v=analyze({files:["a.zip","a/x","a/y","b.zip","b/x","z","c.zip"].map(p=>entry(p)),
+   groups:[[0,6],[1,4],[2,5]],products:{},verified:{"a.zip":2,"b.zip":1},skipped:0});
+ assert.equal(v.backupEstimate,3*4096);
+ assert.equal(v.archiveEligible,2*4096);
+});

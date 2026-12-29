@@ -14,7 +14,7 @@ const read = path => readFileSync(new URL(path, sourceRoot), "utf8");
 
 test("every valid module closure registers only its own frontend and style entries", () => {
   const ids = Object.keys(modules);
-  assert.equal(2 ** ids.length, 2048);
+  assert.equal(2 ** ids.length, 4096);
   for (let mask = 0; mask < 2 ** ids.length; mask++) {
     const selected = ids.filter((_, i) => mask & (1 << i));
     const input = selected.join(",");
@@ -103,7 +103,7 @@ test("static imports follow the DAG and each command has a single API owner", ()
     visit(ast);
   }
   assert.deepEqual(coreImports, ["core/registry.ts"]);
-  assert.equal(owners.size, 43);
+  assert.equal(owners.size, 44);
   for (const cmd of ["export_asset_archive", "reveal_exported_archive"]) assert.equal(owners.get(cmd), "archive-export");
   for (const cmd of ["export_batch_mapping", "import_batch_mapping"]) assert.equal(owners.get(cmd), "batch-import");
   assert.equal([...owners.values()].filter(id => id === "core").length, 27);
@@ -114,7 +114,7 @@ test("static imports follow the DAG and each command has a single API owner", ()
   assert.doesNotMatch(read("extensions/booth-picker/BoothSuggestions.tsx"), /库中已有该商品|duplicate/);
   const handler = read("../src-tauri/src/main.rs").split("generate_handler![")[1].split("])")[0];
   const commands = [...handler.matchAll(/(?:#\[cfg\(feature = "([\w-]+)"\)\]\s*)?(?:extensions::\w+::)?(\w+)\s*(?:,|$)/g)];
-  assert.equal(commands.length, 43);
+  assert.equal(commands.length, 44);
   assert.deepEqual(new Map(commands.map(([, feature, name]) => [name, feature ?? "core"])), owners);
   assert.doesNotMatch(read("styles.css"), /\.batch-import|\.scan-depth/);
   assert.match(read("extensions/batch-import/batch.css"), /\.batch-import/);
