@@ -2,7 +2,7 @@ import type { Asset, Detail } from "../../core/api";
 import { itemId } from "../../core/itemId.ts";
 
 const norm=(s:string)=>s.normalize("NFKC").trim();
-const number=String.raw`\d{1,3}(?:\.\d{1,4}){0,3}(?:[-_. ]?(?:alpha|beta|rc)\d*)?`;
+const number=String.raw`\d{1,3}(?:\.\d{1,4}){0,3}(?:[-_. ]?(?:alpha|beta|rc)[.-]?\d*)?`;
 const valid=new RegExp("^("+number+")$","i");
 const prefix=String.raw`(?:version|ver|v|バージョン|版本|版号)[\s.：:_-]*`;
 const marker=new RegExp("(?<![a-z])"+prefix+"("+number+")(?![a-z0-9]|[.]\\d)","gi");
@@ -11,7 +11,7 @@ const dependency=/liltoon|modular[ _-]?avatar|vrc[ _-]?(?:sdk|fury)|poiyomi|unit
 function parts(version:string){
   const v=norm(version).toLowerCase();
   if(!valid.test(v))return;
-  const pre=v.match(/[-_. ]?(alpha|beta|rc)(\d*)$/);
+  const pre=v.match(/[-_. ]?(alpha|beta|rc)[.-]?(\d*)$/);
   const values=v.slice(0,pre?.index??v.length).split(".").map(Number);
   while(values.length<4)values.push(0);
   return [...values,pre?["alpha","beta","rc"].indexOf(pre[1]):3,Number(pre?.[2]||0)];
@@ -90,10 +90,11 @@ export function releaseNotes(page:ReleasePage):Notes {
       const before=clean.slice(0,hit.index).trim();
       if(dependency.test(before) || /(?:\bAMS|VRChat|Unity|SDK|バージョン指定)$/i.test(before))continue;
       const standalone=!/[\p{L}\p{N}]/u.test(before.replace(/release|update|更新|アップデート/ig,""));
+      if(!markers.length && !standalone && (version.split(".").length<3 || before.length>42))continue;
       const named=before.length>=2 && page.title.toLowerCase().includes(before.replace(/[_\s-]+$/,"").toLowerCase());
       const clear=(context==="title"?!!markers.length:standalone || named) &&
         (markers.length>0 || (standalone && version.split(".").length>=3)) &&
-        hits.length===1 && !variant.test(line+" "+source) && !/(alpha|beta|rc|[αβ])/i.test(version) &&
+        hits.length===1 && !variant.test(line+" "+source) && !/(?:版prefab|版[:：]|版のみ|対応を追加)/i.test(next) && !/(alpha|beta|rc|[αβ])/i.test(version) &&
         !(context!=="title" && sections.length>1) && !dependency.test(clean);
       const text=(line+(next && !logHeading.test(next) && !next.match(dates) && !/https?:/i.test(next)?" · "+next:"")).slice(0,210);
       history.push({version,source,text,clear});
@@ -114,7 +115,9 @@ export function releaseNotes(page:ReleasePage):Notes {
     }
   }
   history.sort((a,b)=>(compare(b.version,a.version)??0)||Number(b.clear)-Number(a.clear));
-  return {history:history.filter((r,i)=>history.findIndex(h=>h.version===r.version)===i).slice(0,20),dateOnly};
+  const byVersion=new Map<string,Release>();
+  for(const entry of history)if(!byVersion.has(entry.version))byVersion.set(entry.version,entry);
+  return {history:[...byVersion.values()].slice(0,20),dateOnly};
 }
 
 export const labels={new:"明确新版",possible:"疑似更新",current:"未发现更高版本",unknown:"信息不足",failed:"检查失败",pending:"未检查"};

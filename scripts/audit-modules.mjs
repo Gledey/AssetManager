@@ -49,7 +49,7 @@ for (const [id, markers] of Object.entries({
   "booth-adopt": ["批量任务中心", "暂停并保存进度", "重新识别旧版下载库"],
   "batch-import": ["导出映射表 (.toml)", "导入映射表 (.toml)", "batch-import:modal", "确认移动纳管", "未纳管文件与文件夹"],
   "booth-batch": ["选中高置信项（跳过库内已有）", "松开以批量识别商品", "预览文件夹拆分与识别", "正在检查文件夹结构"],
-  "booth-picker": ["导入成功后在本机记住此素材名称", "数据库识别"],
+  "booth-picker": ["导入成功后在本机记住此素材名称", "数据库识别", "BOOTH 版本检查"],
 })) {
   for (const marker of markers) assert.equal(js.includes(marker), enabled(id), marker);
 }

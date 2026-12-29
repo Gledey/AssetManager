@@ -59,3 +59,76 @@ test("alternate separators, release variants, duplicate metadata and irregular d
  const twice=localVersions([detail("1.0"),detail("1.0")]);
  assert.equal(assess(twice,releaseNotes(page("v2.0"))).status,"possible");
 });
+import { Watch } from "../src/extensions/booth-picker/versionWatch.ts";
+function mock(root="x",data=new Map()){
+ const a=asset(123,"1.0","A"),b=asset(123,"1.0","B"),c=asset(124,"1.0","C");
+ const scan={assets:[a,b,c],library_root:root},calls=[];
+ const state={latest:"1.1",local:"1.0"};
+ const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
+ const watch=new Watch(scan,storage,async path=>({...detail(state.local,"Dress_v"+state.local+".zip"),rel_path:path,url:scan.assets.find(a=>a.rel_path===path).url}),async id=>{
+   calls.push(id);return page("2026/1/1 v"+state.latest);
+ },0);
+ return {watch,calls,state};
+}
+test("checks once per ID, ignores only that version, persists per library and rechecks local changes offline",async()=>{
+ const data=new Map();
+ const {watch,calls,state}=mock("x",data);
+ assert.equal(watch.daily,false);
+ await watch.run();
+ assert.deepEqual(calls,["123","124"]);
+ assert.equal(watch.result("123").status,"new");
+ watch.ignore("123");
+ assert.equal(watch.result("123").hidden,true);
+ const other=mock("y",data);
+ assert.equal(other.watch.result("123").status,"pending");
+ const restored=mock("x",data);
+ await restored.watch.reconcile();
+ assert.equal(restored.watch.result("123").hidden,true);
+ assert.deepEqual(restored.calls,[]);
+ state.latest="1.2";
+ await watch.run(["123"]);
+ assert.equal(watch.result("123").hidden,false);
+ state.local="1.2";await watch.reconcile();
+ assert.equal(watch.result("123").status,"current");
+ assert.deepEqual(calls,["123","124","123"]);
+});
+test("a rate limit stops the batch and a cancellation discards delayed responses",async()=>{
+ const scan={assets:[asset(1,"","A"),asset(2,"","B")],library_root:"x"};
+ const storage={getItem:()=>null,setItem:()=>{}};
+ const read=async path=>({...detail("1"),...scan.assets.find(a=>a.rel_path===path)});
+ let attempted=0;
+ const blocked=new Watch(scan,storage,read,async()=>{attempted++;throw Error("BOOTH HTTP 429")},0);
+ await blocked.run();
+ assert.equal(attempted,1);assert.equal(blocked.result("1").status,"failed");
+ assert.equal(blocked.result("2").status,"pending");
+ const cancel=new Watch(scan,storage,read,async()=>{cancel.cancel();return page("v2.0")},0);
+ await cancel.run();
+ assert.equal(cancel.result("1").status,"pending");
+ assert.equal(cancel.running,false);
+});
+
+test("daily checks require opt-in and a changed product cannot be queried under a stale path",async()=>{
+ const {watch,calls}=mock();await watch.checkDue();
+ assert.equal(calls.length,0);watch.setDaily(true);await watch.checkDue();await watch.checkDue();
+ assert.equal(calls.length,2);
+ const w=new Watch({library_root:"one",assets:[asset(345,"1","demo")]},{getItem:()=>null,setItem:()=>{}},
+   async()=>detail("1"),async()=>{calls.push("bad");return page("V2.0")});
+ await w.run();assert.equal(w.result("345").status,"failed");assert.equal(calls.length,2);
+});
+
+test("values in release prose and decimal tuning parameters cannot outrank releases",()=>{
+ assert.equal(check("2026/09/20 v2.42\n・Emission調整(2.84→1.5)","2.31").latest.version,"2.42");
+ assert.equal(check("Ver 2.0.0-beta.5").status,"possible");
+ assert.equal(check("Ver 2.0.0-beta.5").latest.version,"2.0.0-beta.5");
+ assert.equal(check("Ver 1.20\n瑞希、ルルネ、輝夜:輝夜版prefabを追加").status,"possible");
+ assert.equal(compare("1.0.0-beta.11","1.0.0-beta.2"),1);
+});
+
+test("a manual check does not postpone other due products and installed versions leave the ignored list",async()=>{
+ const {watch,calls,state}=mock();
+ await watch.run(["123"]);watch.ignore("123");watch.setDaily(true);
+ await watch.checkDue();
+ assert.deepEqual(calls,["123","124"]);
+ state.local="1.1";await watch.reconcile();
+ assert.equal(watch.result("123").hidden,false);
+});
