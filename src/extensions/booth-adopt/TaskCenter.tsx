@@ -3,7 +3,8 @@ import type { ModalProps } from "../../core/extension";
 import { Modal, ActionBar, DisclosureCard, EmptyState, ProgressPanel, StatusBanner } from "../../ui";
 import { listTasks, undoTask, adoptProducts, stopAdoption, type Step, type Task } from "./api";
 
-export function TaskCenter({ host }: ModalProps) {
+export function TaskCenter({ host, back }: ModalProps & { back?: () => void }) {
+  const [pending,setPending]=useState(false);
   const { root, busy, run, refresh, closeModal: close } = host;
   const [tasks,setTasks]=useState<Task[]>();
   const [error,setError]=useState("");
@@ -39,10 +40,16 @@ export function TaskCenter({ host }: ModalProps) {
         try { await stopAdoption(); } catch (e) { setStopping(false); setError(String(e)); }
       }}>{stopping ? "将在当前商品完成后暂停" : "暂停并保存进度"}</button></ActionBar>
     </ProgressPanel> : <>
+      <ActionBar>
+        <button className="outline-btn" disabled={busy} onClick={back ?? host.openDiscover}>返回待处理中心</button>
+        <button className={pending?"primary":"outline-btn"} aria-pressed={pending} disabled={busy}
+          onClick={()=>{setPending(!pending);setConfirm("");}}>仅未完成或异常</button>
+      </ActionBar>
       {!tasks && !error && <ProgressPanel label="正在读取任务…"/>}
       {tasks?.length === 0 && <EmptyState>暂无历史原地纳管任务。新发现的移动纳管不生成任务记录。</EmptyState>}
       {busy && <StatusBanner>正在处理，请稍候…</StatusBanner>}
-      {tasks?.map(t => <section key={t.id} className="list-card">
+      {pending && !!tasks?.length && tasks.every(t=>!t.remaining.length&&!t.errors.length) && <EmptyState>没有未完成或异常任务。</EmptyState>}
+      {tasks?.filter(t=>!pending||t.remaining.length||t.errors.length).map(t => <section key={t.id} className="list-card">
         <ProgressPanel label={t.status + " · 已纳管目录"} value={t.done} total={t.total}>
           <small>{new Date(Number(t.id)).toLocaleString()}</small>
         </ProgressPanel>

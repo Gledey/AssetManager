@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { labels, partitionRows, readPaths, reviewKey, reviewKind } from "./review";
 import { adoptMatcher } from "virtual:modules";
 import type { HostProps } from "../../core/extension";
 import type { WorkbenchProps } from "../../core/UntrackedDrawer";
@@ -21,7 +22,8 @@ export function Workbench(props: WorkbenchProps & HostProps) {
 
 function Recognized({ matcher, ...props }: Props & { matcher: Matcher }) {
   const products = matcher.useLibraryProducts(props.scan);
-  if (products.loading) return <Modal size="wide" title="新发现" busy={props.busy} close={props.close}>
+  if (products.loading) return <Modal size="wide" title="待处理中心" busy={props.busy} close={props.close}>
+    <button className="outline-btn" disabled={props.busy} onClick={()=>props.host.openModal("booth-adopt:tasks")}>历史任务 · 重试与撤销</button>
     {props.before}
     <BatchProgress label="正在匹配商品…">
       {products.notice}
@@ -47,6 +49,36 @@ function Directories({ scan, close, create, run, refresh, busy, host, before, af
       return row;
     });
   });
+  const [tasks,setTasks] = useState(false);
+  const [filter,setFilter] = useState<keyof typeof labels>("all");
+  const storageKey = "review-later:" + root;
+  const [deferred,setDeferred] = useState(()=>readPaths(storageKey));
+  const [storageError,setStorageError] = useState("");
+  const {active,later} = useMemo(()=>partitionRows(rows,deferred),[rows,deferred]);
+  const hidden = new Set(later.map(row=>row.path));
+  const buckets = new Map<keyof typeof labels,DirectoryRow[]>();
+  for (const key of Object.keys(labels) as (keyof typeof labels)[]) buckets.set(key,[]);
+  buckets.set("all",active);
+  buckets.set("later",later);
+  for (const row of active) if (!row.result) buckets.get(reviewKind(row,known))!.push(row);
+  const visible = buckets.get(filter)!;
+  const shown = new Set(visible);
+  function postpone(row:DirectoryRow) {
+    const key = reviewKey(row);
+    const next = new Set(deferred);
+    const restore = hidden.has(row.path);
+    setRows(rows.map(item=>{
+      if (item.result || reviewKey(item)!==key) return item;
+      if (restore) next.delete(item.path);
+      else next.add(item.path);
+      return {...item,checked:false};
+    }));
+    setDeferred(next);
+    try {
+      localStorage.setItem(storageKey,JSON.stringify([...next]));
+      setStorageError("");
+    } catch { setStorageError("无法保存稍后处理列表，本次更改仅在当前预览有效。"); }
+  }
   const [previousDirs, setPreviousDirs] = useState(dirs);
   // Reconcile before rendering children so the table and the submit plan use the same paths.
   if (!products && previousDirs !== dirs) {
@@ -68,10 +100,10 @@ function Directories({ scan, close, create, run, refresh, busy, host, before, af
   const dirty = useRef(false);
   const disabled = busy || dialog || working;
   const { groups, byKey, pending, chosen, review } = useMemo(() => {
-    const groups = discoveryGroups(rows, preferred);
+    const groups = discoveryGroups(active, preferred);
     const byKey = new Map(groups.map(group => [group.key, group]));
     const pending: DirectoryRow[] = [], chosen: DirectoryRow[] = [];
-    for (const row of rows) {
+    for (const row of active) {
       if (row.result) continue;
       const group = byKey.get(selectionKey(row));
       if (group) chosen.push(row);
@@ -83,9 +115,9 @@ function Directories({ scan, close, create, run, refresh, busy, host, before, af
       if (!first.has(key)) first.set(key, row);
     }
     return { groups, byKey, pending, chosen, review: [...first.values()] };
-  }, [rows, preferred]);
+  }, [active, preferred]);
   const search = adoptMatcher?.services().search;
-  const searchable = (r: DirectoryRow) => !r.result && !r.checked && !r.edited && !r.entries[0].folder_id && !known.has(directoryId(r));
+  const searchable = (r: DirectoryRow) => !r.result && !r.checked && !r.edited && !r.entries[0].folder_id && !hidden.has(r.path) && !(r.matches[0]?.confident && known.has(directoryId(r)));
   function patch(row: DirectoryRow, changes: Partial<DirectoryRow>) {
     setRows(old => old.map(r => r.path === row.path ? { ...r, error: undefined, ...changes, edited: true } : r));
   }
@@ -121,14 +153,28 @@ function Directories({ scan, close, create, run, refresh, busy, host, before, af
     } catch (error) { setMessage(String(error)); }
     finally { setWorking(false); }
   });
-  return <Modal size="wide" title="新发现" close={finish} busy={disabled}>
-    {!confirm && !dirty.current && !working && before}
+  if (tasks && adoptMatcher) return <adoptMatcher.TaskCenter host={host} back={()=>setTasks(false)}/>;
+  return <Modal size="wide" title={adoptMatcher ? "待处理中心" : "新发现"} close={finish} busy={disabled}>
+    {!confirm && !dirty.current && !working && <ActionBar>
+      {adoptMatcher && <button className="outline-btn" disabled={disabled} onClick={()=>setTasks(true)}>历史任务 · 重试与撤销</button>}
+      {!!scan.ignored_count && <button className="text-link" disabled={disabled} onClick={()=>run(async()=>{
+        await host.api.clearIgnored();
+        await refresh();
+      })}>恢复全部已忽略项 ({scan.ignored_count})</button>}
+    </ActionBar>}
+    {!confirm && !dirty.current && !working && filter==="all" && before}
+    <StatusBanner error>{storageError}</StatusBanner>
     <div className="batch-import space-y-3">
       <h3>{confirm ? "复核移动纳管" : "未纳管文件与文件夹"} · {confirm ? chosen.length : paths.length} 项</h3>
       <p className="note">按原分类和商品编号合组。优先使用推荐分类，无推荐时留在原分类。
         单个文件夹按商品名改名，其他来源移入商品目录。目标分类已有该商品时合并，跳过项留在原位。
         本次移动不生成可撤销的历史任务。</p>
-      {!confirm && search && products && <search.NameLookup busy={disabled} paths={pending.filter(searchable).map(r => r.path)}
+      {!confirm && <ActionBar>
+        {[...buckets].map(([key,list])=>key!=="changed" && (products || ["all","failed","later"].includes(key)) &&
+          <button type="button" key={key} disabled={disabled} aria-pressed={filter===key}
+            className={filter===key?"primary":"outline-btn"} onClick={()=>setFilter(key)}>{labels[key]} {list.length}</button>)}
+      </ActionBar>}
+      {!confirm && filter==="all" && search && products && <search.NameLookup busy={disabled} paths={pending.filter(searchable).map(r => r.path)}
         apply={data => {
           if (disabled) return;
           setRows(old => old.map(row => {
@@ -140,31 +186,37 @@ function Directories({ scan, close, create, run, refresh, busy, host, before, af
             return next;
           }));
         }}/>}
-      <BatchTable key={String(confirm)} mode="adopt" paths={paths} rows={confirm ? review : rows} unresolved={pending}
+      <BatchTable key={confirm ? "confirm" : filter} mode="adopt" paths={paths} rows={confirm ? review : visible}
+        unresolved={pending.filter(row=>shown.has(row))}
         busy={disabled} dialog={setDialog} confirming={confirm} automatic={!!adoptMatcher}
-        summary={<>{paths.length} 项 · 已选 {chosen.length} 项 · {groups.length} 件商品</>}
+        summary={<>{paths.length} 项 · 跨筛选已选 {chosen.length} 项 · {groups.length} 件商品</>}
         status={working
           ? <BatchProgress label={message} value={progress} total={total}
               stop={{ text: "停止后续纳管", action: () => { stopped.current = true; setMessage("当前项完成后停止"); } }}/>
           : <StatusBanner>{message || products?.notice}</StatusBanner>}
         apply={matched => {
-          const { rows: next, filled, conflicts } = mapDirectories(rows, matched);
+          const { rows: next, filled, conflicts } = mapDirectories(rows, new Map([...matched].filter(([path])=>!hidden.has(path))));
           setRows(next);
           setExpanded("");
           return { filled, conflicts };
         }}
-        clearable={rows.some(r => !r.result && (r.checked || r.link || (adoptMatcher && r.choice && !r.entries[0].folder_id)))}
-        clear={() => setRows(old => old.map(r => r.result ? r : ({
+        clearable={active.some(r => !r.result && (r.checked || r.link || (adoptMatcher && r.choice && !r.entries[0].folder_id)))}
+        clear={() => setRows(old => old.map(r => r.result || hidden.has(r.path) ? r : ({
           ...r, checked: false, link: "", edited: true, error: undefined,
           choice: r.entries[0].folder_id ? r.choice : adoptMatcher ? "" : "manual",
         })))}
         tools={<>
           {detecting && <small>正在检测本地版本…</small>}
           {adoptMatcher && <button type="button" className="text-link" disabled={disabled}
-            onClick={() => setRows(rows.map(r => !r.result && r.recommended && !r.checked && r.matches[0] && !known.has(r.matches[0].id)
+            onClick={() => setRows(rows.map(r => !r.result && !hidden.has(r.path) && r.recommended && !r.checked && r.matches[0] && !known.has(r.matches[0].id)
               ? { ...r, choice: r.matches[0].id, checked: true, link: "", error: undefined } : r))}>选中高置信项</button>}
         </>}
         render={(row, editor) => {
+          if (!confirm && hidden.has(row.path)) return <>
+            <strong className="break-all">{row.path}</strong>
+            <small>{row.matches[0]?.title || "未识别"} · 本组已暂停</small>
+            <button type="button" className="text-link" onClick={()=>postpone(row)}>恢复到待处理</button>
+          </>;
           const id = directoryId(row);
           const match = row.matches.find(m => m.id === id);
           const entry = row.entries[0], locked = entry.folder_id;
@@ -203,6 +255,7 @@ function Directories({ scan, close, create, run, refresh, busy, host, before, af
                 {adoptMatcher && !locked && <adoptMatcher.Feedback root={root} path={row.path} busy={disabled} id={id}
                   reject={() => patch(row, { matches: row.matches.filter(m => m.id !== id), choice: "", link: "", checked: false, recommended: false })}/>}
                 <ActionBar>
+                  <button type="button" className="text-link" onClick={()=>postpone(row)}>本组稍后处理</button>
                   <button className="outline-btn" disabled={dirty.current} title={dirty.current ? "请先完成并刷新" : undefined} onClick={() => create(row.path)}>手动纳管</button>
                   {entry.is_dir && <button className="outline-btn" onClick={() => resolve(row.path)}>确认为分类</button>}
                   <button className="subtle" onClick={() => resolve(row.path, true)}>忽略</button>
@@ -214,7 +267,7 @@ function Directories({ scan, close, create, run, refresh, busy, host, before, af
         }}/>
     </div>
     {!working && <footer className="mt-4">
-      {!confirm && !dirty.current && ignoreAll && <button type="button" className="subtle mr-auto"
+      {!confirm && !dirty.current && !later.length && filter==="all" && ignoreAll && <button type="button" className="subtle mr-auto"
         disabled={disabled} onClick={ignoreAll}>忽略全部未纳管项</button>}
       {confirm ? <button className="outline-btn" disabled={disabled} onClick={() => setConfirm(false)}>返回预览</button>
         : dirty.current && <button className="outline-btn" disabled={disabled} onClick={finish}>完成并刷新</button>}

@@ -194,7 +194,8 @@ export default function App() {
       ? { ...current, sources: mergeSources(current.sources, incoming) } : current);
   });
   const count = scan ? discoveries(scan) : 0;
-  const summary = scan && registry.summaries.find(item => matches(item, { host }))?.format(scan) || String(count);
+  const discovery = registry.summaries.find(item => matches(item, { host }));
+  const summary = scan && discovery?.format(scan) || String(count);
   const dialog = popup?.kind === "extension" ? { host, id: popup.id, payload: popup.payload } : undefined;
   const ExtensionModal = dialog && registry.modals.find(item => item.id === dialog.id && matches(item, dialog))?.Component;
   useEffect(() => {
@@ -236,7 +237,7 @@ export default function App() {
             <RefreshCw className={busy ? "animate-spin" : ""}/><span>刷新</span>
           </button>
           {renderSlots(registry.toolbarActions, { host })}
-          {count > 0 && <button className="badge" aria-label={"新发现 (" + summary + ")"} title={"新发现 (" + summary + ")"} onClick={host.openDiscover}>
+          {discovery?.Component ? <discovery.Component host={host}/> : count > 0 && <button className="badge" aria-label={"新发现 (" + summary + ")"} title={"新发现 (" + summary + ")"} onClick={host.openDiscover}>
             <span className="truncate">新发现 ({summary})</span>
           </button>}
           <button className="primary" onClick={create}><Plus />新建资源</button>

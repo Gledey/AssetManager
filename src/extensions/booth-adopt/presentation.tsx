@@ -10,10 +10,11 @@ export function discoverySummary(scan: Scan) {
 }
 
 export function ToolbarAction({ host }: HostProps) {
-  const { busy } = host;
-  const open = () => host.openModal("booth-adopt:tasks");
-  return <button className="outline-btn toolbar-action" title="任务中心" aria-label="任务中心" disabled={busy} onClick={open}>
-    <ClipboardList/><span>任务中心</span>
+  const summary = host.scan && discoverySummary(host.scan);
+  const label = "待处理中心" + (summary ? " (" + summary + ")" : "");
+  return <button className={summary ? "badge" : "outline-btn toolbar-action"} title={label} aria-label={label}
+    disabled={host.busy} onClick={host.openDiscover}>
+    <ClipboardList/><span className="truncate">{label}</span>
   </button>;
 }
 

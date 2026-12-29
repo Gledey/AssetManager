@@ -1,6 +1,6 @@
 import "./batch.css";
 import { createElement } from "react";
-import { batchMatcher } from "virtual:modules";
+import { adoptMatcher, batchMatcher } from "virtual:modules";
 import { defineExtension, type ImportContext } from "../../core/extension";
 import { Workbench } from "./Workbench";
 import { BatchImport } from "./BatchImport";
@@ -18,7 +18,7 @@ function manualControls({ host, sources, chosen, attempt }: ImportContext) {
 export default defineExtension({
   id: "batch-import",
   discoveryWorkbenches: [{
-    id: "products", Component: Workbench, canHandle: scan => scan.untracked_dirs.length > 0,
+    id: "products", Component: Workbench, canHandle: scan => !!adoptMatcher || scan.untracked_dirs.length > 0,
   }],
   modals: [{ id: "batch-import:modal", Component: BatchImport }],
   // Resolve optional services only when the virtual registry has finished loading.

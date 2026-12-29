@@ -46,3 +46,25 @@ test("explicit placeholder conflicts do not become automatic on refresh",()=>{
   assert.equal(next.find(p=>p.id==="12345").title,product.title);
   assert.ok(next.every(p=>!p.confident));
 });
+
+import {directoryRow,discoveryGroups} from "../src/extensions/batch-import/directories.ts";
+import * as review from "../src/extensions/batch-import/review.ts";
+const hit={...product,score:99,confident:true};
+const row=(rel_path,matches=[hit])=>directoryRow([{rel_path,is_dir:true}],matches,!!matches[0]?.confident,true);
+test("review filters distinguish unknown, weak, conflicting and existing candidates",()=>{
+  const kind=matches=>review.reviewKind(row("A",matches),new Set(["12345"]));
+  const weak={...hit,score:60,confident:false};
+  assert.equal(kind([]),"unknown");
+  assert.equal(kind([{...hit,title:"BOOTH #12345"}]),"unknown");
+  assert.equal(kind([weak]),"weak");
+  assert.equal(kind([{...hit,confident:false},{...weak,id:"22222",score:94}]),"conflict");
+  assert.equal(kind([hit]),"existing");
+  assert.equal(review.reviewKind(row("B"),new Set()),"ready");
+});
+test("deferral protects all regrouped sources within their original category",()=>{
+  const rows=["a/v1","a/v2","b/v3"].map(p=>row(p));
+  const {active,later}=review.partitionRows(rows,new Set(["a/v1"]));
+  assert.deepEqual(later.map(r=>r.path),["a/v1","a/v2"]);
+  assert.deepEqual(discoveryGroups(active).flatMap(g=>g.members.map(m=>m.path)),["b/v3"]);
+  assert.equal(review.partitionRows(rows,new Set()).active.length,3);
+});

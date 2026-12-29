@@ -128,7 +128,7 @@ export interface ExtensionDefinition {
   cardTitleTransforms?: CardTitleTransform[];
   categoryResolvers?: CategoryResolver[];
   cardBadges?: View<BadgeProps>[];
-  discoverySummary?: Slot<HostProps> & { format: (scan: Scan) => string };
+  discoverySummary?: Slot<HostProps> & { Component?: ComponentType<HostProps>; format: (scan: Scan) => string };
   discoveryWorkbenches?: (View<WorkbenchProps & HostProps> & { canHandle: (scan: Scan) => boolean })[];
 }
 
