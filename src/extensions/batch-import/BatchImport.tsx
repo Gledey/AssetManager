@@ -10,7 +10,7 @@ import { mergeSummary } from "../../core/merge";
 import { BatchProgress, BatchTable } from "./BatchTable";
 import { importBatch } from "./importBatch";
 import { groupVersions } from "./versionGroups";
-import { fillRows, type Row } from "./mapping";
+import { alreadyManaged, fillRows, type Row } from "./mapping";
 
 interface BatchPayload {
   paths: string[];
@@ -78,7 +78,7 @@ export function BatchImport({ host, payload }: ModalProps) {
   function needsReview(row: Row) {
     const id = selected(row);
     return !row.result && (row.error || byId.get(id)?.collision ||
-      (!id && (row.choice === "manual" || !known.has(row.matches[0]?.id))));
+      (!id && (row.choice === "manual" || !alreadyManaged(row.matches[0], known))));
   }
   const unresolved = rows.filter(needsReview);
   const relative = (path: string) => root && path.toLowerCase().startsWith(root.toLowerCase())

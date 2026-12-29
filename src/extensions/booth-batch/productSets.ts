@@ -51,7 +51,7 @@ export function productSets(files: FileMatch[], independent?: ReadonlySet<string
   }
   for(const list of siblings.values()){
     const ids=new Set(list.flatMap(f=>f.matches[0]?.confident?[f.matches[0].id]:[]));
-    const disputed=ids.size>1 || (ids.size===1 && list.some(f=>
+    const disputed=list.some(f=>f.blocked?.some(id=>ids.has(id))) || ids.size>1 || (ids.size===1 && list.some(f=>
       !f.matches[0]?.confident && f.matches.some(m=>m.score>=61 && !ids.has(m.id))));
     if(disputed) {
       for(const file of list) add([file]);
@@ -66,9 +66,10 @@ export function productSets(files: FileMatch[], independent?: ReadonlySet<string
 
 // Keep the per-file candidates intact so splitting a group restores each choice.
 export function groupCandidates(files:FileMatch[]) {
+  const blocked=new Set(files.flatMap(f=>f.blocked??[]));
   const choices=new Map<string,Candidate>();
   for(const file of files) for(const match of file.matches){
-    if(!choices.has(match.id)) choices.set(match.id,match);
+    if(!blocked.has(match.id) && !choices.has(match.id)) choices.set(match.id,match);
   }
   return [...choices.values()].slice(0,10);
 }

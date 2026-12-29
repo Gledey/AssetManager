@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 
 import type { CoreHost } from "../../core/host";
 import { metaBoothLinks } from "../../core/metaLinks";
 import { itemId } from "../../core/itemId";
-import type { Row } from "../batch-import/mapping";
+import { alreadyManaged, type Row } from "../batch-import/mapping";
 import { useBoothAlias } from "../booth-picker/useBoothAlias";
 import { mergeProducts } from "../booth-picker/boothProducts";
 import { catalogService as catalog, searchService as nameSearch } from "virtual:modules";
@@ -43,7 +43,7 @@ export function Matcher({ host, paths, root, busy, ready, unresolved, known, set
       const inputs = paths.map((path, i) => {
         const hit = links.get(path);
         const matches = data[i] ?? [];
-        if (!hit) return { path, version: versions[i], matches };
+        if (!hit) return { path, version: versions[i], matches, blocked: evidence.current.get(path)?.dependency_ids };
         const { id, meta } = hit;
         const priority: Candidate = {
           id, title: meta.name || "BOOTH #" + id, shop: meta.author, aliases: [],
@@ -106,13 +106,15 @@ export function Matcher({ host, paths, root, busy, ready, unresolved, known, set
   return <>
       {search && <search.NameLookup paths={unresolved.filter(r=>!r.choice&&!r.edited).map(r=>r.path)} busy={busy} apply={data=>{
         if(busy)return;
-        setRows(old=>old.map(row=>{
-          if(row.result || row.choice || row.edited || known.has(row.matches[0]?.id)) return row;
-          const matches=search.rerank(row.path,row.matches,data,evidence.current.get(row.path),learned);
-          if(matches===row.matches)return row;
-          const top=matches[0];
-          const files=row.files.map(f=>({...f,matches:search.rerank(f.path,f.matches,data,evidence.current.get(f.path),learned)}));
-          return {...row,files,matches,choice:top?.confident&&!known.has(top.id)?top.id:""};
+        setRows(old=>old.flatMap(row=>{
+          if(row.result || row.choice || row.edited || alreadyManaged(row.matches[0],known)) return [row];
+          const updated=row.files.map(f=>({...f,matches:search.rerank(f.path,f.matches,data,evidence.current.get(f.path),learned)}));
+          if(updated.every((f,i)=>f.matches===row.files[i].matches))return [row];
+          return productSets(updated).map(files=>{
+            const matches=groupCandidates(files);
+            const top=matches[0];
+            return {...row,path:files[0].path,files,matches,choice:top?.confident&&!known.has(top.id)?top.id:""};
+          });
         }));
       }}/>}
       {lookup && <p className="note">{lookup} {!ready && <button className="text-link" type="button"

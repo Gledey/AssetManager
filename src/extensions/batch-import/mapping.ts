@@ -2,7 +2,11 @@ import { itemId } from "../../core/itemId.ts";
 import type { Candidate } from "../product";
 
 export interface BatchMappingEntry { file: string; url: string }
-export interface FileMatch { path: string; version: string; matches: Candidate[] }
+export interface FileMatch { path: string; version: string; matches: Candidate[]; blocked?: string[] }
+
+export function alreadyManaged(top: Candidate | undefined, known: Set<string>) {
+  return !!top?.confident && known.has(top.id);
+}
 export interface Row {
   edited?: boolean;
   path: string;
