@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod asset_format;
 mod booth;
 mod extensions;
 #[cfg(windows)]
@@ -39,12 +40,21 @@ fn allow_cover(app: &AppHandle, asset: &Asset) -> Result<()> {
     Ok(())
 }
 
+// Only advertise the companion shipped beside this executable. Never resolve via PATH.
+fn companion_path(exe: &std::path::Path) -> Option<String> {
+    let cli = exe.with_file_name("assetctl.exe");
+    let info = cli.symlink_metadata().ok()?;
+    (info.is_file() && info.len() > 0 && !index_store::link(&info))
+        .then(|| index_store::display(&cli))
+}
+
 #[tauri::command(async)]
 fn scan_library(state: Backend<'_>, app: AppHandle, regroup: Option<bool>) -> Reply<ScanResult> {
     run_store(state, |s| {
-        let result = s
+        let mut result = s
             .library()?
             .scan_with(extensions::scan_policy(regroup.unwrap_or(false)))?;
+        result.cli_path = std::env::current_exe().ok().and_then(|exe| companion_path(&exe));
         for asset in &result.assets {
             allow_cover(&app, asset)?
         }

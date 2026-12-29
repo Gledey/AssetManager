@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "assetmanager": {
+      "command": "C:/Tools/AssetManager/assetctl.exe",
+      "args": ["mcp", "--root", "D:/Assets"]
+    }
+  }
+}

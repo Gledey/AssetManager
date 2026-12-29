@@ -3,6 +3,7 @@ import { FolderOpen, Monitor, Moon, Sun } from "lucide-react";
 import { Modal, SegmentedControl, SettingsSection, ToggleRow } from "../ui";
 import { settingsPages, type HostProps } from "./extension";
 import { registry } from "./registry";
+import { CliSettings } from "./CliSettings";
 
 export const modes = [
   { value: "system", label: "跟随系统", Icon: Monitor },
@@ -99,6 +100,7 @@ export function SettingsModal({ host, choose, clearIgnored, theme, setTheme, pal
               <button className="outline-btn" disabled={busy || !scan.ignored_count} onClick={clearIgnored}>清除忽略列表</button>
             </div>
           </SettingsSection>
+          <CliSettings key={scan.library_root} exe={scan.cli_path} root={scan.library_root} />
           <SettingsSection title="导入设置">
             <ToggleRow checked={host.deleteSourceDefault} onChange={preference("deleteSourceDefault", setDeleteSourceDefault)}>
               导入后默认删除源资源（移入回收站）
