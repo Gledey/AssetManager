@@ -1,6 +1,6 @@
 import type { Asset, Scan } from "../../core/api";
 import { itemId } from "../../core/itemId.ts";
-import type { Role } from "./avatarFit.ts";
+import { roleList, states, type Fit, type Role } from "./avatarFit.ts";
 
 export const slots = {
   base:"素体", hair:"发型", dress:"衣服", shoes:"鞋子", accessory:"饰品",
@@ -9,16 +9,52 @@ export const slots = {
 export type Slot = keyof typeof slots;
 export const kinds = { folder:"收藏夹", smart:"智能分类", outfit:"搭配方案" };
 export type Kind = keyof typeof kinds;
+export type Rule = {
+  keyword:string; author:string; shop:string; include:string; exclude:string; any:boolean;
+  usage:"all"|"used"|"unused"; favorite:boolean; fit:"compatible"|"all"|Fit;
+};
+type Lookup=(asset:Asset,role:Role)=>Fit;
+const normalize=(s:string)=>s.normalize("NFKC").trim().toLowerCase();
+const tags=(s:string)=>normalize(s).split(/[,、\n]/).map(t=>t.trim()).filter(Boolean);
+export function shopName(a:Asset) {
+  if(!itemId(a.url)) return "";
+  const hostname=new URL(a.url).hostname;
+  return hostname==="booth.pm" ? "" : hostname;
+}
+
+function predicate(group:Group,lookup:Lookup,store:Wardrobe) {
+  const {role,rule:r}=group;
+  const words=normalize(r.keyword).split(/\s+/).filter(Boolean);
+  const include=tags(r.include),exclude=tags(r.exclude);
+  const author=normalize(r.author),shop=normalize(r.shop);
+  return (a:Asset)=>{
+    if(r.favorite && !store.starred(a)) return false;
+    if(r.usage!=="all" && (r.usage==="used")!==!!store.lastUsed(a)) return false;
+    if(author && normalize(a.author)!==author) return false;
+    if(shop && shopName(a)!==shop) return false;
+    if(role && r.fit!=="all") {
+      const state=lookup(a,role);
+      if(r.fit==="compatible" ? state==="unknown" || state==="unsupported" : state!==r.fit) return false;
+    }
+    const labels=new Set(a.tags.map(normalize));
+    if(exclude.some(t=>labels.has(t))) return false;
+    if(include.length && !(r.any ? include.some(t=>labels.has(t)) : include.every(t=>labels.has(t)))) return false;
+    const haystack=normalize([a.name,a.alias,a.author,a.description,a.rel_path,a.url,...a.tags].join(" "));
+    return words.every(w=>haystack.includes(w));
+  };
+}
+
 type Ref = { key:string; name:string };
 export type Group = {
   id:string; kind:Kind; name:string; members:(Ref & {slot:Slot})[];
-  role:Role | ""; note:string; image:string;
+  role:Role | ""; rule:Rule; note:string; image:string;
 };
 type Snapshot = { favorites:Ref[]; usage:Record<string,number>; groups:Group[] };
 type StorageApi = Pick<Storage,"getItem"|"setItem">;
 
 export function emptyGroup(kind:Kind,name=""):Group {
-  return {id:crypto.randomUUID(), kind, name, members:[], role:"", note:"", image:""};
+  return {id:crypto.randomUUID(), kind, name, members:[], role:"", note:"", image:"",
+    rule:{keyword:"",author:"",shop:"",include:"",exclude:"",any:false,usage:"all",favorite:false,fit:"compatible"}};
 }
 export function identity(a:Asset) {
   const id=itemId(a.url);
@@ -33,7 +69,11 @@ function valid(data:Snapshot) {
     && data.usage && typeof data.usage==="object" && !Array.isArray(data.usage)
     && Object.values(data.usage).every(Number.isFinite)
     && Array.isArray(data.groups) && data.groups.every(g=>g && text(g.id) && text(g.name)
-      && Object.hasOwn(kinds,g.kind) && text(g.role) && text(g.note) && text(g.image)
+      && Object.hasOwn(kinds,g.kind) && (!g.role || roleList.includes(g.role))
+      && g.rule && [g.rule.keyword,g.rule.author,g.rule.shop,g.rule.include,g.rule.exclude].every(text)
+      && ["all","used","unused"].includes(g.rule.usage) && typeof g.rule.any==="boolean"
+      && typeof g.rule.favorite==="boolean" && (["compatible","all"].includes(g.rule.fit) || Object.hasOwn(states,g.rule.fit))
+      && text(g.note) && text(g.image)
       && (!g.image || g.image.startsWith("data:image/jpeg;base64,"))
       && Array.isArray(g.members) && g.members.every(m=>validRef(m) && Object.hasOwn(slots,m.slot)));
 }
@@ -130,25 +170,33 @@ export class Wardrobe {
   }
 
   // Apply virtual collections after the grid's category, safety, search and role filters.
-  arrange(visible:Asset[],now=Date.now()) {
-    if(!this.active) return visible;
-    const group=this.group();
+  arrange(visible:Asset[],now=Date.now(),lookup:Lookup=()=>"unknown",active=this.active) {
+    if(!active) return visible;
+    const group=this.group(active);
+    const match=group?.kind==="smart" ? predicate(group,lookup,this) : undefined;
     const members=new Set((group?.members ?? this.favorites).map(m=>m.key));
     const seen=new Set<string>();
     const items=visible.filter(a=>{
       const key=identity(a);
       if(seen.has(key)) return false;
-      if(this.active==="used") {
+      if(match) {
+        if(!match(a)) return false;
+      } else if(active==="used") {
         if(!this.lastUsed(a)) return false;
-      } else if(this.active==="new") {
+      } else if(active==="new") {
         const age=now-Date.parse(a.created_at);
         if(!(age>=0 && age<=30*86400000)) return false;
       } else if(!members.has(key)) return false;
       seen.add(key);
       return true;
     });
-    if(this.active==="used") items.sort((a,b)=>this.lastUsed(b)-this.lastUsed(a));
-    if(this.active==="new") items.sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
+    if(group?.kind==="outfit") {
+      const order=Object.keys(slots);
+      const ranks=new Map(group.members.map(m=>[m.key,order.indexOf(m.slot)]));
+      items.sort((a,b)=>ranks.get(identity(a))!-ranks.get(identity(b))!);
+    }
+    if(active==="used") items.sort((a,b)=>this.lastUsed(b)-this.lastUsed(a));
+    if(active==="new") items.sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
     return items;
   }
 }

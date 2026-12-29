@@ -38,3 +38,31 @@ test("failed saves and unreadable snapshots preserve the original",()=>{
   const bad=new Wardrobe("one",{getItem:()=>'{"groups":[null]}',setItem:()=>writes++});
   assert.equal(bad.save(emptyGroup("folder","X")),false);assert.equal(writes,0);
 });
+
+test("saved rules follow new matches and support multilingual words, exact shop and tag combinations",()=>{
+  const s=memory(),w=new Wardrobe("x",s),g=emptyGroup("smart","Style");
+  Object.assign(g.rule,{keyword:"ＤＲＥＳＳ 夏日",author:"atelier",shop:"shop.booth.pm",include:"衣装，夏",exclude:"旧版"});
+  w.save(g);
+  const reopened=new Wardrobe("x",s);reopened.select(g.id);
+  const c={...a,url:"https://shop.booth.pm/items/999",tags:["衣装"]};
+  assert.deepEqual(reopened.arrange([c,a]),[a]);
+  g.rule.any=true;reopened.save(g);
+  assert.deepEqual(reopened.arrange([c,a]),[c,a]);
+  assert.deepEqual(reopened.arrange([{...a,tags:["夏","旧版"]},{...a,author:"Studio"},{...a,url:"https://othershop.booth.pm/items/123"}]),[]);
+});
+test("local fit, overrides, favorites and unused combine dynamically before deduplication",()=>{
+  const w=new Wardrobe("one",memory()),g=emptyGroup("smart","Local");
+  g.role="Shinano";Object.assign(g.rule,{fit:"local",favorite:true,usage:"unused"});
+  w.save(g);w.select(g.id);
+  const view=()=>w.arrange([a,moved,b],Date.now(),(asset,r)=>asset===moved && r==="Shinano"?"local":"listed");
+  assert.deepEqual(view(),[]);w.favorite(a);
+  assert.deepEqual(view(),[moved]);w.use(a);assert.deepEqual(view(),[]);
+  assert.equal(w.assign(g.id,a,"other"),false);
+});
+test("outfits order by slot, and stale writes cannot replace another view",()=>{
+  const s=memory(),w=new Wardrobe("y",s),other=new Wardrobe("y",s);
+  const g=emptyGroup("outfit","Look");
+  w.save(g);w.assign(g.id,b,"shoes");w.assign(g.id,a,"base");w.select(g.id);
+  assert.deepEqual(w.arrange([b,a]),[a,b]);
+  assert.equal(other.favorite(b),false);assert.ok(other.warning);
+});
