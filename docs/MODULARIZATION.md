@@ -55,7 +55,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 | `bundled-font` | 无 | 是 | — | 纯前端 | 全局内嵌思源黑体 SC 可变字体（OFL-1.1），零 Rust 依赖 |
 | `archive-export` | 无 | 是 | — | `zip` | 资源卡片右键导出平铺 ZIP（去 `created_at`）、非阻塞进度胶囊与定位选中文件（`export_asset_archive`、`reveal_exported_archive`） |
 | `booth-catalog` | 无 | 是 | `catalogService` | `windows-sys`、`flate2`、`sha2` | 离线目录同步、凭据、编号核验、详情补取（4 命令） |
-| `booth-picker` | 无 | 是 | — | — | 本机商品线索、Worker 匹配、别名与反馈、角色适配与文件分类（`booth_clues`、`batch_clues`、`inspect_asset_files`） |
+| `booth-picker` | 无 | 是 | — | — | 本机商品线索、Worker 匹配、别名与反馈、角色适配、文件分类、智能集合与搭配方案（`booth_clues`、`batch_clues`、`inspect_asset_files`） |
 | `archive-clues` | `booth-picker` | 否（纯 Rust） | — | `flate2`、`zip` | 只读压缩包与 UnityPackage 线索提取（0 新增命令） |
 | `batch-import` | 无 | 是 | — | — | 手动批量导入、版本分组、合并、移动纳管与 TOML 映射表（`export_batch_mapping`、`import_batch_mapping`） |
 | `booth-batch` | `batch-import`、`booth-picker` | 是 | `batchMatcher` | — | 自动匹配、下载目录拆分（`split_booth_folder`） |

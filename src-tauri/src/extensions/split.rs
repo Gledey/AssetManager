@@ -333,6 +333,8 @@ fn benchmark_avatar_files() {
         let hints = super::asset_files::inspect(&path, cover.as_deref(), &|| Instant::now() < deadline);
         let row = serde_json::json!({
             "name": meta.name, "tags": meta.tags, "url": meta.url,
+            "author": meta.author, "created_at": meta.created_at, "alias": meta.alias,
+            "description": meta.description,
             "rel_path": path.strip_prefix(&root).unwrap(), "inventory": hints
         });
         println!("FIT_JSON={row}");
