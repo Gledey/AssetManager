@@ -299,3 +299,29 @@ fn benchmark_batch_clues() {
         .collect();
     println!("BATCH_JSON={}", serde_json::to_string(&rows).unwrap());
 }
+
+#[test]
+#[ignore = "read-only compatibility benchmark, requires ASSET_BENCH_ROOT"]
+fn benchmark_avatar_files() {
+    use crate::metadata;
+    use std::time::{Duration, Instant};
+
+    let root = PathBuf::from(std::env::var_os("ASSET_BENCH_ROOT").unwrap());
+    let mut paths = Vec::new();
+    visit(&root, 3, false, &mut paths, &mut 20000).unwrap();
+    paths.sort();
+    let mut count = 0;
+    for path in paths {
+        let Some((doc, meta)) = metadata::read_direct_meta(&path) else { continue };
+        let cover = metadata::active_cover(&path, &doc);
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let hints = super::asset_files::inspect(&path, cover.as_deref(), &|| Instant::now() < deadline);
+        let row = serde_json::json!({
+            "name": meta.name, "tags": meta.tags, "url": meta.url,
+            "rel_path": path.strip_prefix(&root).unwrap(), "inventory": hints
+        });
+        println!("FIT_JSON={row}");
+        count += 1;
+    }
+    assert!(count > 0);
+}

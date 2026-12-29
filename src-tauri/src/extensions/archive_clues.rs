@@ -7,6 +7,7 @@ use std::{
 
 #[derive(Default)]
 pub(super) struct Hints {
+    pub members: Vec<String>,
     pub names: Vec<String>,
     pub documents: Vec<(String, Vec<u8>)>,
 }
@@ -18,6 +19,16 @@ fn document(name: &str) -> bool {
 }
 
 fn name_hint(c: &mut Hints, path: &str) {
+    if c.members.len() < 64
+        && path.len() <= 512
+        && !path.ends_with('/')
+        && !path.starts_with(['/', '\\'])
+        && !path.contains(':')
+        && !path.split(['/', '\\']).any(|part| part == "..")
+        && !path.chars().any(char::is_control)
+    {
+        c.members.push(path.to_owned());
+    }
     let leaf = path.rsplit(['/', '\\']).next().unwrap_or("").trim();
     let ext = leaf.rsplit('.').next().unwrap_or("").to_lowercase();
     if matches!(
@@ -100,7 +111,7 @@ fn unity(
                     .rsplit('/')
                     .next()
                     .unwrap_or("");
-                name_hint(c, leaf);
+                name_hint(c, path.trim_matches(['\0', '\n', '\r']));
                 if document(leaf) {
                     names.insert(guid.to_owned(), leaf.to_owned());
                 }
@@ -264,6 +275,7 @@ fn read_zip_and_unity_without_extracting() {
         );
         if name.ends_with(".zip") {
             assert_eq!(c.names, ["BlueDress.prefab"]);
+            assert!(c.members.contains(&"BlueDress.prefab".to_owned()));
         }
     }
 }
