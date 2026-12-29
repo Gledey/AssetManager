@@ -67,8 +67,7 @@ export function AssetGrid(p: Props) {
     (parent(a.rel_path) === p.path || (p.include && (!p.path || a.rel_path.startsWith(p.path + "/")))) &&
     (!query || [a.name, a.alias, leaf(a.rel_path), a.description, a.url, a.author, a.version, ...a.tags]
       .some(s => s.toLowerCase().includes(query))));
-  const visible = filtered.filter(asset => filters.every(slot=>slot.accepts({host,asset})));
-  const narrowing = query || p.adult !== "all" || filtered.length !== visible.length;
+  let visible = filtered.filter(asset => filters.every(slot=>slot.accepts?.({host,asset}) ?? true));
   visible.sort((a, b) => {
     if (p.sort === "published_at") {
       const left = Date.parse(a.published_at), right = Date.parse(b.published_at);
@@ -79,6 +78,8 @@ export function AssetGrid(p: Props) {
       : (Date.parse(a[p.sort]) || 0) - (Date.parse(b[p.sort]) || 0);
     return p.descending ? -diff : diff;
   });
+  for (const slot of filters) if (slot.arrange) visible = slot.arrange(host, visible);
+  const narrowing = query || p.adult !== "all" || filtered.length !== visible.length;
   const hasLink = ({ asset }: AssetMenu) => !!asset.url.trim();
   const entries: MenuItem<AssetMenu>[] = [
     { id: "link", label: "打开链接", group: "open", order: 5, Icon: Link2, when: hasLink,
@@ -144,6 +145,7 @@ export function AssetGrid(p: Props) {
             </div>
           </button>
           <div className="card-actions">
+            {renderSlots(registry.cardActions,{host,asset:a})}
             <button className="icon" title="在资源管理器中打开" aria-label="在资源管理器中打开" onClick={e => {
               e.stopPropagation();
               p.run(() => api.explore(a.rel_path));

@@ -160,7 +160,7 @@ export default function App() {
   const merge = useMergeConflicts();
   const paths = scan ? categories(scan.tree) : [];
   const host: CoreHost = {
-    ...files, scan, root: scan?.library_root ?? "", activeCategory: path, selectedAsset: detail,
+    ...files, scan, root: scan?.library_root ?? "", activeCategory: path, adult, selectedAsset: detail,
     busy, revision, deleteSourceDefault, run, refresh, notify,
     resolveMergeConflicts: merge.resolveMergeConflicts,
     suggestCategory: preview => suggestCategory(registry.categoryResolvers, host, { ...preview, paths }),

@@ -23,6 +23,7 @@ export type CoreHost = Readonly<typeof files & {
   scan?: Scan;
   root: string;
   activeCategory: string;
+  adult: "all" | "hide" | "only";
   selectedAsset?: Detail;
   busy: boolean;
   revision: number;

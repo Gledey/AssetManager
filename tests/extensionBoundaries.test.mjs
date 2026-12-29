@@ -330,3 +330,18 @@ test("drop handlers can decline, intercept once, or fall through to the current 
   assert.deepEqual(drop("main", ["a"]), ["pass", "take", "last", "main"]);
   assert.deepEqual(drop("create", ["a", "b"]), ["create"]);
 });
+
+test("item usage is emitted once after a successful open only",async()=>{
+  const {openAssetItem}=await import("../src/core/extension.ts");
+  const calls=[],asset={rel_path:"Dress"};
+  const {itemOpened}=assemble([{id:"sample",itemOpened:[
+    {id:"used",record:ctx=>calls.push(ctx.asset.rel_path)},
+    {id:"hidden",when:()=>false,record:()=>calls.push("hidden")}
+  ]}]);
+  const host={api:{open:async()=>{throw Error("cancelled")}}};
+  await assert.rejects(openAssetItem(itemOpened,{asset,host},"Dress/file"),/cancelled/);
+  assert.deepEqual(calls,[]);
+  host.api.open=async path=>calls.push(path);
+  await openAssetItem(itemOpened,{asset,host},"Dress/file");
+  assert.deepEqual(calls,["Dress/file","Dress"]);
+});

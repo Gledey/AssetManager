@@ -92,6 +92,7 @@ export class Wardrobe {
   private storage:StorageApi;
   private raw:string|null=null;
   private locked=false;
+  private stars=new Set<string>();
   private data:Snapshot={favorites:[],usage:{},groups:[]};
 
   constructor(root:string,storage:StorageApi) {
@@ -103,6 +104,7 @@ export class Wardrobe {
         const value=JSON.parse(this.raw);
         if(!valid(value)) throw Error();
         this.data=value;
+        this.stars=new Set(this.favorites.map(f=>f.key));
       }
     } catch {
       this.warning="无法读取本机收藏数据，已停止写入以保留原记录";
@@ -122,6 +124,7 @@ export class Wardrobe {
       const raw=JSON.stringify(next);
       this.storage.setItem(this.key,raw);
       this.data=next;
+      if(changes.favorites) this.stars=new Set(this.favorites.map(f=>f.key));
       this.raw=raw;
       this.warning="";
     } catch {
@@ -148,7 +151,10 @@ export class Wardrobe {
     if(this.active===id) this.select("");
     return true;
   }
-  member(id:string,a:Asset){return this.group(id)?.members.find(m=>m.key===identity(a));}
+  member(id:string,a:Asset){
+    const key=identity(a);
+    return this.group(id)?.members.find(m=>m.key===key);
+  }
   assign(id:string,a:Asset,slot:Slot|null) {
     const g=this.group(id);
     if(!g || g.kind==="smart") return false;
@@ -156,9 +162,10 @@ export class Wardrobe {
     if(slot) members.push({...ref(a),slot});
     return this.save({...g,members});
   }
-  starred(a:Asset){return this.favorites.some(f=>f.key===identity(a));}
+  starred(a:Asset){return this.stars.has(identity(a));}
   favorite(a:Asset) {
-    const favorites=this.starred(a) ? this.favorites.filter(f=>f.key!==identity(a)) : [...this.favorites,ref(a)];
+    const key=identity(a);
+    const favorites=this.stars.has(key) ? this.favorites.filter(f=>f.key!==key) : [...this.favorites,ref(a)];
     return this.commit({favorites});
   }
   lastUsed(a:Asset){return this.data.usage[identity(a)];}
