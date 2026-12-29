@@ -307,8 +307,23 @@ fn benchmark_avatar_files() {
     use std::time::{Duration, Instant};
 
     let root = PathBuf::from(std::env::var_os("ASSET_BENCH_ROOT").unwrap());
+    // Legacy records can sit below a numbered folder, unlike unregistered downloads.
     let mut paths = Vec::new();
-    visit(&root, 3, false, &mut paths, &mut 20000).unwrap();
+    let mut folders = vec![root.clone()];
+    while let Some(dir) = folders.pop() {
+        let info = dir.symlink_metadata().unwrap();
+        if link(&info) || !info.is_dir() { continue; }
+        if dir.join(metadata::MARKER).try_exists().unwrap() {
+            paths.push(dir);
+            continue;
+        }
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_dir() {
+                folders.push(entry.path());
+            }
+        }
+    }
     paths.sort();
     let mut count = 0;
     for path in paths {
