@@ -410,6 +410,8 @@ fn main() {
             extensions::archive_export::export_asset_archive,
             #[cfg(feature = "archive-export")]
             extensions::archive_export::reveal_exported_archive,
+            #[cfg(feature = "disk-analysis")]
+            extensions::disk::analyze_disk,
             #[cfg(feature = "batch-import")]
             extensions::batch_mapping::export_batch_mapping,
             #[cfg(feature = "batch-import")]

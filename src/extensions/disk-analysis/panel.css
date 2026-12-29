@@ -1,0 +1,22 @@
+.disk-panel { font-size:13px; line-height:1.6 }
+.disk-panel small { display:block; overflow-wrap:anywhere }
+.disk-summary { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:14px 0 8px }
+.disk-summary div { background:var(--hover); border-radius:10px; padding:12px; font-size:12px }
+.disk-summary strong { display:block; font-size:19px; line-height:1.6; font-variant-numeric:tabular-nums }
+.disk-summary div:last-child { background:var(--tint); color:var(--green) }
+.disk-tabs,.disk-search { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:12px 0 }
+.disk-tabs { border-bottom:1px solid var(--line) }
+.disk-tabs button { padding:6px 8px; border-bottom:2px solid transparent }
+.disk-tabs button[aria-pressed=true] { color:var(--green); border-color:currentColor; font-weight:600 }
+.disk-search { justify-content:space-between }
+.disk-search label { display:flex; gap:6px; align-items:center }
+.disk-search input[type=search] { flex:1; min-width:140px; height:34px }
+.disk-list { max-height:38vh; overflow:auto; margin-top:10px; padding-right:6px }
+.disk-list details,.disk-meter { padding:9px 0; border-bottom:1px solid var(--line) }
+.disk-list summary { cursor:pointer; overflow-wrap:anywhere }
+.disk-list strong { float:right; color:var(--green); font-variant-numeric:tabular-nums }
+.disk-list summary:after { content:""; display:table; clear:both }
+.disk-path { display:flex; align-items:center; padding:8px 10px; gap:4px; border-radius:6px; background:var(--hover); margin:7px 0; font-size:12px }
+.disk-path div { flex:1; overflow-wrap:anywhere }
+.disk-path .icon { flex-shrink:0 }
+.disk-panel progress { display:block; width:100%; margin:6px 0; accent-color:var(--green); height:8px }

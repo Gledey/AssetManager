@@ -10,13 +10,14 @@ export const modules = {
   "batch-import":  { requires: [], entry: true },
   "booth-batch":   { requires: ["batch-import", "booth-picker"], entry: true, service: "batchMatcher" },
   "booth-adopt":   { requires: ["batch-import", "booth-picker"], entry: true, service: "adoptMatcher" },
+  "disk-analysis": { requires: [], entry: true },
   "name-search":   { requires: ["booth-picker", "booth-catalog"], entry: true, service: "searchService" },
 };
 
 const presets = {
   core: [],
   lite: ["archive-export", "auto-category", "batch-import", "bundled-font", "title-cleaner"],
-  standalone: ["archive-clues", "archive-export", "auto-category", "batch-import", "booth-adopt", "booth-batch", "booth-picker", "bundled-font", "title-cleaner"],
+  standalone: ["archive-clues", "archive-export", "auto-category", "batch-import", "booth-adopt", "booth-batch", "booth-picker", "bundled-font", "disk-analysis", "title-cleaner"],
   full: Object.keys(modules),
 };
 

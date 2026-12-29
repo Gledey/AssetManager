@@ -13,7 +13,7 @@ fn main() {
         println!("cargo:rerun-if-changed={MANIFEST}");
         let frontend =
             fs::read_to_string(MANIFEST).expect("missing dist/modules.txt: run pnpm build");
-        const EXTENSIONS: [&str; 8] = [
+        const EXTENSIONS: [&str; 9] = [
             "archive-clues",
             "archive-export",
             "batch-import",
@@ -21,6 +21,7 @@ fn main() {
             "booth-batch",
             "booth-catalog",
             "booth-picker",
+            "disk-analysis",
             "name-search",
         ];
         let enabled: Vec<_> = EXTENSIONS

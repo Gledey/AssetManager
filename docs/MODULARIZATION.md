@@ -53,6 +53,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 | `title-cleaner` | 无 | 是 | — | 纯前端 | 卡片标题净化、多脚本预设、拖放载入与试运行 |
 | `auto-category` | 无 | 是 | — | 纯前端 | 单件及批量导入分类推荐、中/日/英关键词脚本、多预设与试运行 |
 | `bundled-font` | 无 | 是 | — | 纯前端 | 全局内嵌思源黑体 SC 可变字体（OFL-1.1），零 Rust 依赖 |
+| `disk-analysis` | 无 | 是 | — | `sha2`、`zip`、`windows-sys` | 只读清点、逐字节核对重复与 ZIP、磁盘占用估算（`analyze_disk`） |
 | `archive-export` | 无 | 是 | — | `zip` | 资源卡片右键导出平铺 ZIP（去 `created_at`）、非阻塞进度胶囊与定位选中文件（`export_asset_archive`、`reveal_exported_archive`） |
 | `booth-catalog` | 无 | 是 | `catalogService` | `windows-sys`、`flate2`、`sha2` | 离线目录同步、凭据、编号核验、详情补取（4 命令） |
 | `booth-picker` | 无 | 是 | — | — | 本机商品线索、Worker 匹配、别名与反馈（`booth_clues`、`batch_clues`） |
@@ -67,7 +68,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 ## 3. 编译期裁剪与双端同步机制
 
 1. **单源依赖闭包（`scripts/modules.mjs`）**：
-   - `resolveModules(input)` 展开预设或自定义列表，补齐依赖、去重并排序。`core` 和空串仅启用核心。`lite` 启用 `archive-export,auto-category,batch-import,bundled-font,title-cleaner`。`standalone` 在 `lite` 基础上增加 `archive-clues,booth-adopt,booth-batch,booth-picker`。省略输入、`full` 和 `extensions` 启用全部 11 项。预设不能与扩展名混拼，未知名称、空列表项和缺少消费端的 `name-search` 均会报错。
+   - `resolveModules(input)` 展开预设或自定义列表，补齐依赖、去重并排序。`core` 和空串仅启用核心。`lite` 启用 `archive-export,auto-category,batch-import,bundled-font,title-cleaner`。`standalone` 在 `lite` 基础上增加 `archive-clues,booth-adopt,booth-batch,booth-picker,disk-analysis`。省略输入、`full` 和 `extensions` 启用全部 12 项。预设不能与扩展名混拼，未知名称、空列表项和缺少消费端的 `name-search` 均会报错。
    - `buildPlan(input)` 的 `enabled` 和 `selection` 含全部选中模块。`rustModules(enabled)` 排除标记为 `rust: false` 的纯前端扩展，得到 `cargoFeatures`。`cargoArgs` 仅根据这些特性组装。`core` 只传 `--no-default-features`，`lite` 还传 `--features archive-export,batch-import`，纯前端模块无需在 Cargo 中占位。
    - `registrySource(enabled)` 为 Vite 虚拟模块 `virtual:modules` 生成**纯静态导入**（严禁动态 `import()` 遗留独立 chunk）：
      - `extensions`：仅包含已启用前端扩展的 `ExtensionDefinition` 冻结数组；
@@ -75,7 +76,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
      - 可选服务常量（如 `batchMatcher`、`catalogService`、`searchService`）：启用时 `export * as <service> from ".../service.ts"`，未启用时 `export const <service> = undefined;`。
    - `styleSources(enabled)` 替换 `src/styles.css` 中的 `/* module sources */`，仅生成 `core`、`ui` 与已启用前端扩展目录的 Tailwind v4 `@source`，彻底杜绝未启用模块的样式泄漏。
 2. **前后端构建一致性门禁（`src-tauri/build.rs`）**：
-   - Vite 构建产出 `dist/modules.txt`；非开发态嵌入前端资源时，`build.rs` 按 8 项 Rust 白名单提取、去重并排序，再与 Cargo 实际启用的特性比对，不一致直接中止编译。
+   - Vite 构建产出 `dist/modules.txt`；非开发态嵌入前端资源时，`build.rs` 按 9 项 Rust 白名单提取、去重并排序，再与 Cargo 实际启用的特性比对，不一致直接中止编译。
 3. **常用构建与审计命令**：
    ```powershell
    pnpm build:modules core                                       # 仅构建纯 Core 前端
@@ -89,7 +90,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 
 ### Windows x64 便携版发布
 
-`.github/workflows/release.yml` 在单个 Windows 作业中先运行类型检查、Node 测试和四组 Rust 锁定测试（含零扩展 Core）。随后依次构建 `lite`（31 条命令）、`standalone`（38 条）和 `full`（43 条）。每次构建后立即核对预设、审计并打包，避免下一次构建覆盖当前 EXE。独立版包含本机识别、压缩包线索、批量导入、移动纳管和历史任务中心，去掉远程商品数据库和联网名称补查。三个版本获取 BOOTH 商品详情时都需要联网。
+`.github/workflows/release.yml` 在单个 Windows 作业中先运行类型检查、Node 测试和四组 Rust 锁定测试（含零扩展 Core）。随后依次构建 `lite`（31 条命令）、`standalone`（39 条）和 `full`（44 条）。每次构建后立即核对预设、审计并打包，避免下一次构建覆盖当前 EXE。独立版包含本机识别、压缩包线索、批量导入、移动纳管和历史任务中心，去掉远程商品数据库和联网名称补查。三个版本获取 BOOTH 商品详情时都需要联网。
 
 推送 `v*` 标签或手动触发均生成三份 Actions 构件。仅在 `v*` 标签上发布 GitHub Release。文件名为 `AssetManager-<ref>-windows-x64-<variant>-portable.zip`，分支名中的 `/` 会替换为 `-`。包内放入 `AssetManager.exe` 与仓库中的 `README.md`、`LICENSE`、`THIRD_PARTY_LICENSES.md`。
 
@@ -116,7 +117,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 
 ### 4.3 同商品合并导入
 
-全量共 43 条命令。`read_meta_info` 与 `read_script_file`（配合原生 `ScriptDrop` 30 秒单次拖放令牌）属于 Core。单件与批量共用 `src/core/metaLinks.ts` 的链接选择与路径映射。扩展须尊重 `ctx.probing`，优先使用来源直属描述的 BOOTH 链接。目录拆分遇到直属标记就停止。外部单目录的解包、版本检测、个人字段继承与合并回收均由 Rust Core 实现。
+全量共 44 条命令。`read_meta_info` 与 `read_script_file`（配合原生 `ScriptDrop` 30 秒单次拖放令牌）属于 Core。单件与批量共用 `src/core/metaLinks.ts` 的链接选择与路径映射。扩展须尊重 `ctx.probing`，优先使用来源直属描述的 BOOTH 链接。目录拆分遇到直属标记就停止。外部单目录的解包、版本检测、个人字段继承与合并回收均由 Rust Core 实现。
 
 `adopt_booth_group`、`check_merge_conflicts` 与 `merge_into_asset` 是所有版本常驻的 Core 命令。`src/core/itemId.ts` 提供 `findDuplicateInCategory` 和 `findOtherDuplicates`，按 BOOTH 编号和完整父路径查找。`CreateAssetModal` 统一显示单件重复提示，识别扩展仅提供候选与别名。手填链接和数据库识别复用 `submitBooth`，手动录入可改名独立新建。
 

@@ -35,6 +35,7 @@ if (!enabled("booth-batch")) {
   }
 }
 for (const [id, marker] of Object.entries({
+  "disk-analysis": "磁盘分析",
   "archive-export": "导出压缩包",
   "title-cleaner": "卡片标题净化", "auto-category": "自动分类识别",
   "booth-picker": "本地商品识别", "booth-batch": "批量识别商品",
@@ -60,7 +61,7 @@ if (!enabled("booth-catalog")) {
 }
 const handlers = readFileSync("src-tauri/src/main.rs", "utf8").split("generate_handler![")[1].split("])")[0];
 const commands = [...handlers.matchAll(/(?:#\[cfg\(feature = "([\w-]+)"\)\]\s*)?(?:extensions::\w+::)?(\w+)\s*(?:,|$)/g)];
-assert.equal(commands.length, 43);
+assert.equal(commands.length, 44);
 assert.equal(commands.filter(([, feature]) => !feature).length, 27);
 for (const command of ["read_script_file", "read_meta_info", "adopt_booth_group", "check_merge_conflicts", "merge_into_asset"]) {
   assert.ok(commands.some(([, feature, name]) => !feature && name === command));

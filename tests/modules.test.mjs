@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildPlan, modules, registrySource, resolveModules, rustModules, styleSources } from "../scripts/modules.mjs";
 
-test("full includes eleven modules, lite includes archive export, manual batch import and web extensions and core is empty", () => {
+test("full includes twelve modules, lite includes archive export, manual batch import and web extensions and core is empty", () => {
   const full = Object.keys(modules).sort();
-  assert.equal(full.length, 11);
+  assert.equal(full.length, 12);
   for (const preset of [undefined, "full", "extensions"]) {
     assert.deepEqual(resolveModules(preset), full);
   }
@@ -31,7 +31,7 @@ test("full includes eleven modules, lite includes archive export, manual batch i
 });
 
 test("standalone enables all local extensions and excludes both catalog services", () => {
-  const cargoFeatures = ["archive-clues", "archive-export", "batch-import", "booth-adopt", "booth-batch", "booth-picker"];
+  const cargoFeatures = ["archive-clues", "archive-export", "batch-import", "booth-adopt", "booth-batch", "booth-picker", "disk-analysis"];
   const enabled = [...cargoFeatures, "auto-category", "bundled-font", "title-cleaner"].sort();
   const selection = enabled.join(",");
   assert.deepEqual(buildPlan("standalone"), {
@@ -103,7 +103,7 @@ test("Cargo feature declarations match the build manifest", () => {
   const features = Object.fromEntries([...section.matchAll(/^([\w-]+)\s*=\s*(\[.*\])/gm)]
     .map(([, id, list]) => [id, JSON.parse(list).filter(dep => !dep.startsWith("dep:")).sort()]));
   assert.deepEqual(features.default, ["extensions"]);
-  assert.equal(features.extensions.length, 8);
+  assert.equal(features.extensions.length, 9);
   assert.deepEqual(features.extensions, rustModules(resolveModules()));
   for (const [id, { requires }] of Object.entries(modules)) {
     if (modules[id].rust === false) assert.equal(features[id], undefined);

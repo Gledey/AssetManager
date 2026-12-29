@@ -1,5 +1,7 @@
 #[cfg(feature = "booth-adopt")]
 mod adoption;
+#[cfg(feature = "disk-analysis")]
+pub(crate) mod disk;
 #[cfg(feature = "archive-clues")]
 mod archive_clues;
 #[cfg(feature = "archive-export")]

@@ -573,7 +573,7 @@ Tauri 启动前运行 `pnpm dev`，开发服务使用固定端口 1420。只运�
 
 ### 按模块构建
 
-Core 保留单件 BOOTH 流程、文件夹封面、版本检测、同名合并与直属 `_meta.toml` 读取等核心能力；11 项扩展在编译期按需选择。`pnpm build`、`pnpm tauri dev` 和 `pnpm tauri build` 默认全量。需要指定模块时从仓库根使用以下入口，逗号列表在 PowerShell 中加引号。
+Core 保留单件 BOOTH 流程、文件夹封面、版本检测、同名合并与直属 `_meta.toml` 读取等核心能力；12 项扩展在编译期按需选择。`pnpm build`、`pnpm tauri dev` 和 `pnpm tauri build` 默认全量。需要指定模块时从仓库根使用以下入口，逗号列表在 PowerShell 中加引号。
 
 ```powershell
 pnpm build:modules core
@@ -585,19 +585,20 @@ pnpm desktop:build full
 node scripts/audit-modules.mjs full
 ```
 
-`build:modules` 只构建前端，`desktop:dev` 和 `desktop:build` 同步传入 Vite 与 Cargo。省略参数时读取进程变量 `VITE_MODULES`，未设置时默认全量。预设支持 `core` / 空字符串（不启用扩展）、`lite`（`archive-export,auto-category,batch-import,bundled-font,title-cleaner`）、`standalone`（独立版，在精简版基础上增加 `archive-clues,booth-adopt,booth-batch,booth-picker`，不含远程数据库与联网补查）、`full` / `extensions`（全部 11 项）。自定义列表自动补齐依赖，但不可与预设混拼。比如 `booth-batch,name-search` 同时启用 `batch-import`、`booth-picker` 和 `booth-catalog`。名称补查至少需要 `booth-batch` 或 `booth-adopt` 之一。切换组合后重启开发服务。
+`build:modules` 只构建前端，`desktop:dev` 和 `desktop:build` 同步传入 Vite 与 Cargo。省略参数时读取进程变量 `VITE_MODULES`，未设置时默认全量。预设支持 `core` / 空字符串（不启用扩展）、`lite`（`archive-export,auto-category,batch-import,bundled-font,title-cleaner`）、`standalone`（独立版，在精简版基础上增加 `archive-clues,booth-adopt,booth-batch,booth-picker,disk-analysis`，不含远程数据库与联网补查）、`full` / `extensions`（全部 12 项）。自定义列表自动补齐依赖，但不可与预设混拼。比如 `booth-batch,name-search` 同时启用 `batch-import`、`booth-picker` 和 `booth-catalog`。名称补查至少需要 `booth-batch` 或 `booth-adopt` 之一。切换组合后重启开发服务。
 
 Rust 按特性注册 16 个扩展命令。前端核心只调用 `src/core/api.ts` 中的 27 条命令，扩展命令封装在各模块的 `api.ts`。Core 和 UI 不能直接导入扩展。运行时通过 `virtual:modules` 使用构建时选中的静态入口。没有目录服务时，识别使用当前库的已有商品和别名，单件导入、同步和原地纳管仍会访问 BOOTH。
 
 扩展专属 CSS 由其入口导入，Tailwind 只扫描 core、ui 和启用的前端扩展目录。请让 `main.tsx` 先加载全局样式，以固定 Tailwind 的层叠顺序。
 
-嵌入前端时 `build.rs` 会从 `dist/modules.txt` 取出 Rust 模块，按排序去重后与 Cargo 实际启用的八个扩展特性比对，普通 `cargo check` 和测试无需先生成 dist。前端构建后用 `node scripts/audit-modules.mjs --web` 检查 JS、Worker、字体分片和样式。Windows 桌面构建后省略 `--web`（可选传入预期预设名如 `lite` / `standalone` / `full`），同时核对 Release EXE 的命令名、版本匹配及资源标记。静态审计无法代替原生交互测试。
+嵌入前端时 `build.rs` 会从 `dist/modules.txt` 取出 Rust 模块，按排序去重后与 Cargo 实际启用的九个扩展特性比对，普通 `cargo check` 和测试无需先生成 dist。前端构建后用 `node scripts/audit-modules.mjs --web` 检查 JS、Worker、字体分片和样式。Windows 桌面构建后省略 `--web`（可选传入预期预设名如 `lite` / `standalone` / `full`），同时核对 Release EXE 的命令名、版本匹配及资源标记。静态审计无法代替原生交互测试。
 
 #### Rust 扩展接口
 
 | 特性 | 作用与命令 |
 |---|---|
 | 无扩展 | 保留 27 个核心命令，含单件 BOOTH、版本检测、文件夹封面、同名合并、直属 `_meta.toml` 读取与拖放脚本读取 `read_script_file`。扫描忽略 `regroup`，保留分类的 `explicit`，发现项的 `folder_id` 为 `null`。 |
+| `disk-analysis` | `analyze_disk` 在后台只读核对当前库，支持按请求取消、进度通道和可选的 ZIP 校验。 |
 | `archive-export` | 依赖可选 `zip` crate，提供 `export_asset_archive`（原生另存为、流式平铺打包并内存中移除 `_meta.toml` 的 `created_at`、过滤系统垃圾与链接）与 `reveal_exported_archive`（凭会话 `request_id` 在资源管理器定位选中刚导出的文件）。 |
 | `booth-picker` | 提供 `booth_clues` 与共享的 `batch_clues`。 |
 | `archive-clues` | 为 picker 提供只读压缩包文件名和说明文档，不增加命令。 |
@@ -719,3 +720,16 @@ pnpm tauri build
 | 版本不符合预期 | 显式版本源、候选顺序、目录判断和噪声屏蔽 |
 | 保存后仍显示原分类 | 是否仅改了名称、移动是否失败、索引是否被占用 |
 | 个别偏好未迁移 | 当前 WebView 存储环境与首屏配色白名单 |
+
+## 磁盘分析
+
+独立版和全量版从工具栏打开「磁盘分析」。当前库的已纳管文件、未纳管和已忽略目录都会纳入统计。跳过目录链接、重解析点、系统垃圾目录和不可访问项目。请在素材库空闲时运行，扫描期间可以取消。分析不会创建、替换、移动或删除库内文件，不联网。关闭窗口后清除报告及核对标记。
+
+- **重复文件**　按卷与文件标识折叠硬链接。非空、等长的独立文件经 SHA-256 分组后逐字节复核，忽略无法完成核验或发生变化的候选。空文件只计数。每组保留一份时，其余是多余副本。每组均可展开核对相对路径、复制路径或打开所属资源目录。
+- **估算空间**　逻辑大小为文件内容长度，磁盘分配包含分配单元的影响。封面、描述文件、Unity 元数据、系统文件和多链接文件不计节省。无保护项的组按保留分配空间最大的一份估算。不同路径可能各有引用，文件系统压缩、共享块和回收站也会影响实际释放量。
+- **关联线索**　按 BOOTH 编号、同目录版本命名或压缩包与目录同名提示。仅凭这些线索无法判断版本是否过时或依赖是否可移除。
+- **深度核验**　手动勾选后流式读取同名 ZIP 的可见文件成员，允许剥去一层共同根目录，检查相对路径、大小和完整内容。目录可有额外文件。每包限读 4 MiB 目录数据、8192 个成员及 16 GiB 解码内容。加密、异常、解码失败或超限时不确认。不会展开嵌套包，不保证压缩包的时间戳、目录属性、空目录或备份价值可复原。
+- **备份方案估算**　只在可放弃已核验 ZIP 备份时参考。保留其同名解压目录、受保护项和多链接文件，跳过涉及这些 ZIP 的整组常规副本，再统计其余重复组。此方案与常规估算互斥，不能相加。
+- **空间分布与大文件**　按文件名和扩展名归类。依赖类型为线索，仍应核对项目引用。按分配大小由高到低显示。
+
+本机复测可设置 `ASSET_BENCH_ROOT` 后运行 `cargo test --manifest-path src-tauri/Cargo.toml benchmark_disk -- --ignored --nocapture`。该测试包含深度核验，原始输出含相对路径及商品编号，请仅在本机保存。
