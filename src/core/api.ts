@@ -30,6 +30,7 @@ export interface Detail extends Asset {
   items: { name: string; rel_path: string; is_dir: boolean }[];
 }
 export interface Scan {
+  cli_path?: string;
   library_root: string;
   tree: Tree;
   assets: Asset[];
