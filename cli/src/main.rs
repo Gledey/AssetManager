@@ -1,0 +1,157 @@
+#[path = "../../src-tauri/src/asset_format.rs"]
+mod asset_format;
+mod catalog;
+mod mcp;
+use serde_json::{json, Value};
+use std::{env, path::PathBuf, process::ExitCode};
+
+const HELP: &str = "assetctl --root <absolute library directory> COMMAND [options] [--json]
+  stats
+  search [--query TEXT] [--author TEXT] [--tag TAG] [--booth-id DIGITS]
+  show --path REL_PATH
+  files --path REL_PATH
+  duplicates
+  mcp  (MCP server on stdin/stdout)
+Use --limit 1..100 (default 20) and --offset N for search, files and duplicates.
+Read-only. Output is JSON. Use the exact rel_path from search.";
+
+#[derive(Debug)]
+enum Error {
+    Args,
+    Root,
+    Missing,
+    Read,
+    Large,
+}
+impl Error {
+    fn info(&self) -> (u8, &'static str, &'static str) {
+        match self {
+            Self::Args => (
+                2,
+                "invalid_arguments",
+                "Unknown command, missing or invalid argument. See assetctl --help.",
+            ),
+            Self::Missing => (
+                3,
+                "not_found",
+                "No matching asset. Use rel_path from search.",
+            ),
+            Self::Root => (
+                4,
+                "invalid_root",
+                "Expected an accessible absolute library directory, not a link.",
+            ),
+            Self::Read => (
+                4,
+                "read_failed",
+                "Cannot read the asset. Refresh the search and try again.",
+            ),
+            Self::Large => (
+                4,
+                "result_too_large",
+                "Response too large. Reduce the page size or narrow your search.",
+            ),
+        }
+    }
+    fn object(&self) -> Value {
+        let (_, code, message) = self.info();
+        json!({"code":code,"message":message})
+    }
+}
+fn keys(cmd: &str) -> Result<&'static [&'static str], Error> {
+    Ok(match cmd {
+        "stats" => &[],
+        "search" => &["query", "tag", "author", "booth_id", "limit", "offset"],
+        "duplicates" => &["limit", "offset"],
+        "show" => &["path"],
+        "files" => &["path", "limit", "offset"],
+        _ => return Err(Error::Args),
+    })
+}
+fn validate(cmd: &str, args: &Value) -> Result<(), Error> {
+    let allowed = keys(cmd)?;
+    let fields = args.as_object().ok_or(Error::Args)?;
+    if allowed.contains(&"path") && !fields.contains_key("path") {
+        return Err(Error::Args);
+    }
+    for (key, value) in fields {
+        if !allowed.contains(&key.as_str()) {
+            return Err(Error::Args);
+        }
+        let ok = match key.as_str() {
+            "offset" => value.as_u64().is_some_and(|n| n <= u32::MAX as u64),
+            "limit" => value.as_u64().is_some_and(|n| (1..=100).contains(&n)),
+            "booth_id" => value.as_str().is_some_and(|s| {
+                !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_digit())
+            }),
+            _ => value
+                .as_str()
+                .is_some_and(|s| !s.trim().is_empty() && s.chars().count() <= 4096),
+        };
+        if !ok {
+            return Err(Error::Args);
+        }
+    }
+    Ok(())
+}
+fn run() -> Result<(), Error> {
+    let mut input = env::args_os().skip(1);
+    let mut root = None;
+    let mut command = None;
+    let mut args = json!({});
+    while let Some(raw) = input.next() {
+        let key = raw.to_str().ok_or(Error::Args)?;
+        match key {
+            "--help" | "-h" => {
+                println!("{HELP}");
+                return Ok(());
+            }
+            "--version" | "-V" => {
+                println!("assetctl {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            "--json" => {}
+            "--root" if root.is_none() => {
+                root = Some(PathBuf::from(input.next().ok_or(Error::Args)?))
+            }
+            "--root" => return Err(Error::Args),
+            _ if key.starts_with("--") => {
+                let k = key[2..].replace('-', "_");
+                if args.get(&k).is_some() {
+                    return Err(Error::Args);
+                }
+                let raw = input
+                    .next()
+                    .and_then(|x| x.into_string().ok())
+                    .ok_or(Error::Args)?;
+                args[k.as_str()] = if matches!(k.as_str(), "offset" | "limit") {
+                    json!(raw.parse::<u64>().map_err(|_| Error::Args)?)
+                } else {
+                    json!(raw)
+                };
+            }
+            _ if command.is_none() => command = Some(key.to_owned()),
+            _ => return Err(Error::Args),
+        }
+    }
+    let command = command.ok_or(Error::Args)?;
+    let root = catalog::root(&root.ok_or(Error::Args)?)?;
+    if command == "mcp" {
+        if args != json!({}) {
+            return Err(Error::Args);
+        }
+        return mcp::serve(&root).map_err(|_| Error::Read);
+    }
+    let result = catalog::execute(&root, &command, &args)?;
+    println!("{result}");
+    Ok(())
+}
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{}", json!({"error":e.object()}));
+            ExitCode::from(e.info().0)
+        }
+    }
+}
