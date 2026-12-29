@@ -68,6 +68,8 @@ function DetailActions({ asset, editing }: { asset: Detail; editing: boolean }) 
 
 function ReadInfo({ asset, run, edit }: Props & { edit: () => void }) {
   const rel = asset.rel_path;
+  const fileSections = renderSlots(registry.detailSections.filter(s=>s.placement==="files"),
+    {host:useCoreHost(),asset,editing:false});
   const { copy, feedback } = useClipboard();
   const copyTitle = feedback?.ok ? "已复制链接" : "复制链接";
   return <>
@@ -102,6 +104,7 @@ function ReadInfo({ asset, run, edit }: Props & { edit: () => void }) {
       <h3>所属分类</h3>
       <p className="category-path">{categoryLabel(parent(rel))}</p>
     </section>
+    {fileSections}
     <section className="part">
       <h3>本体内容 · {asset.items.length}</h3>
       {asset.items.map(item => <button key={item.name} title={"双击打开 " + item.name} className="item"

@@ -8,6 +8,8 @@ pub(crate) mod archive_export;
 pub(crate) mod batch_mapping;
 #[cfg(feature = "booth-picker")]
 pub(crate) mod booth_clues;
+#[cfg(feature = "booth-picker")]
+pub(crate) mod asset_files;
 #[cfg(feature = "booth-catalog")]
 pub(crate) mod catalog_fetch;
 #[cfg(feature = "booth-adopt")]

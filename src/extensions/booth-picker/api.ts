@@ -18,3 +18,20 @@ export async function batchClues(paths: string[], signal: AbortSignal, root?: st
     signal.removeEventListener("abort", cancel);
   }
 }
+
+export interface FileHints { path: string; members: string[]; notes: string[] }
+export interface Inventory { files: FileHints[]; partial: boolean }
+
+export async function inspectAssetFiles(root: string, relPath: string, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const requestId = crypto.randomUUID();
+  const cancel = () => { void emit("cancel-asset-files", requestId).catch(() => {}); };
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    const result = await invoke<Inventory>("inspect_asset_files", { root, relPath, requestId });
+    signal.throwIfAborted();
+    return result;
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
