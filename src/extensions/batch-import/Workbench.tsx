@@ -22,6 +22,8 @@ export function Workbench(props: WorkbenchProps & HostProps) {
 
 function Recognized({ matcher, ...props }: Props & { matcher: Matcher }) {
   const products = matcher.useLibraryProducts(props.scan);
+  const changes = matcher.useReview(props.scan);
+  const [epoch] = useState(changes.epoch);
   if (products.loading) return <Modal size="wide" title="待处理中心" busy={props.busy} close={props.close}>
     <button className="outline-btn" disabled={props.busy} onClick={()=>props.host.openModal("booth-adopt:tasks")}>历史任务 · 重试与撤销</button>
     {props.before}
@@ -31,11 +33,11 @@ function Recognized({ matcher, ...props }: Props & { matcher: Matcher }) {
         跳过核验，先看本地结果</button>}
     </BatchProgress>
   </Modal>;
-  return <Directories {...props} products={products}/>;
+  return <Directories {...props} products={products} changes={changes} stale={epoch!==changes.epoch}/>;
 }
 
-function Directories({ scan, close, create, run, refresh, busy, host, before, after, resolve, ignoreAll, products }:
-  Props & { products?: Products }) {
+function Directories({ scan, close, create, run, refresh, busy, host, before, after, resolve, ignoreAll, products, changes, stale }:
+  Props & { products?: Products; changes?: ReturnType<Matcher["useReview"]>; stale?: boolean }) {
   const root = scan.library_root;
   const dirs = scan.untracked_dirs;
   const paths = useMemo(() => dirs.map(d => d.rel_path), [dirs]);
@@ -61,6 +63,8 @@ function Directories({ scan, close, create, run, refresh, busy, host, before, af
   buckets.set("all",active);
   buckets.set("later",later);
   for (const row of active) if (!row.result) buckets.get(reviewKind(row,known))!.push(row);
+  const hasChange = (r:DirectoryRow) => !stale && changes?.changed.has(r.path);
+  buckets.set("changed",rows.filter(hasChange));
   const visible = buckets.get(filter)!;
   const shown = new Set(visible);
   function postpone(row:DirectoryRow) {
@@ -163,6 +167,9 @@ function Directories({ scan, close, create, run, refresh, busy, host, before, af
       })}>恢复全部已忽略项 ({scan.ignored_count})</button>}
     </ActionBar>}
     {!confirm && !dirty.current && !working && filter==="all" && before}
+    {changes?.pending && <StatusBanner>正在本机复查更新后的商品目录…</StatusBanner>}
+    {stale && <StatusBanner>目录已更新，已保留当前预览和选择。重新打开待处理中心可查看最新结果。</StatusBanner>}
+    <StatusBanner error>{changes?.error}</StatusBanner>
     <StatusBanner error>{storageError}</StatusBanner>
     <div className="batch-import space-y-3">
       <h3>{confirm ? "复核移动纳管" : "未纳管文件与文件夹"} · {confirm ? chosen.length : paths.length} 项</h3>
@@ -170,10 +177,14 @@ function Directories({ scan, close, create, run, refresh, busy, host, before, af
         单个文件夹按商品名改名，其他来源移入商品目录。目标分类已有该商品时合并，跳过项留在原位。
         本次移动不生成可撤销的历史任务。</p>
       {!confirm && <ActionBar>
-        {[...buckets].map(([key,list])=>key!=="changed" && (products || ["all","failed","later"].includes(key)) &&
+        {[...buckets].map(([key,list])=>(key!=="changed" || !!adoptMatcher?.services().catalog) && (products || ["all","failed","later"].includes(key)) &&
           <button type="button" key={key} disabled={disabled} aria-pressed={filter===key}
             className={filter===key?"primary":"outline-btn"} onClick={()=>setFilter(key)}>{labels[key]} {list.length}</button>)}
       </ActionBar>}
+      {!confirm && filter==="changed" && !stale && changes && !!changes.changed.size &&
+        <button className="text-link" disabled={disabled || changes.pending} onClick={()=>{
+          changes.dismiss(); setFilter("all");
+        }}>将本库全部变化标为已读</button>}
       {!confirm && filter==="all" && search && products && <search.NameLookup busy={disabled} paths={pending.filter(searchable).map(r => r.path)}
         apply={data => {
           if (disabled) return;
@@ -214,7 +225,7 @@ function Directories({ scan, close, create, run, refresh, busy, host, before, af
         render={(row, editor) => {
           if (!confirm && hidden.has(row.path)) return <>
             <strong className="break-all">{row.path}</strong>
-            <small>{row.matches[0]?.title || "未识别"} · 本组已暂停</small>
+            <small>{hasChange(row) && "识别有变化 · "}{row.matches[0]?.title || "未识别"} · 本组已暂停</small>
             <button type="button" className="text-link" onClick={()=>postpone(row)}>恢复到待处理</button>
           </>;
           const id = directoryId(row);
@@ -230,6 +241,7 @@ function Directories({ scan, close, create, run, refresh, busy, host, before, af
                 onChange={e => patch(row, { checked: e.target.checked })}/>}
               <Icon size={16} aria-label={entry.is_dir ? "文件夹" : "文件"}/>
               <strong className="break-all">{row.path}</strong>
+              {hasChange(row) && <small className="badge">识别有变化</small>}
               {row.files[0].version && <small>本地版本 · {row.files[0].version}</small>}
             </label>
             {row.result ? <small className="break-all">{row.summary} · {row.result}</small> : <>

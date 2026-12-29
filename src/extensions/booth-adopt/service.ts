@@ -1,4 +1,5 @@
 import { catalogService, searchService } from "virtual:modules";
+export { useReview } from "./recheck";
 export { TaskCenter } from "./TaskCenter";
 export { Feedback } from "../booth-picker/Feedback";
 export { useLibraryProducts } from "./useLibraryProducts";

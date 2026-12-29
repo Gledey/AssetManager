@@ -1,5 +1,12 @@
 import { fetchPart, saveToken } from "./api.ts";
-import { updateCatalog, type Catalog, type Product, type Transfer } from "./boothCatalog.ts";
+import { catalogDiffers, updateCatalog, type Catalog, type Product, type Transfer } from "./boothCatalog.ts";
+
+type Listener = (previous:Catalog, latest:Catalog) => void;
+const listeners = new Set<Listener>();
+export function observeCatalog(listener:Listener) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
 
 interface Snapshot { manifest?:ArrayBuffer; source: string; parts: Catalog; checked?: number; transfer?: Transfer }
 
@@ -88,6 +95,9 @@ export function syncCatalog(source: string, automatic = false, token = "", progr
     localStorage.removeItem("booth-resolved-cache");
     if (!transfer?.detail || source!==current.source) localStorage.removeItem("booth-detail");
     if (!transfer?.resolve || source!==current.source) localStorage.removeItem("booth-resolver");
+    if (catalogDiffers(current,data)) {
+      for (const listener of listeners) listener(current.parts,data.parts);
+    }
     return data;
   });
   queue = task.catch(() => undefined);

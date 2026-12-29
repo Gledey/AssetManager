@@ -1,3 +1,4 @@
+import { useReview } from "./recheck";
 import { ClipboardList } from "lucide-react";
 import type { Scan } from "../../core/api";
 import type { HostProps } from "../../core/extension";
@@ -11,7 +12,9 @@ export function discoverySummary(scan: Scan) {
 
 export function ToolbarAction({ host }: HostProps) {
   const summary = host.scan && discoverySummary(host.scan);
-  const label = "待处理中心" + (summary ? " (" + summary + ")" : "");
+  const { pending, error, changed } = useReview(host.scan);
+  const suffix = pending ? " · 复查中" : error ? " · 提示" : changed.size ? " · " + changed.size + " 项变化" : "";
+  const label = "待处理中心" + (summary ? " (" + summary + ")" : "") + suffix;
   return <button className={summary ? "badge" : "outline-btn toolbar-action"} title={label} aria-label={label}
     disabled={host.busy} onClick={host.openDiscover}>
     <ClipboardList/><span className="truncate">{label}</span>

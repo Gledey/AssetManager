@@ -42,3 +42,8 @@ export function adoptionRows(groups: ProductGroup[], confirmed = new Set<string>
     }));
   });
 }
+
+export function changedMatches(entries:Entry[], before:Candidate[][], after:Candidate[][]) {
+  const signature=(rows:Candidate[])=>JSON.stringify(rows.map(c=>[c.id,c.title,c.shop,c.score,c.confident,c.reason]));
+  return entries.flatMap((entry,i)=>signature(before[i])===signature(after[i])?[]:[entry.rel_path]);
+}

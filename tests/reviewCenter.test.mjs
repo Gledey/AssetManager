@@ -68,3 +68,21 @@ test("deferral protects all regrouped sources within their original category",()
   assert.deepEqual(discoveryGroups(active).flatMap(g=>g.members.map(m=>m.path)),["b/v3"]);
   assert.equal(review.partitionRows(rows,new Set()).active.length,3);
 });
+
+import { catalogDiffers } from "../src/extensions/booth-catalog/boothCatalog.ts";
+import { changedMatches } from "../src/extensions/booth-adopt/libraryPlan.ts";
+const entry=rel_path=>({rel_path,is_dir:true});
+test("recheck ignores layer order and unchanged snapshots",()=>{
+  const before={source:"A",parts:{a:[],b:[]}};
+  assert.equal(catalogDiffers(before,{source:"A",parts:{b:[],a:[]}}),false);
+  assert.equal(catalogDiffers(before,{source:"B",parts:before.parts}),true);
+  assert.equal(catalogDiffers(before,{source:"A",parts:{a:[],c:[]}}),true);
+});
+test("recheck marks only changed paths and includes confidence or runner-up changes",()=>{
+  const dirs=["same","new","stronger","other"].map(entry);
+  const weak={...hit,confident:false};
+  const before=[[hit],[],[weak],[weak,{...hit,id:"45678"}]];
+  const after=[[{...hit,detail:{}}],[hit],[hit],[weak,{...hit,id:"78901"}]];
+  assert.deepEqual(changedMatches(dirs,before,after),["new","stronger","other"]);
+  assert.deepEqual(changedMatches(dirs,before,before),[]);
+});
