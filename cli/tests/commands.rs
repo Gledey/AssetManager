@@ -109,3 +109,55 @@ fn constrained_paths_and_arguments() {
     );
     assert!(!missing.exists());
 }
+
+#[test]
+fn invalid_and_oversize_markers_are_boundaries_and_no_arbitrary_urls_escape() {
+    let tmp = fixture();
+    let p = tmp.path();
+    let oversized = p.join("large");
+    fs::create_dir_all(oversized.join("child")).unwrap();
+    fs::write(oversized.join("_meta.toml"), " ".repeat(1024 * 1024 + 1)).unwrap();
+    fs::write(oversized.join("child/_meta.toml"), "name='inner'").unwrap();
+    fs::write(
+        p.join("B/Hair/_meta.toml"),
+        format!(
+            "url='https://example.org/?private'\ndescription='{}'",
+            "衣".repeat(5000)
+        ),
+    )
+    .unwrap();
+    let stats = run(p, &["stats"], 0);
+    assert_eq!(stats["assets"], 3);
+    assert_eq!(stats["skipped"], 2);
+    assert_eq!(stats["without_booth_id"], 1);
+    let item = run(p, &["show", "--path", "B/Hair"], 0);
+    assert!(item["booth_url"].is_null());
+    assert_eq!(item["description"].as_str().unwrap().chars().count(), 4096);
+    assert_eq!(item["description_truncated"], true);
+    assert!(!item.to_string().contains("private"));
+}
+
+#[test]
+fn directory_link_cannot_expand_the_library() {
+    let tmp = fixture();
+    let other = fixture();
+    let link = tmp.path().join("shortcut");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(other.path(), &link).unwrap();
+    #[cfg(windows)]
+    {
+        // An unprivileged Windows runner might lack permission to create symlinks.
+        if let Err(err) = std::os::windows::fs::symlink_dir(other.path(), &link) {
+            if err.raw_os_error() == Some(1314) {
+                return;
+            }
+            panic!("{err}");
+        }
+    }
+    assert_eq!(run(tmp.path(), &["stats"], 0)["assets"], 3);
+    assert_eq!(
+        run(tmp.path(), &["files", "--path", "shortcut/A/外套"], 3)["error"]["code"],
+        "not_found"
+    );
+    assert_eq!(run(&link, &["stats"], 4)["error"]["code"], "invalid_root");
+}

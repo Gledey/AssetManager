@@ -34,7 +34,17 @@ jobs:
       - name: Cache Rust dependencies
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: "src-tauri -> target"
+          workspaces: |
+            src-tauri -> target
+            cli -> target
+
+      - name: Test and build CLI and MCP
+        shell: pwsh
+        run: |
+          cargo test --manifest-path cli/Cargo.toml --locked
+          if ($LASTEXITCODE -ne 0) { throw "CLI tests failed" }
+          cargo build --manifest-path cli/Cargo.toml --locked --release
+          if ($LASTEXITCODE -ne 0) { throw "CLI build failed" }
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
@@ -94,11 +104,23 @@ jobs:
             $zip = "release-dist/AssetManager-$ref-windows-x64-$variant-portable.zip"
             Compress-Archive -Path "$stage/*" -DestinationPath $zip
           }
+          $cliStage = "release-stage/cli"
+          New-Item -ItemType Directory -Path $cliStage | Out-Null
+          Copy-Item -LiteralPath "cli/target/release/assetctl.exe", "docs/CLI.md", "cli/mcp.example.json", "LICENSE" -Destination $cliStage
+          Compress-Archive -Path "$cliStage/*" -DestinationPath "release-dist/assetctl-$ref-windows-x64.zip"
           $packages = @(Get-ChildItem -LiteralPath release-dist -Filter "*.zip" -File)
-          if ($packages.Count -ne 3 -or ($packages | Where-Object { $_.Length -eq 0 })) {
-            throw "Expected three non-empty portable ZIPs"
+          if ($packages.Count -ne 4 -or ($packages | Where-Object { $_.Length -eq 0 })) {
+            throw "Expected four non-empty portable ZIPs"
           }
           $packages | Select-Object Name, Length
+
+      - name: Upload CLI
+        uses: actions/upload-artifact@v4
+        with:
+          name: assetctl-windows-x64
+          path: release-dist/assetctl-*-windows-x64.zip
+          if-no-files-found: error
+          compression-level: 0
 
       - name: Upload lite
         uses: actions/upload-artifact@v4
@@ -134,7 +156,7 @@ jobs:
             $notes = "release-stage/release-body.md"
             @'
           ### Windows x64 便携版
-          任选一个 ZIP，解压后运行 AssetManager.exe。
+          桌面端任选一个 AssetManager ZIP，解压后运行 AssetManager.exe。脚本和 AI 客户端可单独下载 assetctl ZIP，按包内 CLI.md 使用。
 
           - **精简版 lite** 提供资源库管理、单件 BOOTH 导入与同步、右键导出 ZIP 压缩包、内置思源黑体全局字体、卡片标题净化、自动分类识别、手动与 TOML 映射表批量导入及「新发现」文件与文件夹统一移动纳管。
           - **独立版 standalone** 增加本机识别、压缩包线索、自动拆分与匹配、纳管识别和历史任务中心，不含远程商品数据库和联网名称补查。
