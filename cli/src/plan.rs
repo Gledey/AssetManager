@@ -90,6 +90,38 @@ fn name_key(s: &str) -> String {
         .map_or(s.as_str(), |(a, _)| a);
     norm(trimmed)
 }
+fn free_title(s: &str) -> Option<&str> {
+    let (label, title) = s.trim().split_once('】')?;
+    matches!(label.to_lowercase().as_str(), "【無料" | "【free").then_some(title.trim())
+}
+fn supporting_package(dir: &Path, key: &str) -> Option<String> {
+    let mut candidates = vec![];
+    for entry in fs::read_dir(dir).ok()? {
+        let e = entry.ok()?;
+        let meta = e.metadata().ok()?;
+        if link(&meta) || !meta.is_file() {
+            continue;
+        }
+        let name = e.file_name().into_string().ok()?;
+        if !package(&name) {
+            continue;
+        }
+        let stem = name.rsplit_once('.')?.0;
+        let mut parts: Vec<_> = stem.split(['_', '-', ' ', '.']).collect();
+        while parts.last().is_some_and(|p| {
+            !p.is_empty()
+                && p.trim_start_matches(['v', 'V'])
+                    .chars()
+                    .all(|c| c.is_ascii_digit())
+        }) {
+            parts.pop();
+        }
+        if name_key(stem) == key || norm(&parts.join("")) == key {
+            candidates.push(name)
+        }
+    }
+    candidates.into_iter().min()
+}
 impl Index {
     fn load(options: &Options) -> Result<Self, Error> {
         let mut index = Self::default();
@@ -115,6 +147,12 @@ impl Index {
                     index.names.entry(k).or_default().insert(p.id.clone());
                 }
             }
+            if let Some(title) = free_title(&p.title) {
+                let key = name_key(title);
+                if key.chars().count() >= 6 {
+                    index.names.entry(key).or_default().insert(p.id.clone());
+                }
+            }
             index.ids.insert(p.id.clone(), p);
         }
         Ok(index)
@@ -132,7 +170,19 @@ impl Index {
         }
         if let Some(ids) = self.names.get(&name_key(leaf(path))) {
             if ids.len() == 1 {
-                return (ids.first().cloned(), "exact_name");
+                let id = ids.first().unwrap();
+                let product = &self.ids[id];
+                let direct = std::iter::once(&product.title)
+                    .chain(&product.aliases)
+                    .any(|s| name_key(s) == name_key(leaf(path)));
+                return (
+                    Some(id.clone()),
+                    if direct {
+                        "exact_name"
+                    } else {
+                        "title_and_package"
+                    },
+                );
             }
             return (None, "ambiguous");
         }
@@ -483,7 +533,9 @@ pub fn build(root: &Path, opts: &Options, args: &Value) -> Result<Plan, Error> {
                 let id = known.or(guess.as_ref());
                 let product = id.and_then(|i| index.ids.get(i));
                 row["booth_id"] = json!(id);
-                row["folder_id"] = json!(guess);
+                row["folder_id"] = json!(prefix(leaf(&path)));
+                row["inferred_id"] = json!(guess);
+                row["inference"] = json!(evidence);
                 row["evidence"] = json!(if known.is_some() {
                     "metadata"
                 } else {
@@ -505,6 +557,14 @@ pub fn build(root: &Path, opts: &Options, args: &Value) -> Result<Plan, Error> {
                 } else {
                     evidence
                 });
+                if evidence == "title_and_package" && row["status"] == "matched" {
+                    if let Some(file) = supporting_package(&dir, &name_key(leaf(&path))) {
+                        row["package"] = json!(file)
+                    } else {
+                        row["status"] = json!("needs_evidence");
+                        row["evidence"] = json!("title_only")
+                    }
+                }
                 if op == "adopt" && row["status"] == "matched" {
                     let p = product.unwrap();
                     let data = marker(p);

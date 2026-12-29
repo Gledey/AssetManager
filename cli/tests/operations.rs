@@ -212,3 +212,29 @@ fn stale_or_absent_confirmation_and_post_edit_conflicts_cannot_overwrite() {
     assert!(f.root.join("123456 Coat/_meta.toml").exists());
     f.call(&["undo-preview", "--batch", "../bad"], false);
 }
+
+#[test]
+fn free_label_match_needs_a_package_and_must_be_unique() {
+    let f = Fixture::new();
+    let dir = f.root.join("Motion Helper");
+    fs::create_dir(&dir).unwrap();
+    let cat = f.tmp.path().join("catalog.json");
+    fs::write(
+        &cat,
+        r#"[{"id":"234567","title":"【無料】 Motion Helper"}]"#,
+    )
+    .unwrap();
+    let args = [
+        "preview",
+        "--operation",
+        "adopt",
+        "--paths",
+        r#"["Motion Helper"]"#,
+    ];
+    fs::write(dir.join("wrong.zip"), "data").unwrap();
+    assert_eq!(f.call(&args, true)["ready"], 0);
+    fs::write(dir.join("motion-helper_0_1_1.zip"), "data").unwrap();
+    assert_eq!(f.call(&args, true)["ready"], 1);
+    fs::write(cat,r#"[{"id":"234567","title":"【無料】 Motion Helper"},{"id":"234568","title":"【Free】 Motion Helper"}]"#).unwrap();
+    assert_eq!(f.call(&args, true)["items"][0]["status"], "ambiguous");
+}
