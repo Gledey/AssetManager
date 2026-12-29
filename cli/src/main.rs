@@ -8,6 +8,7 @@ mod transaction;
 struct Options {
     catalog: Option<PathBuf>,
     history: Option<PathBuf>,
+    writes: bool,
 }
 use serde_json::{json, Value};
 use std::{env, path::PathBuf, process::ExitCode};
@@ -18,9 +19,15 @@ const HELP: &str = "assetctl --root <absolute library directory> COMMAND [option
   show --path REL_PATH
   files --path REL_PATH
   duplicates
-  mcp  (MCP server on stdin/stdout)
-Use --limit 1..100 (default 20) and --offset N for search, files and duplicates.
-Read-only. Output is JSON. Use the exact rel_path from search.";
+  preview --operation classify|tag|recognize|adopt [--paths JSON_ARRAY] [--tags JSON_ARRAY]
+  apply   (repeat preview arguments) --confirm DIGEST --history ABSOLUTE_DIR
+  undo-preview --batch ID --history ABSOLUTE_DIR
+  undo --batch ID --history ABSOLUTE_DIR --confirm UNDO_DIGEST
+  mcp [--history ABSOLUTE_DIR --enable-writes] (Windows confirmation dialog)
+Optional --catalog ABSOLUTE_JSON selects an offline BOOTH snapshot.
+Only ready rows on the current page are affected. Re-preview after any change.
+Use --limit 1..100 (default 20) and --offset N for search, files, duplicates and preview.
+MCP is read-only by default. Output is JSON. Use the exact rel_path from search.";
 
 #[derive(Debug)]
 enum Error {
@@ -81,6 +88,9 @@ impl Error {
 fn keys(cmd: &str) -> Result<&'static [&'static str], Error> {
     Ok(match cmd {
         "preview" => &["operation", "paths", "tags", "limit", "offset"],
+        "apply" => &["operation", "paths", "tags", "limit", "offset", "confirm"],
+        "undo_preview" => &["batch"],
+        "undo" => &["batch", "confirm"],
         "stats" => &[],
         "search" => &["query", "tag", "author", "booth_id", "limit", "offset"],
         "duplicates" => &["limit", "offset"],
@@ -148,6 +158,7 @@ fn run() -> Result<(), Error> {
                 return Ok(());
             }
             "--json" => {}
+            "--enable-writes" if !options.writes => options.writes = true,
             "--catalog" if options.catalog.is_none() => {
                 options.catalog = Some(input.next().ok_or(Error::Args)?.into())
             }
@@ -183,11 +194,14 @@ fn run() -> Result<(), Error> {
     }
     let command = command.ok_or(Error::Args)?;
     let root = catalog::root(&root.ok_or(Error::Args)?)?;
+    if options.writes && (command != "mcp" || options.history.is_none() || !cfg!(windows)) {
+        return Err(Error::Args);
+    }
     if command == "mcp" {
         if args != json!({}) {
             return Err(Error::Args);
         }
-        return mcp::serve(&root).map_err(|_| Error::Read);
+        return mcp::serve(&root, &options).map_err(|_| Error::Read);
     }
     let result = if matches!(
         command.as_str(),

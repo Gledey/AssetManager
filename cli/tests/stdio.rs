@@ -67,7 +67,7 @@ fn discovers_and_invokes_read_only_tools() {
     assert_eq!(r[0]["id"], "init");
     assert_eq!(r[0]["result"]["protocolVersion"], "2025-06-18");
     let tools = r[1]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 5);
+    assert_eq!(tools.len(), 6);
     for t in tools {
         assert_eq!(t["annotations"]["readOnlyHint"], true);
         assert_eq!(t["inputSchema"]["additionalProperties"], false);
@@ -110,4 +110,40 @@ fn rejects_root_override_bad_frames_and_unknown_calls_without_losing_session() {
     assert_eq!(r[6]["error"]["code"], -32602);
     assert_eq!(r[7]["result"], json!({}));
     assert_eq!(r[8]["result"]["structuredContent"]["assets"], 1);
+}
+
+#[test]
+fn preview_is_read_only_and_forged_write_calls_are_rejected() {
+    let mut q = start();
+    for (i, tool, args) in [
+        (
+            1,
+            "asset_preview",
+            json!({"operation":"tag","tags":["Test"]}),
+        ),
+        (
+            2,
+            "asset_apply",
+            json!({"operation":"tag","tags":["Test"],"confirm":"forced"}),
+        ),
+        (3, "asset_undo", json!({"batch":"fake"})),
+        (
+            4,
+            "asset_preview",
+            json!({"operation":"adopt","catalog":"path"}),
+        ),
+        (5, "asset_search", json!({"tag":"Test"})),
+    ] {
+        q.push(request(
+            i,
+            "tools/call",
+            json!({"name":tool,"arguments":args}),
+        ));
+    }
+    let r = session(q);
+    assert_eq!(r[1]["result"]["structuredContent"]["ready"], 1);
+    for i in [2, 3, 4] {
+        assert_eq!(r[i]["error"]["code"], -32602)
+    }
+    assert_eq!(r[5]["result"]["structuredContent"]["total"], 0);
 }

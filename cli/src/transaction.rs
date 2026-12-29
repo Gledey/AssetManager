@@ -89,7 +89,7 @@ fn valid_cat(cat: &str) -> bool {
 
 // Check all paths before touching the first item, and recheck each at its turn.
 fn verify(root: &Path, c: &Change, applied: bool) -> Result<(), Error> {
-    let (dir, text) = if c.dest.is_some() {
+    let (dir, text) = if let Some(dest) = &c.dest {
         let target = safe_target(root, c)?;
         let source = root.join(&c.path);
         if applied {
@@ -102,7 +102,7 @@ fn verify(root: &Path, c: &Change, applied: bool) -> Result<(), Error> {
             if !missing(&source) {
                 return Err(Error::Conflict);
             }
-            (checked(root, c.dest.as_ref().unwrap())?, &c.before)
+            (checked(root, dest)?, &c.before)
         } else {
             if !missing(&target) {
                 return Err(Error::Conflict);
@@ -142,7 +142,7 @@ fn transition(root: &Path, c: &Change, undo: bool) -> Result<(), Error> {
         let file = source.join(MARKER);
         let to = if undo { &c.before } else { &c.after };
         if let Some(data) = to {
-            atomic(&file, data.as_bytes(), !undo && c.before.is_some() || undo)?
+            atomic(&file, data.as_bytes(), c.before.is_some() || undo)?
         } else if undo && c.after.is_some() {
             fs::remove_file(file).map_err(|_| Error::Conflict)?
         } else {
@@ -376,4 +376,40 @@ mod tests {
         assert!(commit(&b, dir.path(), "test", false, &[0]).is_err());
         assert_eq!(fs::read_to_string(file).unwrap(), "before");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn rejection_after_correct_digest_leaves_both_directories_untouched() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("library");
+    let history = temp.path().join("history");
+    fs::create_dir_all(root.join("a")).unwrap();
+    fs::create_dir(&history).unwrap();
+    let file = root.join("a").join(MARKER);
+    fs::write(&file, "name='A'").unwrap();
+    let root = root.canonicalize().unwrap();
+    let opts = Options {
+        history: Some(history.clone()),
+        writes: true,
+        ..Default::default()
+    };
+    let mut args = json!({"operation":"tag","tags":["Pending"]});
+    args["confirm"] = plan::build(&root, &opts, &args).unwrap().preview["digest"].clone();
+    let mut prompted = false;
+    let result = execute(&root, &opts, "apply", &args, |_| {
+        prompted = true;
+        false
+    });
+    assert!(prompted && matches!(result, Err(Error::Confirm)));
+    assert_eq!(fs::read_to_string(file).unwrap(), "name='A'");
+    assert_eq!(fs::read_dir(&history).unwrap().count(), 0);
+    let bad = Options {
+        history: Some(root.join("a")),
+        ..Default::default()
+    };
+    assert!(matches!(
+        execute(&root, &bad, "apply", &args, |_| true),
+        Err(Error::History)
+    ));
 }
