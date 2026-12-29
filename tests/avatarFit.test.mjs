@@ -54,3 +54,49 @@ test("unreadable archives stay unverified but can be located by name",()=>{
   assert.equal(fit(p,"Maya"),"unknown");
   assert.equal(prioritize(p,"Maya")[0].path,"Coat_Maya.zip");
 });
+
+import { AvatarIndex } from "../src/extensions/booth-picker/avatarIndex.ts";
+const asset={rel_path:"A",name:"A",url:"https://booth.pm/items/12345",tags:["しなの"]};
+const scan={library_root:"fixture",assets:[asset,{...asset,rel_path:"B",tags:[]}]};
+const memory=()=>{const map=new Map();return {getItem:key=>map.get(key),setItem:(key,value)=>map.set(key,value)}};
+test("filter and manual correction respect the library, asset and selected role",()=>{
+  const db=memory();
+  const index=new AvatarIndex(scan,db);
+  index.select("Shinano");
+  assert.ok(index.accepts(asset));
+  assert.ok(!index.accepts(scan.assets[1]));
+  index.correct(asset,"Shinano","unsupported");
+  assert.ok(!index.accepts(asset));
+  index.filter="unsupported";
+  assert.ok(index.accepts(asset));
+  const copy=new AvatarIndex(scan,db);
+  assert.equal(copy.state(asset,"Shinano"),"unsupported");
+  assert.equal(copy.state(asset,"Maya"),"unknown");
+  assert.equal(new AvatarIndex({...scan,library_root:"other"},db).state(asset,"Shinano"),"listed");
+  copy.correct(asset,"Shinano",undefined);
+  assert.equal(copy.state(asset,"Shinano"),"listed");
+});
+test("a cancelled inspection cannot publish a late result or start another source",async()=>{
+  const index=new AvatarIndex(scan,memory());
+  const seen=[];
+  await index.scanAll(async(_,path)=>{
+    seen.push(path);
+    index.stop();
+    return {files:[file("Shinano.unitypackage")],partial:false};
+  });
+  assert.deepEqual(seen,["A"]);
+  assert.equal(index.state(asset,"Shinano"),"listed");
+  assert.equal(index.running,false);
+});
+test("a failed asset does not suppress successful matches and retry keeps completed work",async()=>{
+  const index=new AvatarIndex(scan,memory());
+  await index.scanAll(async(_,path)=>{
+    if(path==="A") throw Error("missing");
+    return {files:[file("Shinano.unitypackage")],partial:false};
+  });
+  assert.equal(index.state(scan.assets[1],"Shinano"),"local");
+  const seen=[];
+  await index.scanAll(async(_,path)=>{seen.push(path);return {files:[],partial:false};});
+  assert.deepEqual(seen,["A"]);
+  assert.equal(index.errors.size,0);
+});

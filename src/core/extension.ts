@@ -119,7 +119,8 @@ export interface ExtensionDefinition {
   assetContextMenu?: MenuItem<AssetMenu>[];
   categoryContextMenu?: MenuItem<CategoryMenu>[];
   gridActions?: View<GridProps>[];
-  detailSections?: (View<DetailProps> & { placement: "top" | "bottom" })[];
+  gridFilters?: (View<HostProps> & { subscribe: (fn:()=>void)=>()=>void; accepts: (ctx:BadgeProps)=>boolean })[];
+  detailSections?: (View<DetailProps> & { placement: "top" | "bottom" | "files" })[];
   detailActions?: (View<DetailProps> & { placement: "read" | "edit-toolbar" })[];
   importMethods?: ImportMethodSpec[];
   importEnhancers?: Enhancer[];
@@ -158,6 +159,7 @@ export function assemble(definitions: readonly ExtensionDefinition[]) {
     assetContextMenu: collect(d => d.assetContextMenu),
     categoryContextMenu: collect(d => d.categoryContextMenu),
     gridActions: collect(d => d.gridActions),
+    gridFilters: collect(d => d.gridFilters),
     detailSections: collect(d => d.detailSections),
     detailActions: collect(d => d.detailActions),
     importMethods: collect(d => d.importMethods),

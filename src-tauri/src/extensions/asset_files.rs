@@ -98,7 +98,7 @@ pub(super) fn inspect(dir: &Path, cover: Option<&Path>, active: &dyn Fn() -> boo
                 continue;
             }
             if meta.is_dir() {
-                if depth >= 6 {
+                if depth >= 10 {
                     result.partial = true;
                 } else if matches!(path.join(MARKER).try_exists(), Ok(false)) {
                     queue.push_back((path, depth + 1));
@@ -188,6 +188,17 @@ pub async fn inspect_asset_files(
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn deep_installers_are_visible_within_the_entry_budget() {
+        let temp = tempfile::tempdir().unwrap();
+        let nested = temp.path().join("one/two/three/four/five/six/seven/eight");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("Shinano.unitypackage"), "").unwrap();
+        let inventory = inspect(temp.path(), None, &|| true);
+        assert_eq!(inventory.files.len(), 1);
+        assert!(!inventory.partial);
+    }
 
     #[test]
     fn classify_inputs_do_not_include_markers_cover_or_nested_assets() {

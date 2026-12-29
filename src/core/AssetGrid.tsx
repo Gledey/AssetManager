@@ -1,5 +1,5 @@
 import { registry, renderSlots, useSlotChanges } from "./registry";
-import { cardTitle, menuGroups, ordered, type AssetMenu, type GridProps, type MenuItem, type View } from "./extension";
+import { matches, cardTitle, menuGroups, ordered, type AssetMenu, type GridProps, type MenuItem, type View } from "./extension";
 import { useCoreHost } from "./host";
 import { itemId } from "./itemId";
 import { useState } from "react";
@@ -60,11 +60,15 @@ export function AssetGrid(p: Props) {
   useSlotChanges(registry.cardTitleTransforms);
   const query = p.query.trim().toLowerCase();
   const segments = p.path ? p.path.split("/") : [];
-  const visible = p.assets.filter(a =>
+  useSlotChanges(registry.gridFilters);
+  const filters = registry.gridFilters.filter(slot=>matches(slot,{host}));
+  const filtered = p.assets.filter(a =>
     (p.adult === "all" || a.is_adult === (p.adult === "only")) &&
     (parent(a.rel_path) === p.path || (p.include && (!p.path || a.rel_path.startsWith(p.path + "/")))) &&
     (!query || [a.name, a.alias, leaf(a.rel_path), a.description, a.url, a.author, a.version, ...a.tags]
       .some(s => s.toLowerCase().includes(query))));
+  const visible = filtered.filter(asset => filters.every(slot=>slot.accepts({host,asset})));
+  const narrowing = query || p.adult !== "all" || filtered.length !== visible.length;
   visible.sort((a, b) => {
     if (p.sort === "published_at") {
       const left = Date.parse(a.published_at), right = Date.parse(b.published_at);
@@ -105,6 +109,7 @@ export function AssetGrid(p: Props) {
       </label>
       </div>
     </div>
+    {renderSlots(filters, {host})}
     <section key={p.path} className="grow min-h-0 overflow-auto px-6 pb-6">
       {visible.length ? <div className="cards">
         {visible.map(a => <article key={a.rel_path} className={p.selected === a.rel_path ? "selected" : ""}
@@ -150,8 +155,8 @@ export function AssetGrid(p: Props) {
           </div>
         </article>)}
       </div> : <div className="empty">
-        <PackageOpen /><h2>{query || p.adult !== "all" ? "没有匹配的资源" : "这里还没有资源"}</h2>
-        {query || p.adult !== "all" ? <p>试试其他关键词、分类或筛选条件</p> :
+        <PackageOpen /><h2>{narrowing ? "没有匹配的资源" : "这里还没有资源"}</h2>
+        {narrowing ? <p>试试其他关键词、分类或筛选条件</p> :
           <button className="outline-btn" onClick={p.create}><Plus />新建资源</button>}
       </div>}
     </section>
