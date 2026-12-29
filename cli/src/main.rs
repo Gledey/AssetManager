@@ -1,6 +1,7 @@
 #[path = "../../src-tauri/src/asset_format.rs"]
 mod asset_format;
 mod catalog;
+mod mcp;
 use serde_json::{json, Value};
 use std::{env, path::PathBuf, process::ExitCode};
 
@@ -10,6 +11,7 @@ const HELP: &str = "assetctl --root <absolute library directory> COMMAND [option
   show --path REL_PATH
   files --path REL_PATH
   duplicates
+  mcp  (MCP server on stdin/stdout)
 Use --limit 1..100 (default 20) and --offset N for search, files and duplicates.
 Read-only. Output is JSON. Use the exact rel_path from search.";
 
@@ -134,6 +136,12 @@ fn run() -> Result<(), Error> {
     }
     let command = command.ok_or(Error::Args)?;
     let root = catalog::root(&root.ok_or(Error::Args)?)?;
+    if command == "mcp" {
+        if args != json!({}) {
+            return Err(Error::Args);
+        }
+        return mcp::serve(&root).map_err(|_| Error::Read);
+    }
     let result = catalog::execute(&root, &command, &args)?;
     println!("{result}");
     Ok(())
