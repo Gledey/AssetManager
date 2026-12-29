@@ -3,6 +3,7 @@ mod asset_format;
 mod catalog;
 mod mcp;
 mod plan;
+mod transaction;
 #[derive(Default)]
 struct Options {
     catalog: Option<PathBuf>,
@@ -28,6 +29,7 @@ enum Error {
     Missing,
     Read,
     Large,
+    Partial(String),
     Conflict,
     History,
     Catalog,
@@ -36,6 +38,7 @@ enum Error {
 impl Error {
     fn info(&self) -> (u8, &'static str, &'static str) {
         match self {
+            Self::Partial(_)=>(5,"recovery_required","Rollback incomplete. Inspect the batch with undo-preview."),
             Self::Conflict=>(5,"conflict","Library changed or unsafe path. Preview again."),
             Self::History=>(5,"history","Use an existing private history directory outside the library and a valid batch ID."),
             Self::Catalog=>(4,"catalog","Invalid offline BOOTH catalog."),
@@ -69,6 +72,9 @@ impl Error {
     }
     fn object(&self) -> Value {
         let (_, code, message) = self.info();
+        if let Self::Partial(id) = self {
+            return json!({"code":code,"message":message,"batch":id});
+        }
         json!({"code":code,"message":message})
     }
 }
@@ -183,8 +189,11 @@ fn run() -> Result<(), Error> {
         }
         return mcp::serve(&root).map_err(|_| Error::Read);
     }
-    let result = if command == "preview" {
-        plan::build(&root, &options, &args)?.preview
+    let result = if matches!(
+        command.as_str(),
+        "preview" | "apply" | "undo-preview" | "undo"
+    ) {
+        transaction::execute(&root, &options, &command, &args, |_| true)?
     } else {
         catalog::execute(&root, &command, &args)?
     };

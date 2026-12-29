@@ -112,3 +112,103 @@ fn dry_run_reports_conflicts_and_skips_containers() {
         false,
     );
 }
+
+impl Fixture {
+    fn run_change(&self, op: &str, extra: &[&str]) -> String {
+        let p = self.call(&[&["preview", "--operation", op][..], extra].concat(), true);
+        let r = self.call(
+            &[
+                &[
+                    "apply",
+                    "--operation",
+                    op,
+                    "--confirm",
+                    p["digest"].as_str().unwrap(),
+                ][..],
+                extra,
+            ]
+            .concat(),
+            true,
+        );
+        assert_eq!(p["ready"], r["changed"]);
+        r["batch"].as_str().unwrap().into()
+    }
+    fn undo(&self, batch: &str) {
+        let p = self.call(&["undo-preview", "--batch", batch], true);
+        self.call(
+            &[
+                "undo",
+                "--batch",
+                batch,
+                "--confirm",
+                p["digest"].as_str().unwrap(),
+            ],
+            true,
+        );
+        self.call(&["undo-preview", "--batch", batch], false);
+    }
+}
+#[test]
+fn durable_undo_restores_tags_moves_and_new_markers() {
+    let f = Fixture::new();
+    let file = f.root.join("Dress/_meta.toml");
+    let bytes = fs::read(&file).unwrap();
+    let batch = f.run_change("tag", &["--tags", r#"["入选"]"#]);
+    let data = fs::read_to_string(&file).unwrap();
+    assert!(data.contains("入选") && data.contains("custom=42"));
+    f.undo(&batch);
+    assert_eq!(fs::read(&file).unwrap(), bytes);
+    let batch = f.run_change("classify", &[]);
+    assert!(!file.exists());
+    assert!(f.root.join("Clothing/Dress/data.zip").exists());
+    f.undo(&batch);
+    assert_eq!(fs::read(&file).unwrap(), bytes);
+    assert!(!f.root.join("Clothing").exists());
+    let batch = f.run_change("adopt", &[]);
+    assert_eq!(f.call(&["stats"], true)["assets"], 6);
+    assert_eq!(
+        f.call(&["show", "--path", "123456 Coat"], true)["booth_id"],
+        "123456"
+    );
+    f.undo(&batch);
+    assert_eq!(f.call(&["stats"], true)["assets"], 3);
+    assert_eq!(
+        fs::read(f.root.join("123456 Coat/data.zip")).unwrap(),
+        b"abc"
+    );
+}
+#[test]
+fn stale_or_absent_confirmation_and_post_edit_conflicts_cannot_overwrite() {
+    let f = Fixture::new();
+    let p = f.call(&["preview", "--operation", "adopt"], true);
+    f.call(&["apply", "--operation", "adopt"], false);
+    fs::write(f.root.join("123456 Coat/new.zip"), "changed").unwrap();
+    f.call(
+        &[
+            "apply",
+            "--operation",
+            "adopt",
+            "--confirm",
+            p["digest"].as_str().unwrap(),
+        ],
+        false,
+    );
+    assert!(!f.root.join("123457 Set/_meta.toml").exists());
+    let batch = f.run_change("adopt", &[]);
+    let u = f.call(&["undo-preview", "--batch", &batch], true);
+    let modified = f.root.join("Soft Shoes/_meta.toml");
+    fs::write(&modified, "name='manual'").unwrap();
+    f.call(
+        &[
+            "undo",
+            "--batch",
+            &batch,
+            "--confirm",
+            u["digest"].as_str().unwrap(),
+        ],
+        false,
+    );
+    assert_eq!(fs::read_to_string(modified).unwrap(), "name='manual'");
+    assert!(f.root.join("123456 Coat/_meta.toml").exists());
+    f.call(&["undo-preview", "--batch", "../bad"], false);
+}
