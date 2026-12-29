@@ -14,14 +14,14 @@ use toml_edit::DocumentMut;
 
 const MAX_META: u64 = 1024 * 1024;
 #[derive(Serialize)]
-struct Record {
-    rel_path: String,
-    booth_id: Option<String>,
-    name: String,
+pub(crate) struct Record {
+    pub(crate) rel_path: String,
+    pub(crate) booth_id: Option<String>,
+    pub(crate) name: String,
     alias: String,
     author: String,
     version: String,
-    tags: Vec<String>,
+    pub(crate) tags: Vec<String>,
     is_adult: bool,
     #[serde(skip)]
     description: String,
@@ -76,13 +76,15 @@ pub fn root(path: &Path) -> Result<PathBuf, Error> {
 }
 
 #[derive(Default)]
-struct Catalog {
-    records: Vec<Record>,
-    skipped: usize,
+pub(crate) struct Catalog {
+    pub records: Vec<Record>,
+    pub skipped: usize,
+    pub candidates: Vec<String>,
+    pub boundaries: Vec<String>,
 }
 impl Catalog {
     // Stop at the first marker even when it is malformed. Never treat its contents as a second asset.
-    fn scan(root: &Path) -> Result<Self, Error> {
+    pub fn scan(root: &Path) -> Result<Self, Error> {
         let mut result = Self::default();
         let mut stack = vec![(root.to_owned(), String::new())];
         while let Some((dir, rel)) = stack.pop() {
@@ -99,6 +101,7 @@ impl Catalog {
             if !rel.is_empty() {
                 match dir.join(MARKER).symlink_metadata() {
                     Ok(m) => {
+                        result.boundaries.push(rel.clone());
                         if m.is_file() && !link(&m) && m.len() <= MAX_META {
                             if let Some(asset) = read(&dir, rel) {
                                 result.records.push(asset);
@@ -122,6 +125,7 @@ impl Catalog {
                 result.skipped += 1;
                 continue;
             };
+            let mut package = false;
             for child in children {
                 let Ok(entry) = child else {
                     result.skipped += 1;
@@ -142,6 +146,9 @@ impl Catalog {
                     result.skipped += 1;
                     continue;
                 }
+                if meta.is_file() && crate::plan::package(&name) {
+                    package = true;
+                }
                 if meta.is_dir() {
                     let path = if rel.is_empty() {
                         name
@@ -150,6 +157,9 @@ impl Catalog {
                     };
                     stack.push((entry.path(), path));
                 }
+            }
+            if package && !rel.is_empty() {
+                result.candidates.push(rel);
             }
         }
         result.records.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
@@ -187,7 +197,9 @@ fn files(root: &Path, asset: &Record) -> Result<Vec<Value>, Error> {
 
 pub fn execute(root: &Path, cmd: &str, args: &Value) -> Result<Value, Error> {
     crate::validate(cmd, args)?;
-    let Catalog { records, skipped } = Catalog::scan(root)?;
+    let Catalog {
+        records, skipped, ..
+    } = Catalog::scan(root)?;
     let offset = args["offset"].as_u64().unwrap_or(0) as usize;
     let limit = args["limit"].as_u64().unwrap_or(20) as usize;
     let page = |total: usize, items: Vec<Value>| json!({"total":total,"offset":offset,"limit":limit,"items":items,"skipped":skipped});

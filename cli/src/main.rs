@@ -2,6 +2,12 @@
 mod asset_format;
 mod catalog;
 mod mcp;
+mod plan;
+#[derive(Default)]
+struct Options {
+    catalog: Option<PathBuf>,
+    history: Option<PathBuf>,
+}
 use serde_json::{json, Value};
 use std::{env, path::PathBuf, process::ExitCode};
 
@@ -22,10 +28,18 @@ enum Error {
     Missing,
     Read,
     Large,
+    Conflict,
+    History,
+    Catalog,
+    Confirm,
 }
 impl Error {
     fn info(&self) -> (u8, &'static str, &'static str) {
         match self {
+            Self::Conflict=>(5,"conflict","Library changed or unsafe path. Preview again."),
+            Self::History=>(5,"history","Use an existing private history directory outside the library and a valid batch ID."),
+            Self::Catalog=>(4,"catalog","Invalid offline BOOTH catalog."),
+            Self::Confirm=>(5,"not_confirmed","No change confirmed. Review the current preview and its digest."),
             Self::Args => (
                 2,
                 "invalid_arguments",
@@ -60,6 +74,7 @@ impl Error {
 }
 fn keys(cmd: &str) -> Result<&'static [&'static str], Error> {
     Ok(match cmd {
+        "preview" => &["operation", "paths", "tags", "limit", "offset"],
         "stats" => &[],
         "search" => &["query", "tag", "author", "booth_id", "limit", "offset"],
         "duplicates" => &["limit", "offset"],
@@ -79,6 +94,21 @@ fn validate(cmd: &str, args: &Value) -> Result<(), Error> {
             return Err(Error::Args);
         }
         let ok = match key.as_str() {
+            "operation" => matches!(
+                value.as_str(),
+                Some("classify" | "tag" | "recognize" | "adopt")
+            ),
+            "paths" | "tags" => value.as_array().is_some_and(|a| {
+                !a.is_empty()
+                    && a.len() <= 100
+                    && a.iter().all(|x| {
+                        x.as_str().is_some_and(|s| {
+                            !s.trim().is_empty()
+                                && s.len() <= if key == "tags" { 128 } else { 4096 }
+                                && !s.chars().any(char::is_control)
+                        })
+                    })
+            }),
             "offset" => value.as_u64().is_some_and(|n| n <= u32::MAX as u64),
             "limit" => value.as_u64().is_some_and(|n| (1..=100).contains(&n)),
             "booth_id" => value.as_str().is_some_and(|s| {
@@ -97,6 +127,7 @@ fn validate(cmd: &str, args: &Value) -> Result<(), Error> {
 fn run() -> Result<(), Error> {
     let mut input = env::args_os().skip(1);
     let mut root = None;
+    let mut options = Options::default();
     let mut command = None;
     let mut args = json!({});
     while let Some(raw) = input.next() {
@@ -111,6 +142,12 @@ fn run() -> Result<(), Error> {
                 return Ok(());
             }
             "--json" => {}
+            "--catalog" if options.catalog.is_none() => {
+                options.catalog = Some(input.next().ok_or(Error::Args)?.into())
+            }
+            "--history" if options.history.is_none() => {
+                options.history = Some(input.next().ok_or(Error::Args)?.into())
+            }
             "--root" if root.is_none() => {
                 root = Some(PathBuf::from(input.next().ok_or(Error::Args)?))
             }
@@ -127,7 +164,11 @@ fn run() -> Result<(), Error> {
                 args[k.as_str()] = if matches!(k.as_str(), "offset" | "limit") {
                     json!(raw.parse::<u64>().map_err(|_| Error::Args)?)
                 } else {
-                    json!(raw)
+                    if matches!(k.as_str(), "tags" | "paths") {
+                        serde_json::from_str(&raw).map_err(|_| Error::Args)?
+                    } else {
+                        json!(raw)
+                    }
                 };
             }
             _ if command.is_none() => command = Some(key.to_owned()),
@@ -142,7 +183,11 @@ fn run() -> Result<(), Error> {
         }
         return mcp::serve(&root).map_err(|_| Error::Read);
     }
-    let result = catalog::execute(&root, &command, &args)?;
+    let result = if command == "preview" {
+        plan::build(&root, &options, &args)?.preview
+    } else {
+        catalog::execute(&root, &command, &args)?
+    };
     println!("{result}");
     Ok(())
 }
