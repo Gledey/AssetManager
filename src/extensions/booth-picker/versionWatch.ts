@@ -1,3 +1,4 @@
+import type { PurchaseHistory } from "../../core/purchaseHistory";
 import type { Asset, Detail, Scan } from "../../core/api";
 import { assess, localVersions, products, releaseNotes, type Local, type Notes, type ReleasePage, type Status } from "./versions.ts";
 
@@ -21,6 +22,7 @@ export class Watch {
   private listeners=new Set<()=>void>();
   private revision=0;
   private nextCheck=0;
+  checkingPurchases=false;
   daily=false;
   done=0;
   total=0;
@@ -114,13 +116,19 @@ export class Watch {
     }
     this.notify();
   }
-  async run(ids=[...this.groups.keys()]){
+  async run(ids=[...this.groups.keys()], history?:PurchaseHistory){
     if(this.running)return;
-    const queue=[...new Set(ids)].filter(id=>this.groups.has(id));
+    const generation=history?.generation;
+    const queue=[...new Set(ids)].filter(id=>history ? history.has(id) : this.groups.has(id));
     if(!queue.length)return;
     const control=new AbortController();
     this.control=control;
+    this.checkingPurchases=!!history;
     const signal=control.signal;
+    const stopped=()=>{
+      if(history?.generation!==generation)control.abort();
+      return signal.aborted;
+    };
     this.total=queue.length;
     this.done=0;
     this.message="";
@@ -128,20 +136,28 @@ export class Watch {
     let failed=0;
     try{
       for(const id of queue){
-        if(signal.aborted)break;
+        if(stopped())break;
+        const managed=this.groups.has(id);
         const ignored=()=>this.cache.get(id)?.ignored;
         try{
-          const local=await this.local(id);
-          if(signal.aborted)break;
+          const local=managed ? await this.local(id) : undefined;
+          if(stopped())break;
           const page=await this.load(id);
-          if(signal.aborted)break;
-          this.locals.set(id,local);
-          this.save(id,{notes:releaseNotes(page),at:Date.now(),ignored:ignored()});
+          if(stopped())break;
+          const notes=releaseNotes(page);
+          if(local){
+            this.locals.set(id,local);
+            this.save(id,{notes,at:Date.now(),ignored:ignored()});
+          } else {
+            const latest=notes.history[0];
+            history?.record(id,latest?.version??"",!!latest?.clear);
+          }
           failed=0;
         }catch(e){
-          if(signal.aborted)break;
+          if(stopped())break;
           const error=String(e);
-          this.save(id,{error,at:Date.now(),ignored:ignored()});
+          if(managed)this.save(id,{error,at:Date.now(),ignored:ignored()});
+          else history?.record(id,"",false,true);
           if(/HTTP (401|403|429|503)/.test(error) || ++failed>=3){
             this.done++;
             this.message="访问受限或多次失败，已停止。请稍后再检查。";
@@ -157,11 +173,12 @@ export class Watch {
         });
       }
     }finally{
-      if(signal.aborted || this.message){
+      if((signal.aborted && !history) || this.message){
         this.nextCheck=Date.now()+day;
         this.write("next",String(this.nextCheck));
       }
       this.control=undefined;
+      this.checkingPurchases=false;
       if(signal.aborted)this.message="已停止，已完成的结果保留在本机";
       this.notify();
     }

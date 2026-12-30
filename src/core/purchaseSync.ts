@@ -1,3 +1,5 @@
+import { PurchaseHistory } from "./purchaseHistory.ts";
+
 export type Purchase = { id: string; title: string; shop: string };
 export type LibraryRequest = {action:string; page?:number; items?:Purchase[]; missing?:number};
 type Page = {state:"page"; page:number; items:Purchase[]; more:boolean; missing:number};
@@ -12,6 +14,7 @@ const wait = (ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 
 // One session per app. No network operations on mount, and closing the dialog doesn't stop a job.
 export class PurchaseSync {
+  readonly history = new PurchaseHistory();
   phase:Phase="idle";
   mode:Mode="full";
   pages=0;
@@ -60,6 +63,7 @@ export class PurchaseSync {
     try{
       const data=await this.send<{path:string;snapshot:Snapshot|null}>({action:"load"});
       this.path=data.path;this.last=data.snapshot??undefined;
+      this.history.bind(this.path,this.last?.items??[]);
       this.missing=this.last?.missing??0;
       this.phase="done";
     }catch(e){this.error=String(e);this.phase="error"}
@@ -96,7 +100,7 @@ export class PurchaseSync {
     await this.disconnect();
     if(this.phase==="error")return;
     this.phase="loading";this.notify();
-    try{await this.send({action:"clear"});this.last=undefined;this.reset();this.phase="done"}
+    try{this.history.clear();await this.send({action:"clear"});this.last=undefined;this.reset();this.phase="done"}
     catch(e){this.phase="error";this.error=String(e)}
     this.notify();
   }
@@ -206,6 +210,7 @@ export class PurchaseSync {
     const items=this.early?this.items:[...this.pending.values()];
     const result=await this.send<{saved:number;path:string}>({action:"save",items,missing:this.missing});
     this.last={saved:result.saved,items,missing:this.missing};
+    this.history.bind(result.path,items);
     this.path=result.path;this.phase="done";this.view=items;this.error="";
   }
 }

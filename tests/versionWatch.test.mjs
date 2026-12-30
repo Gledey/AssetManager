@@ -132,3 +132,58 @@ test("a manual check does not postpone other due products and installed versions
  state.local="1.1";await watch.reconcile();
  assert.equal(watch.result("123").hidden,false);
 });
+
+import { PurchaseHistory } from "../src/core/purchaseHistory.ts";
+import { purchaseResult } from "../src/extensions/booth-picker/purchaseResult.ts";
+
+function historyFor(data=new Map()){
+ const history=new PurchaseHistory({
+   getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)
+ });
+ history.bind("fixture",[{id:"123"},{id:"888"}]);
+ return history;
+}
+test("owned queue shares managed evidence and only queries explicitly selected purchases",async()=>{
+ const {watch,calls,state}=mock(), data=new Map(), history=historyFor(data);
+ await watch.run(["888","123","888","124","999"],history);
+ assert.deepEqual(calls,["888","123"]);
+ assert.equal(watch.groups.has("888"),false);
+ assert.equal(watch.result("123").status,"new");
+ assert.equal(purchaseResult(watch,history,"888").status,"baseline");
+ const again=historyFor(data);
+ state.latest="1.10";
+ await watch.run(["888"],again);
+ assert.equal(purchaseResult(watch,again,"888").status,"advanced");
+ await watch.run(["888"],again);
+ assert.equal(purchaseResult(watch,again,"888").status,"advanced");
+ again.acknowledge("888");
+ assert.equal(purchaseResult(watch,again,"888").status,"unchanged");
+ again.clear();
+ assert.equal(data.size,0);
+});
+test("uncertain versions, missing versions and failures do not overwrite a reliable reference",async()=>{
+ const {watch}=mock(), history=historyFor();
+ history.record("888","1.0",true);
+ history.record("888","2.0-beta",false);
+ assert.equal(purchaseResult(watch,history,"888").status,"possible");
+ history.record("888","",false);
+ assert.equal(purchaseResult(watch,history,"888").status,"unknown");
+ history.record("888","",false,true);
+ assert.equal(purchaseResult(watch,history,"888").status,"failed");
+ history.record("888","1.1",true);
+ assert.equal(purchaseResult(watch,history,"888").status,"advanced");
+ history.bind("fixture",[{id:"123"}]);
+ history.record("888","2.0",true);
+ assert.equal(history.get("888"),undefined);
+});
+test("owned checks honor rate limits, do not refresh unknown items daily and discard late results after clear",async()=>{
+ const history=historyFor(),calls=[];
+ const watch=new Watch({assets:[],library_root:"x"},{getItem:()=>null,setItem:()=>{}},async()=>assert.fail(),async id=>{calls.push(id);throw Error("HTTP 429")},0);
+ await watch.run(["888","123"],history);
+ assert.deepEqual(calls,["888"]);
+ assert.equal(purchaseResult(watch,history,"888").status,"failed");
+ watch.setDaily(true);await watch.checkDue();assert.equal(calls.length,1);
+ const {watch:other}=mock();
+ const run=other.run(["888"],history); history.clear();await run;
+ assert.equal(history.get("888"),undefined);
+});
