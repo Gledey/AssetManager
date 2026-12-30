@@ -1,6 +1,9 @@
 import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { ExternalLink, LoaderCircle, ShoppingBag } from "lucide-react";
-import { Modal } from "../ui";
+import { Modal, SegmentedControl } from "../ui";
+import { matches } from "./extension";
+import { registry } from "./registry";
+import { useCoreHost } from "./host";
 import { api, type Scan } from "./api";
 import { cliConfig } from "./cliConfig";
 import { itemId } from "./itemId";
@@ -17,9 +20,9 @@ const labels = {
 export function PurchaseButton({open}: {open: () => void}) {
   useSyncExternalStore(sync.subscribe, sync.version);
   return <button className="outline-btn toolbar-action" onClick={open} aria-label="BOOTH 已购"
-    title={"BOOTH 已购" + (sync.busy ? " · " + labels[sync.phase] + " " + sync.count + " 件" : "")}>
+    title={"BOOTH 已购" + (sync.checking ? " · 正在检查更新" : sync.busy ? " · " + labels[sync.phase] + " " + sync.count + " 件" : "")}>
     {sync.busy ? <LoaderCircle className="animate-spin"/> : <ShoppingBag/>}
-    <span>已购{sync.busy && sync.pages > 0 ? " " + sync.count : ""}</span>
+    <span>已购{sync.busy && !sync.checking && sync.pages > 0 ? " " + sync.count : ""}</span>
     {(sync.phase === "error" || sync.phase === "review") && <b className="text-[var(--warn)]">!</b>}
   </button>;
 }
@@ -27,6 +30,10 @@ export function PurchaseButton({open}: {open: () => void}) {
 export function PurchaseCenter({scan, close, view}: {scan: Scan; close: () => void; view: (rel:string) => void}) {
   useSyncExternalStore(sync.subscribe, sync.version);
   useEffect(() => { void sync.load() }, []);
+  const host = useCoreHost();
+  const panels = registry.purchasePanels.filter(p => matches(p, {host, sync}));
+  const [tab, setTab] = useState(sync.checking ? panels[0]?.id ?? "" : "");
+  const Panel = panels.find(p => p.id === tab)?.Component;
   const [query, setQuery] = useState("");
   const [filter, select] = useState("all");
   const [page, go] = useState(0);
@@ -54,10 +61,14 @@ export function PurchaseCenter({scan, close, view}: {scan: Scan; close: () => vo
   const resume = phase === "paused" || phase === "error";
   const config = sync.saved && sync.path && cliConfig(scan.cli_path, scan.library_root, sync.path);
   return <Modal title="BOOTH 已购" size="wide" close={close}>
-    <div className="flex flex-col gap-3">
+    {!!panels.length && <div className="mb-3">
+      <SegmentedControl label="已购视图" value={tab} onChange={setTab}
+        options={[{value:"",label:"商品列表"}, ...panels.map(p => ({value:p.id,label:p.title}))]}/>
+    </div>}
+    {Panel ? <Panel host={host} sync={sync}/> : <div className="flex flex-col gap-3">
       <p className="subtle">读取 BOOTH 下载商品库，按商品编号对照当前资源库。只保存在本机，不下载或导入素材。</p>
       <div className="flex flex-wrap gap-2">
-        {sync.busy ? (phase === "running" || phase === "login") &&
+        {sync.checking ? <small>已购版本检查中，可在「检查更新」查看进度或停止。</small> : sync.busy ? (phase === "running" || phase === "login") &&
           <button className="outline-btn" onClick={() => sync.pause()}>暂停读取</button> :
           phase === "review" ? <>
             <button className="primary" onClick={() => void sync.disconnect()}>保留旧缓存</button>
@@ -78,7 +89,7 @@ export function PurchaseCenter({scan, close, view}: {scan: Scan; close: () => vo
           <button className="subtle ml-auto" onClick={() => ask(true)}>清除缓存</button>}
       </div>
       {confirm && !sync.busy && <div className="note flex flex-wrap gap-3 items-center">
-        结束会话并清除本机已购记录？本地素材不受影响。
+        结束会话并清除本机已购记录和未纳管商品的版本基准？本地素材不受影响。
         <button className="danger" onClick={() => {ask(false); void sync.clear()}}>确认清除</button>
         <button onClick={() => ask(false)}>取消</button>
       </div>}
@@ -128,6 +139,6 @@ export function PurchaseCenter({scan, close, view}: {scan: Scan; close: () => vo
         <p className="my-2">仅在使用以下配置启动后，AI 才能查询此文件中的已购记录，包括以后同步的内容。请勿公开配置和缓存。</p>
         <textarea aria-label="已购 MCP 配置" readOnly rows={6} className="w-full" value={config.mcp}/>
       </details>}
-    </div>
+    </div>}
   </Modal>;
 }

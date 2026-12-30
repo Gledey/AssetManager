@@ -79,3 +79,19 @@ test("a missing old prefix cannot be silently reattached after two matching page
  await sync.load();await sync.start("incremental");
  assert.equal(sync.phase,"review");assert.equal(sync.removed,1);assert.deepEqual(saved,[]);
 });
+
+test("updates require a saved snapshot and exclude login, resync and clearing until the job exits", async()=>{
+ const {sync,calls}=rig([], [123,456]);
+ let started=0,finish;
+ await sync.check(async()=>{started++});
+ assert.equal(started,0);
+ await sync.load();
+ const running=sync.check(async()=>{started++; await new Promise(resolve=>{finish=resolve})});
+ assert.equal(sync.checking,true);
+ await sync.start("full");await sync.clear();await sync.check(async()=>{started++});
+ assert.equal(started,1);
+ assert.deepEqual(calls,["load"]);
+ finish();await running;
+ assert.equal(sync.busy,false);
+ await sync.clear();assert.equal(sync.history.has("123"),false);
+});

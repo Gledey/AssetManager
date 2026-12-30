@@ -1,3 +1,4 @@
+import { PurchaseUpdates } from "./PurchaseUpdates";
 import { VersionButton, VersionCenter, VersionDetail } from "./VersionCenter";
 import { defineExtension } from "../../core/extension";
 import { submitBooth } from "../../core/importMethods";
@@ -7,6 +8,7 @@ import { AliasSession, Suggestions } from "./AliasSession";
 
 export default defineExtension({
   id: "booth-picker",
+  purchasePanels: [{ id:"versions:purchases", title:"检查更新", Component:PurchaseUpdates }],
   toolbarActions:[{id:"versions:check",Component:VersionButton,when:({host})=>!!host.scan}],
   modals:[{id:"versions:center",Component:VersionCenter}],
   detailSections:[{id:"versions:detail",placement:"top",Component:VersionDetail,

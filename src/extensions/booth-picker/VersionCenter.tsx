@@ -10,7 +10,7 @@ import { labels, compare, type Status } from "./versions";
 import "./versionCenter.css";
 
 const sessions=new WeakMap<Scan,Watch>();
-function useWatch({host}:HostProps){
+export function useWatch({host}:HostProps){
   const scan=host.scan!;
   let state=sessions.get(scan);
   if(!state){

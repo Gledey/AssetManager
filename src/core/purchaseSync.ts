@@ -15,6 +15,12 @@ const wait = (ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 // One session per app. No network operations on mount, and closing the dialog doesn't stop a job.
 export class PurchaseSync {
   readonly history = new PurchaseHistory();
+  checking=false;
+  async check(task:()=>Promise<void>){
+    if(this.busy || this.phase!=="done" || !this.saved)return;
+    this.checking=true;this.notify();
+    try{await task()}finally{this.checking=false;this.notify()}
+  }
   phase:Phase="idle";
   mode:Mode="full";
   pages=0;
@@ -44,7 +50,7 @@ export class PurchaseSync {
   subscribe=(fn:()=>void)=>{this.listeners.add(fn);return ()=>{this.listeners.delete(fn)}};
   version=()=>this.revision;
   private notify(){this.revision++;for(const f of this.listeners)f()}
-  get busy(){return !!this.active||this.phase==="saving"||this.phase==="loading"}
+  get busy(){return this.checking||!!this.active||this.phase==="saving"||this.phase==="loading"}
   get saved(){return this.last?.saved}
   get count(){return this.pending.size}
   get items(){
