@@ -5,6 +5,18 @@ use std::fs;
 use std::os::windows::fs::MetadataExt;
 use tempfile::TempDir;
 
+#[test]
+fn companion_is_only_detected_next_to_the_running_desktop() {
+    let dir = TempDir::new().unwrap();
+    let exe = dir.path().join("AssetManager.exe");
+    assert_eq!(companion_path(&exe), None);
+    let cli = dir.path().join("assetctl.exe");
+    fs::write(&cli, b"").unwrap();
+    assert_eq!(companion_path(&exe), None);
+    fs::write(&cli, b"test").unwrap();
+    assert_eq!(companion_path(&exe), Some(index_store::display(&cli)));
+}
+
 const ORDER: [&str; 12] = [
     "name",
     "url",

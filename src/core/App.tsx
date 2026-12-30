@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, FolderOpen, FolderInput, Layers, Plus, RefreshCw, Search, Settings } from "lucide-react";
 import { api, categories, parent, type Asset, type Detail, type Scan } from "./api";
 import { SidebarTree, type CategoryAction } from "./SidebarTree";
+import { PurchaseButton, PurchaseCenter } from "./PurchaseCenter";
 import { BoothSyncModal } from "./BoothSyncModal";
 import { AssetGrid, type AdultFilter, type SortKey } from "./AssetGrid";
 import { AssetDetail, EmptyDetail } from "./AssetDetail";
@@ -17,7 +18,7 @@ import { categoryLabel } from "./CategoryTreePicker";
 import type { CategoryHover } from "./useCardDrag";
 import { mergeSources, useFileDrop } from "./useFileDrop";
 
-type Popup = { kind: "extension"; id: string; payload?: unknown } | { kind: "sync"; total: number; items: Asset[] } | { kind: "settings" } | ({ kind: "asset"; sources: string[] } & CreateOptions) |
+type Popup = { kind: "purchases" } | { kind: "extension"; id: string; payload?: unknown } | { kind: "sync"; total: number; items: Asset[] } | { kind: "settings" } | ({ kind: "asset"; sources: string[] } & CreateOptions) |
   { kind: "move"; asset: Asset; target: string } | { kind: "discover" } |
   { kind: "category"; action: CategoryAction; path: string };
 
@@ -214,36 +215,41 @@ export default function App() {
         </div>
       </div> : <>
         <header className="toolbar">
-          <Brand />
-          <label className="search">
-            <Search /><input type="search" value={query} onChange={e => setSearch(e.target.value)} placeholder="搜索名称、备注名、作者、版本、标签、简介…" />
-          </label>
-          <select aria-label="R-18 筛选" value={adult} onChange={e => {
-            const next = e.target.value as AdultFilter;
-            setAdult(next);
-            if (detail && next !== "all" && detail.is_adult !== (next === "only")) setDetail(undefined);
-          }}>
-            <option value="all">全部</option><option value="hide">隐藏 R-18</option><option value="only">仅看 R-18</option>
-          </select>
-          <div className="flex gap-1 items-center">
-            <select value={sort} aria-label="排序字段" onChange={e => setSort(e.target.value as SortKey)}>
-              <option value="created_at">入库时间</option><option value="published_at">发布时间</option><option value="name">名称</option>
+          <div className="toolbar-filters">
+            <Brand />
+            <label className="search">
+              <Search /><input type="search" value={query} onChange={e => setSearch(e.target.value)} placeholder="搜索名称、备注名、作者、版本、标签、简介…" />
+            </label>
+            <select aria-label="R-18 筛选" value={adult} onChange={e => {
+              const next = e.target.value as AdultFilter;
+              setAdult(next);
+              if (detail && next !== "all" && detail.is_adult !== (next === "only")) setDetail(undefined);
+            }}>
+              <option value="all">全部</option><option value="hide">隐藏 R-18</option><option value="only">仅看 R-18</option>
             </select>
-            <button className="icon" title={descending ? "降序，点击切换为升序" : "升序，点击切换为降序"}
-              onClick={() => setDescending(!descending)}>{descending ? <ArrowDown /> : <ArrowUp />}</button>
+            <div className="flex gap-1 items-center">
+              <select value={sort} aria-label="排序字段" onChange={e => setSort(e.target.value as SortKey)}>
+                <option value="created_at">入库时间</option><option value="published_at">发布时间</option><option value="name">名称</option>
+              </select>
+              <button className="icon" title={descending ? "降序，点击切换为升序" : "升序，点击切换为降序"}
+                onClick={() => setDescending(!descending)}>{descending ? <ArrowDown /> : <ArrowUp />}</button>
+            </div>
           </div>
-          <button className="outline-btn toolbar-action" aria-label="刷新" title="刷新" onClick={() => run(() => refresh(path, detail?.rel_path))}>
-            <RefreshCw className={busy ? "animate-spin" : ""}/><span>刷新</span>
-          </button>
-          {renderSlots(registry.toolbarActions, { host })}
-          {count > 0 && <button className="badge" aria-label={"新发现 (" + summary + ")"} title={"新发现 (" + summary + ")"} onClick={host.openDiscover}>
-            <span className="truncate">新发现 ({summary})</span>
-          </button>}
-          <button className="primary" onClick={create}><Plus />新建资源</button>
-          <ThemeButton mode={theme} change={setTheme} />
-          <button className="icon shrink-0" title="设置" aria-label="设置" onClick={() => setPopup({kind: "settings"})}>
-            <Settings />
-          </button>
+          <div className="toolbar-actions">
+            <button className="outline-btn toolbar-action" aria-label="刷新" title="刷新" onClick={() => run(() => refresh(path, detail?.rel_path))}>
+              <RefreshCw className={busy ? "animate-spin" : ""}/><span>刷新</span>
+            </button>
+            <PurchaseButton open={() => setPopup({kind:"purchases"})} />
+            {renderSlots(registry.toolbarActions, { host })}
+            {count > 0 && <button className="badge" aria-label={"新发现 (" + summary + ")"} title={"新发现 (" + summary + ")"} onClick={host.openDiscover}>
+              <span className="truncate">新发现 ({summary})</span>
+            </button>}
+            <button className="primary" onClick={create}><Plus />新建资源</button>
+            <ThemeButton mode={theme} change={setTheme} />
+            <button className="icon shrink-0" title="设置" aria-label="设置" onClick={() => setPopup({kind: "settings"})}>
+              <Settings />
+            </button>
+          </div>
         </header>
         <div className="panes">
           <SidebarTree run={run} dropCategory={dropCategory} key={scan.library_root} tree={scan.tree} active={path} select={select}
@@ -286,6 +292,7 @@ export default function App() {
             })}>确认移动</button>
           </footer>
         </Modal>}
+        {popup?.kind === "purchases" && <PurchaseCenter scan={scan} close={close} view={host.selectAsset} />}
         {popup?.kind === "settings" && <SettingsModal host={host} choose={choose}
           theme={theme} setTheme={setTheme} palette={palette} setPalette={setPalette}
           preferAlias={preferAlias} setPreferAlias={setPreferAlias} showCardTags={showCardTags} setShowCardTags={setShowCardTags}

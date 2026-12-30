@@ -216,10 +216,18 @@
   .subtle { color: var(--muted) }
   .text-link:hover, .subtle:hover { text-decoration: underline }
   .toolbar {
-    display: flex; align-items: center; gap: 12px; padding: 0 22px 0 20px; height: 80px;
+    display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 8px 12px;
+    padding: 10px 20px; min-height: 80px;
     flex-shrink: 0; background: var(--surface); border-bottom: 1px solid var(--line);
   }
-  .toolbar > .brand { flex: 0 0 max(162px, calc(var(--side) - 32px)) }
+  /* Wrap the action group as a unit when extensions or live counters need more room. */
+  .toolbar-filters, .toolbar-actions {
+    display: flex; align-items: center; gap: inherit; min-width: 0; flex-wrap: wrap;
+  }
+  .toolbar-filters { flex: 4 1 650px }
+  .toolbar-actions { flex: 1 1 auto }
+  .toolbar-actions > .primary { margin-inline-start: auto }
+  .toolbar-filters .brand { flex: 0 0 max(162px, calc(var(--side) - 32px)) }
   .theme-modes, .palette-options {
     display: grid; gap: 4px; margin-top: 9px;
   }
@@ -263,7 +271,7 @@
   .search input[type=search] { padding-left: 38px; background: var(--canvas); border-color: var(--line); height: 37px }
   .toolbar select { width: 108px; flex-shrink: 0 }
   .toolbar .badge { max-width: min(20vw, 264px); min-width: 112px; flex-shrink: 0 }
-  .toolbar .search { min-width: 132px }
+  .toolbar .search { flex-basis: 152px; min-width: 132px }
   .toolbar .toolbar-action { flex-shrink: 0 }
   .panes { display: grid; grid-template-columns: var(--side) minmax(0,1fr) var(--info); flex: 1; min-height: 0 }
   .sidebar, .detail { min-width: 0; overflow: auto; background: var(--surface); padding: 20px }
@@ -458,19 +466,16 @@
   .folder-art svg { position: absolute; left: 47px; top: 34px; width: 31px; height: 31px; color: white }
   @media (max-width: 1390px) {
     .toolbar { gap: 8px; padding-inline: 16px }
-    .toolbar > .brand { flex-basis: 164px }
+    .toolbar-filters .brand { flex-basis: 164px }
     .toolbar .badge { max-width: 240px }
   }
   @media (max-width: 1290px) {
     .toolbar { gap: 6px; padding-inline: 14px }
     .toolbar .primary, .toolbar .outline-btn, .toolbar .badge { padding-inline: 9px }
     .toolbar select { width: 98px }
-    .toolbar .search { flex-basis: 240px }
-    .toolbar .toolbar-action span { display: none }
     .toolbar .badge { max-width: 236px }
   }
   @media (max-width: 1120px) {
-    .toolbar > .brand { flex-basis: 28px; font-size: 0; gap: 0 }
     .toolbar .badge { max-width: 208px }
   }
   @media (max-width: 1210px) {

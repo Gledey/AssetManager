@@ -30,6 +30,7 @@ export interface Detail extends Asset {
   items: { name: string; rel_path: string; is_dir: boolean }[];
 }
 export interface Scan {
+  cli_path?: string;
   library_root: string;
   tree: Tree;
   assets: Asset[];
@@ -94,6 +95,8 @@ export interface BoothPreview {
 }
 
 export const api = {
+  purchases: <T>(request: { action: string; page?: number; items?: {id:string;title:string;shop:string}[]; missing?: number }) =>
+    invoke<T>("booth_library", { request }),
   readScriptFile: (path: string) => invoke<string>("read_script_file", { path }),
   metaInfo: (paths: string[]) => invoke<(ImportedMeta | null)[]>("read_meta_info", { paths }),
   version: (sources: string[], existing?: string) => invoke<string>("detect_version", { sources, existing }),

@@ -10,7 +10,7 @@ use std::{
 use tempfile::NamedTempFile;
 use toml_edit::{value, Array, DocumentMut, Item, Value};
 
-pub const MARKER: &str = "_meta.toml";
+pub use crate::asset_format::MARKER;
 const FIELD_ORDER: [&str; 12] = [
     "name",
     "url",
@@ -124,19 +124,7 @@ fn document(dir: &Path) -> Result<DocumentMut> {
         .with_context(|| format!("无法解析 {}", file.display()))
 }
 
-fn string(doc: &DocumentMut, key: &str) -> Option<String> {
-    doc.get(key)?.as_str().map(str::to_owned)
-}
-
-fn list(doc: &DocumentMut, key: &str) -> Vec<String> {
-    doc.get(key)
-        .and_then(Item::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect()
-}
+use crate::asset_format::{list, string};
 
 #[derive(Serialize, Default, Clone)]
 pub struct ImportedMeta {

@@ -17,6 +17,8 @@ pub struct Discovery {
 
 #[derive(Default, Serialize)]
 pub struct ScanResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cli_path: Option<String>,
     pub library_root: String,
     pub tree: Tree,
     pub assets: Vec<Asset>,
