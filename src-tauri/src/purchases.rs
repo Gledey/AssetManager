@@ -5,7 +5,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::HashSet, fs, io::Read, path::Path, sync::mpsc, time::Duration};
+use std::{fs, io::Read, path::Path, sync::mpsc, time::Duration};
 use tauri::{
     webview::NewWindowResponse, AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
@@ -13,46 +13,8 @@ use url::Url;
 
 const LABEL: &str = "booth-login";
 const LIBRARY: &str = "https://accounts.booth.pm/library";
-const MAX_BYTES: u64 = 32 * 1024 * 1024;
+use crate::purchase_format::{Product, Snapshot, MAX_BYTES};
 const SELECT: &str = include_str!("download_library.js");
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Product {
-    id: String,
-    title: String,
-    shop: String,
-}
-impl Product {
-    fn valid(&self) -> bool {
-        !self.id.is_empty()
-            && !self.id.starts_with('0')
-            && self.id.len() <= 16
-            && self.id.bytes().all(|c| c.is_ascii_digit())
-            && !self.title.trim().is_empty()
-            && [&self.title, &self.shop]
-                .iter()
-                .all(|s| s.chars().count() <= 300 && !s.chars().any(char::is_control))
-    }
-}
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Snapshot {
-    schema: u8,
-    saved: i64,
-    missing: u32,
-    items: Vec<Product>,
-}
-
-impl Snapshot {
-    fn valid(&self) -> bool {
-        let mut seen = HashSet::new();
-        self.schema == 1
-            && !self.items.is_empty()
-            && self.items.len() <= 100000
-            && self.items.iter().all(|p| p.valid() && seen.insert(&p.id))
-    }
-}
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]

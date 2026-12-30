@@ -73,3 +73,9 @@ test("a changed boundary on resume never commits partial results",async()=>{
  await sync.start("full");off();pages[0]=page(1,[4,1]);await sync.resume();
  assert.equal(sync.phase,"error");assert.deepEqual(saved,[]);
 });
+
+test("a missing old prefix cannot be silently reattached after two matching pages",async()=>{
+ const {sync,saved}=rig([page(1,[2,3]),page(2,[4,5]),page(3,[6,7],false)],[1,2,3,4,5,6,7]);
+ await sync.load();await sync.start("incremental");
+ assert.equal(sync.phase,"review");assert.equal(sync.removed,1);assert.deepEqual(saved,[]);
+});

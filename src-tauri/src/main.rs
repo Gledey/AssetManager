@@ -11,6 +11,7 @@ mod library;
 mod merge;
 mod metadata;
 mod scanner;
+mod purchase_format;
 mod purchases;
 #[cfg(test)]
 mod tests;

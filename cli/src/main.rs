@@ -3,9 +3,13 @@ mod asset_format;
 mod catalog;
 mod mcp;
 mod plan;
+#[path = "../../src-tauri/src/purchase_format.rs"]
+mod purchase_format;
+mod purchases;
 mod transaction;
 #[derive(Default)]
 struct Options {
+    purchases: Option<PathBuf>,
     catalog: Option<PathBuf>,
     history: Option<PathBuf>,
     writes: bool,
@@ -19,11 +23,12 @@ const HELP: &str = "assetctl --root <absolute library directory> COMMAND [option
   show --path REL_PATH
   files --path REL_PATH
   duplicates
+  purchases --purchases ABSOLUTE_JSON [--query TEXT] [--booth-id DIGITS]
   preview --operation classify|tag|recognize|adopt [--paths JSON_ARRAY] [--tags JSON_ARRAY]
   apply   (repeat preview arguments) --confirm DIGEST --history ABSOLUTE_DIR
   undo-preview --batch ID --history ABSOLUTE_DIR
   undo --batch ID --history ABSOLUTE_DIR --confirm UNDO_DIGEST
-  mcp [--history ABSOLUTE_DIR --enable-writes] (Windows confirmation dialog)
+  mcp [--purchases ABSOLUTE_JSON] [--history ABSOLUTE_DIR --enable-writes] (Windows confirmation dialog)
 Optional --catalog ABSOLUTE_JSON selects an offline BOOTH snapshot.
 Only ready rows on the current page are affected. Re-preview after any change.
 Use --limit 1..100 (default 20) and --offset N for search, files, duplicates and preview.
@@ -92,6 +97,7 @@ fn keys(cmd: &str) -> Result<&'static [&'static str], Error> {
         "undo_preview" => &["batch"],
         "undo" => &["batch", "confirm"],
         "stats" => &[],
+        "purchases" => &["query", "booth_id", "limit", "offset"],
         "search" => &["query", "tag", "author", "booth_id", "limit", "offset"],
         "duplicates" => &["limit", "offset"],
         "show" => &["path"],
@@ -159,6 +165,13 @@ fn run() -> Result<(), Error> {
             }
             "--json" => {}
             "--enable-writes" if !options.writes => options.writes = true,
+            "--purchases" if options.purchases.is_none() => {
+                let path = PathBuf::from(input.next().ok_or(Error::Args)?);
+                if !path.is_absolute() {
+                    return Err(Error::Args);
+                }
+                options.purchases = Some(path);
+            }
             "--catalog" if options.catalog.is_none() => {
                 options.catalog = Some(input.next().ok_or(Error::Args)?.into())
             }
@@ -203,7 +216,9 @@ fn run() -> Result<(), Error> {
         }
         return mcp::serve(&root, &options).map_err(|_| Error::Read);
     }
-    let result = if matches!(
+    let result = if command == "purchases" {
+        purchases::execute(&root, &options, &args)?
+    } else if matches!(
         command.as_str(),
         "preview" | "apply" | "undo-preview" | "undo"
     ) {

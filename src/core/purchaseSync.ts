@@ -32,6 +32,7 @@ export class PurchaseSync {
   private anchor="";
   private stable=0;
   private lastIndex=-1;
+  private furthest=-1;
   private revision=0;
   private active?:AbortController;
   private listeners=new Set<()=>void>();
@@ -68,7 +69,7 @@ export class PurchaseSync {
     this.pending.clear();this.signatures.clear();this.previous.clear();
     this.anchor="";this.error="";this.early=false;this.view=undefined;
     this.pages=this.missing=this.changed=this.added=this.stable=this.removed=0;
-    this.lastIndex=-1;
+    this.lastIndex=this.furthest=-1;
   }
   async start(mode:Mode){
     if(this.busy)return;
@@ -131,6 +132,7 @@ export class PurchaseSync {
       if(!same || this.pending.has(row.id) || (this.lastIndex>=0&&i!==this.lastIndex+1))aligned=false;
       this.lastIndex=i??-1;
       if(this.pending.has(row.id))continue;
+      if(i!==undefined)this.furthest=Math.max(this.furthest,i);
       this.pending.set(row.id,row);
       if(!known)this.added++;
       else if(!same)this.changed++;
@@ -139,6 +141,8 @@ export class PurchaseSync {
     this.stable=aligned?this.stable+1:0;
     this.pages=page.page;this.missing+=page.missing;this.view=undefined;
     this.early=this.mode==="incremental" && page.more && this.stable>=2 &&
+      // Reuse the tail only if the entire old prefix is accounted for.
+      this.pending.size-this.added===this.furthest+1 && this.furthest===this.lastIndex &&
       this.lastIndex+1<this.previous.size && this.missing===0 && !this.last?.missing;
     this.notify();
   }

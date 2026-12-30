@@ -3,11 +3,11 @@ function literal(text: string) {
   return "'" + text.replace(/['\u2018-\u201b]/g, "''") + "'";
 }
 
-export function cliConfig(exe: string | undefined, root: string) {
+export function cliConfig(exe: string | undefined, root: string, purchases?: string) {
   if (!exe || !root) return null;
   return {
     mcp: JSON.stringify({ mcpServers: {
-      assetmanager: { command: exe, args: ["mcp", "--root", root] },
+      assetmanager: { command: exe, args: ["mcp", "--root", root, ...(purchases ? ["--purchases", purchases] : [])] },
     } }, null, 2),
     powershell: "& " + literal(exe) + " --root " + literal(root) + " stats",
   };

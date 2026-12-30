@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, FolderOpen, FolderInput, Layers, Plus, RefreshCw, Search, Settings } from "lucide-react";
 import { api, categories, parent, type Asset, type Detail, type Scan } from "./api";
 import { SidebarTree, type CategoryAction } from "./SidebarTree";
+import { PurchaseButton, PurchaseCenter } from "./PurchaseCenter";
 import { BoothSyncModal } from "./BoothSyncModal";
 import { AssetGrid, type AdultFilter, type SortKey } from "./AssetGrid";
 import { AssetDetail, EmptyDetail } from "./AssetDetail";
@@ -17,7 +18,7 @@ import { categoryLabel } from "./CategoryTreePicker";
 import type { CategoryHover } from "./useCardDrag";
 import { mergeSources, useFileDrop } from "./useFileDrop";
 
-type Popup = { kind: "extension"; id: string; payload?: unknown } | { kind: "sync"; total: number; items: Asset[] } | { kind: "settings" } | ({ kind: "asset"; sources: string[] } & CreateOptions) |
+type Popup = { kind: "purchases" } | { kind: "extension"; id: string; payload?: unknown } | { kind: "sync"; total: number; items: Asset[] } | { kind: "settings" } | ({ kind: "asset"; sources: string[] } & CreateOptions) |
   { kind: "move"; asset: Asset; target: string } | { kind: "discover" } |
   { kind: "category"; action: CategoryAction; path: string };
 
@@ -235,6 +236,7 @@ export default function App() {
           <button className="outline-btn toolbar-action" aria-label="刷新" title="刷新" onClick={() => run(() => refresh(path, detail?.rel_path))}>
             <RefreshCw className={busy ? "animate-spin" : ""}/><span>刷新</span>
           </button>
+          <PurchaseButton open={() => setPopup({kind:"purchases"})} />
           {renderSlots(registry.toolbarActions, { host })}
           {count > 0 && <button className="badge" aria-label={"新发现 (" + summary + ")"} title={"新发现 (" + summary + ")"} onClick={host.openDiscover}>
             <span className="truncate">新发现 ({summary})</span>
@@ -286,6 +288,7 @@ export default function App() {
             })}>确认移动</button>
           </footer>
         </Modal>}
+        {popup?.kind === "purchases" && <PurchaseCenter scan={scan} close={close} view={host.selectAsset} />}
         {popup?.kind === "settings" && <SettingsModal host={host} choose={choose}
           theme={theme} setTheme={setTheme} palette={palette} setPalette={setPalette}
           preferAlias={preferAlias} setPreferAlias={setPreferAlias} showCardTags={showCardTags} setShowCardTags={setShowCardTags}
