@@ -59,9 +59,9 @@ if (!enabled("booth-catalog")) {
   }
 }
 const handlers = readFileSync("src-tauri/src/main.rs", "utf8").split("generate_handler![")[1].split("])")[0];
-const commands = [...handlers.matchAll(/(?:#\[cfg\(feature = "([\w-]+)"\)\]\s*)?(?:extensions::\w+::)?(\w+)\s*(?:,|$)/g)];
-assert.equal(commands.length, 43);
-assert.equal(commands.filter(([, feature]) => !feature).length, 27);
+const commands = [...handlers.matchAll(/(?:#\[cfg\(feature = "([\w-]+)"\)\]\s*)?(?:(?:extensions::\w+|purchases)::)?(\w+)\s*(?:,|$)/g)];
+assert.equal(commands.length, 44);
+assert.equal(commands.filter(([, feature]) => !feature).length, 28);
 for (const command of ["read_script_file", "read_meta_info", "adopt_booth_group", "check_merge_conflicts", "merge_into_asset"]) {
   assert.ok(commands.some(([, feature, name]) => !feature && name === command));
 }

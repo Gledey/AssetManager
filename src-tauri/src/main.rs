@@ -11,6 +11,7 @@ mod library;
 mod merge;
 mod metadata;
 mod scanner;
+mod purchases;
 #[cfg(test)]
 mod tests;
 mod version;
@@ -392,6 +393,9 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(ScriptDrop::default())
         .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                purchases::close(window.app_handle());
+            }
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                 window.state::<ScriptDrop>().remember(paths);
             }
@@ -405,6 +409,7 @@ fn main() {
         .manage(Mutex::new(Store::resolve().expect("无法初始化数据目录")));
     extensions::configure(builder)
         .invoke_handler(tauri::generate_handler![
+            purchases::booth_library,
             fetch_booth_preview,
             import_booth,
             check_merge_conflicts,
