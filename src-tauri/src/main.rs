@@ -421,6 +421,8 @@ fn main() {
             #[cfg(feature = "booth-picker")]
             extensions::booth_clues::booth_clues,
             #[cfg(feature = "booth-picker")]
+            extensions::releases::read_release_page,
+            #[cfg(feature = "booth-picker")]
             extensions::booth_clues::batch_clues,
             #[cfg(feature = "archive-export")]
             extensions::archive_export::export_asset_archive,

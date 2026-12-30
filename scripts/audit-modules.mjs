@@ -49,7 +49,7 @@ for (const [id, markers] of Object.entries({
   "booth-adopt": ["批量任务中心", "暂停并保存进度", "重新识别旧版下载库"],
   "batch-import": ["导出映射表 (.toml)", "导入映射表 (.toml)", "batch-import:modal", "确认移动纳管", "未纳管文件与文件夹"],
   "booth-batch": ["选中高置信项（跳过库内已有）", "松开以批量识别商品", "预览文件夹拆分与识别", "正在检查文件夹结构"],
-  "booth-picker": ["导入成功后在本机记住此素材名称", "数据库识别"],
+  "booth-picker": ["导入成功后在本机记住此素材名称", "数据库识别", "BOOTH 版本检查"],
 })) {
   for (const marker of markers) assert.equal(js.includes(marker), enabled(id), marker);
 }
@@ -60,7 +60,7 @@ if (!enabled("booth-catalog")) {
 }
 const handlers = readFileSync("src-tauri/src/main.rs", "utf8").split("generate_handler![")[1].split("])")[0];
 const commands = [...handlers.matchAll(/(?:#\[cfg\(feature = "([\w-]+)"\)\]\s*)?(?:(?:extensions::\w+|purchases)::)?(\w+)\s*(?:,|$)/g)];
-assert.equal(commands.length, 44);
+assert.equal(commands.length, 45);
 assert.equal(commands.filter(([, feature]) => !feature).length, 28);
 for (const command of ["read_script_file", "read_meta_info", "adopt_booth_group", "check_merge_conflicts", "merge_into_asset"]) {
   assert.ok(commands.some(([, feature, name]) => !feature && name === command));
