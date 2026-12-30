@@ -69,6 +69,9 @@ export function PurchaseCenter({scan, close, view}: {scan: Scan; close: () => vo
               {sync.saved ? "全量复查" : resume ? "从头读取" : "登录 BOOTH 并读取"}
             </button>
           </>}
+        {phase === "login" && <button className="outline-btn" onClick={() => {
+          report(""); void api.purchases({action:"returnToLibrary"}).catch(e => report(String(e)));
+        }}>已登录，返回下载库</button>}
         {!sync.busy && phase !== "review" && sync.session &&
           <button className="outline-btn" onClick={() => void sync.disconnect()}>结束会话</button>}
         {!sync.busy && (sync.saved || phase === "error") &&

@@ -38,7 +38,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 | 目录 | 职责 | 约束 |
 | :--- | :--- | :--- |
 | `src/ui/` | 跨模块共享基础 UI 原语与 `primitives.css` | 绑定 5 套亮/暗配色 Token，零业务逻辑 |
-| `src/core/` | 核心宿主 `host.ts`、扩展契约 `extension.ts`、装配层 `registry.ts`、27 条核心 `api.ts`、主视图与内置导入方式 | 零具体扩展名硬编码 |
+| `src/core/` | 核心宿主 `host.ts`、扩展契约 `extension.ts`、装配层 `registry.ts`、28 条核心 `api.ts`、主视图与内置导入方式 | 零具体扩展名硬编码 |
 | `src/extensions/<id>/` | 单个前端扩展的完整代码目录 | 必须包含 `index.ts`（默认导出 `defineExtension(...)`）；如有 IPC 必须收口在 `api.ts`；如有被其他扩展可选消费的能力放在 `service.ts`；纯逻辑保留在 `.ts` 供 Node 原生单测直接运行 |
 | `src/extensions/rules.ts` | 规则脚本共用的逐行解析、正则校验与本机存储 | 仅供扩展使用，不注册入口 |
 | `src/extensions/product.ts` | 跨扩展共享的纯类型定义 | 不含运行时代码或 IPC |
@@ -89,7 +89,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 
 ### Windows x64 便携版发布
 
-`.github/workflows/release.yml` 在单个 Windows 作业中先运行类型检查、Node 测试和四组 Rust 锁定测试（含零扩展 Core）。随后依次构建 `lite`（31 条命令）、`standalone`（38 条）和 `full`（43 条）。每次构建后立即核对预设、审计并打包，避免下一次构建覆盖当前 EXE。独立版包含本机识别、压缩包线索、批量导入、移动纳管和历史任务中心，去掉远程商品数据库和联网名称补查。三个版本获取 BOOTH 商品详情时都需要联网。
+`.github/workflows/release.yml` 在单个 Windows 作业中先运行类型检查、Node 测试和四组 Rust 锁定测试（含零扩展 Core）。随后依次构建 `lite`（32 条命令）、`standalone`（39 条）和 `full`（44 条）。每次构建后立即核对预设、审计并打包，避免下一次构建覆盖当前 EXE。独立版包含本机识别、压缩包线索、批量导入、移动纳管和历史任务中心，去掉远程商品数据库和联网名称补查。三个版本获取 BOOTH 商品详情时都需要联网。
 
 推送 `v*` 标签或手动触发均生成三份 Actions 构件。仅在 `v*` 标签上发布 GitHub Release。文件名为 `AssetManager-<ref>-windows-x64-<variant>-portable.zip`，分支名中的 `/` 会替换为 `-`。包内放入 `AssetManager.exe` 与仓库中的 `README.md`、`LICENSE`、`THIRD_PARTY_LICENSES.md`。
 
@@ -103,7 +103,7 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 | 类别 | 成员 | 说明 |
 | :--- | :--- | :--- |
 | **只读实时状态** | `scan`、`root`、`activeCategory`、`selectedAsset`、`busy`、`revision`、`deleteSourceDefault` | 首次选库前 `scan` 为 `undefined`，`root` 为 `""` |
-| **核心文件操作** | `api`（27 条核心命令）、`pickFiles(opts)`、`pickCover()` | `pickFiles` 恒返回 `string[]`（取消为空数组）；扩展自有命令必须收口在各自 `api.ts` |
+| **核心文件操作** | `api`（28 条核心命令）、`pickFiles(opts)`、`pickCover()` | `pickFiles` 恒返回 `string[]`（取消为空数组）；扩展自有命令必须收口在各自 `api.ts` |
 | **同名冲突** | `resolveMergeConflicts(plans)` | 按目标资源汇总决议。无冲突直接放行，取消返回 `null`，调用方必须停止写入。 |
 | **分类推荐** | `suggestCategory(preview)` | 按顺序询问可用的分类解析器，未命中返回 `undefined`。单件和批量导入共用此入口 |
 | **事务与刷新** | `run(action)`、`refresh(category?, selection?, regroup?)` | `run` 保证进程内串行互斥与统一错误提示，避免嵌套调用；变更磁盘后按需调用 `refresh` |
@@ -111,12 +111,12 @@ src/extensions/<id>/（可插拔扩展，按 DAG 依赖其他扩展或通过 ser
 | **弹窗与反馈** | `openModal(id, payload?)`、`closeModal()`、`notify(msg, opts?)`、`finishImport(cat, rel, notice?)` | `notify` 支持 `kind: "toast" | "modal" | "error"`、`duration` 与可交互 `action` 按钮；导入完成后统一调用 `finishImport` 防止刷新报错导致重复提交 |
 
 ### 4.2 IPC 命令单一归属铁律
-- 全部 `invoke(...)` 调用只允许写在所属模块的 `api.ts`（Core 的 27 条位于 `src/core/api.ts`，扩展的 16 条位于各自 `src/extensions/<id>/api.ts`）。
+- 全部 `invoke(...)` 调用只允许写在所属模块的 `api.ts`（Core 的 28 条位于 `src/core/api.ts`，扩展的 16 条位于各自 `src/extensions/<id>/api.ts`）。
 - 禁止在组件或工具文件中裸调 `invoke`；`tests/extensionBoundaries.test.mjs` 会校验全部前端 `invoke` 归属与 `src-tauri/src/main.rs` 的 `generate_handler![]` 1:1 严格一致。
 
 ### 4.3 同商品合并导入
 
-全量共 43 条命令。`read_meta_info` 与 `read_script_file`（配合原生 `ScriptDrop` 30 秒单次拖放令牌）属于 Core。单件与批量共用 `src/core/metaLinks.ts` 的链接选择与路径映射。扩展须尊重 `ctx.probing`，优先使用来源直属描述的 BOOTH 链接。目录拆分遇到直属标记就停止。外部单目录的解包、版本检测、个人字段继承与合并回收均由 Rust Core 实现。
+全量共 44 条命令。`read_meta_info` 与 `read_script_file`（配合原生 `ScriptDrop` 30 秒单次拖放令牌）属于 Core。单件与批量共用 `src/core/metaLinks.ts` 的链接选择与路径映射。扩展须尊重 `ctx.probing`，优先使用来源直属描述的 BOOTH 链接。目录拆分遇到直属标记就停止。外部单目录的解包、版本检测、个人字段继承与合并回收均由 Rust Core 实现。
 
 `adopt_booth_group`、`check_merge_conflicts` 与 `merge_into_asset` 是所有版本常驻的 Core 命令。`src/core/itemId.ts` 提供 `findDuplicateInCategory` 和 `findOtherDuplicates`，按 BOOTH 编号和完整父路径查找。`CreateAssetModal` 统一显示单件重复提示，识别扩展仅提供候选与别名。手填链接和数据库识别复用 `submitBooth`，手动录入可改名独立新建。
 

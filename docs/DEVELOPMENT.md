@@ -336,7 +336,7 @@ await invoke("update_asset", {
 - 主站与店铺的语言段均可省略，例如 `https://booth.pm/items/1234567`。允许查询串、锚点和结尾斜杠。
 - `itemId` 与 `item_id` 分别校验前后端输入。后端要求 ID 为 ASCII 数字。
 - 仅用 ID 构建 `https://booth.pm/en/items/<id>.json`，保持英文分类名。
-- 客户端使用 HTTPS、系统代理和 15 秒超时。商品请求携带 `adult=confirmed`，不提供账户登录能力。
+- 客户端使用 HTTPS、系统代理和 15 秒超时。商品请求携带 `adult=confirmed`，不使用登录会话。已购列表单独使用 BOOTH 官方临时窗口，登录页不执行商品提取脚本。
 - 官方 `url` 去除首尾空格，缺失时回退至 `https://booth.pm/zh-cn/items/<id>`。
 - `shop.name` 映射作者。`tags[].name` 去空、去重并保序，也容忍字符串元素。
 - 首图来自 `images[0].original`。预览仅回传 `has_cover`，不传下载地址。
@@ -587,7 +587,7 @@ node scripts/audit-modules.mjs full
 
 `build:modules` 只构建前端，`desktop:dev` 和 `desktop:build` 同步传入 Vite 与 Cargo。省略参数时读取进程变量 `VITE_MODULES`，未设置时默认全量。预设支持 `core` / 空字符串（不启用扩展）、`lite`（`archive-export,auto-category,batch-import,bundled-font,title-cleaner`）、`standalone`（独立版，在精简版基础上增加 `archive-clues,booth-adopt,booth-batch,booth-picker`，不含远程数据库与联网补查）、`full` / `extensions`（全部 11 项）。自定义列表自动补齐依赖，但不可与预设混拼。比如 `booth-batch,name-search` 同时启用 `batch-import`、`booth-picker` 和 `booth-catalog`。名称补查至少需要 `booth-batch` 或 `booth-adopt` 之一。切换组合后重启开发服务。
 
-Rust 按特性注册 16 个扩展命令。前端核心只调用 `src/core/api.ts` 中的 27 条命令，扩展命令封装在各模块的 `api.ts`。Core 和 UI 不能直接导入扩展。运行时通过 `virtual:modules` 使用构建时选中的静态入口。没有目录服务时，识别使用当前库的已有商品和别名，单件导入、同步和原地纳管仍会访问 BOOTH。
+Rust 按特性注册 16 个扩展命令。前端核心只调用 `src/core/api.ts` 中的 28 条命令，扩展命令封装在各模块的 `api.ts`。Core 和 UI 不能直接导入扩展。运行时通过 `virtual:modules` 使用构建时选中的静态入口。没有目录服务时，识别使用当前库的已有商品和别名，单件导入、同步和原地纳管仍会访问 BOOTH。
 
 扩展专属 CSS 由其入口导入，Tailwind 只扫描 core、ui 和启用的前端扩展目录。请让 `main.tsx` 先加载全局样式，以固定 Tailwind 的层叠顺序。
 
@@ -597,7 +597,7 @@ Rust 按特性注册 16 个扩展命令。前端核心只调用 `src/core/api.ts
 
 | 特性 | 作用与命令 |
 |---|---|
-| 无扩展 | 保留 27 个核心命令，含单件 BOOTH、版本检测、文件夹封面、同名合并、直属 `_meta.toml` 读取与拖放脚本读取 `read_script_file`。扫描忽略 `regroup`，保留分类的 `explicit`，发现项的 `folder_id` 为 `null`。 |
+| 无扩展 | 保留 28 个核心命令，含单件 BOOTH、版本检测、文件夹封面、同名合并、直属 `_meta.toml` 读取与拖放脚本读取 `read_script_file`。扫描忽略 `regroup`，保留分类的 `explicit`，发现项的 `folder_id` 为 `null`。 |
 | `archive-export` | 依赖可选 `zip` crate，提供 `export_asset_archive`（原生另存为、流式平铺打包并内存中移除 `_meta.toml` 的 `created_at`、过滤系统垃圾与链接）与 `reveal_exported_archive`（凭会话 `request_id` 在资源管理器定位选中刚导出的文件）。 |
 | `booth-picker` | 提供 `booth_clues` 与共享的 `batch_clues`。 |
 | `archive-clues` | 为 picker 提供只读压缩包文件名和说明文档，不增加命令。 |

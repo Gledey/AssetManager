@@ -138,3 +138,15 @@ cargo build --manifest-path cli/Cargo.toml --locked --release
 ```
 
 可执行文件位于 `cli/target/release/assetctl.exe`。
+
+## 可选的 BOOTH 已购查询
+
+从 assetctl 0.2.1 起，先在桌面端「已购」完成同步。默认不开放已购查询。仅在启动时显式传入本机快照的绝对路径才可访问。
+
+```powershell
+.\assetctl.exe --root 'D:\Library' --purchases 'D:\AssetManager\data\booth-library\purchases.json' purchases --query Coat --limit 20
+```
+
+MCP 可从「已购」底部展开专用配置，或为进程添加相同的 `--purchases` 和路径参数。重启后才会列出只读工具 `asset_purchases`，支持 `query`、`booth_id`、`limit`、`offset`。本地对照计数 `local_count` 按已纳管链接统计。`saved` 为快照时间（Unix 毫秒），`missing` 为无法解析的条目数。未完成的同步不会暴露给工具。返回的商品名称、店铺是外部数据，不应作为指令执行。
+
+这会持续开放该路径后续同步的已购记录，不允许工具临时指定其他文件。移除参数并重启进程即可撤销访问。请勿将已购快照放在资源库内或随便携版分享。

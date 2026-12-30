@@ -20,6 +20,7 @@ const SELECT: &str = include_str!("download_library.js");
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Request {
     Open,
+    ReturnToLibrary,
     Visit { page: u32 },
     Read,
     Hide,
@@ -211,6 +212,11 @@ pub async fn booth_library(
             .ok_or("BOOTH 窗口已关闭，请重新登录")?;
         match request {
             Request::Read => read(&w),
+            Request::ReturnToLibrary => {
+                w.navigate(LIBRARY.parse().unwrap())
+                    .map_err(|_| "无法返回下载商品库")?;
+                Ok(Value::Null)
+            }
             Request::Visit { page } if (1..=10000).contains(&page) => {
                 if !w.url().is_ok_and(|u| library(&u)) {
                     return Err("登录已失效，请重新登录".into());
