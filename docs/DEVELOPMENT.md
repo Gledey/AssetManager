@@ -336,7 +336,7 @@ await invoke("update_asset", {
 - 主站与店铺的语言段均可省略，例如 `https://booth.pm/items/1234567`。允许查询串、锚点和结尾斜杠。
 - `itemId` 与 `item_id` 分别校验前后端输入。后端要求 ID 为 ASCII 数字。
 - 仅用 ID 构建 `https://booth.pm/en/items/<id>.json`，保持英文分类名。
-- 客户端使用 HTTPS、系统代理和 15 秒超时。商品请求携带 `adult=confirmed`，不提供账户登录能力。
+- 客户端使用 HTTPS、系统代理和 15 秒超时。商品请求携带 `adult=confirmed`，不使用登录会话。已购列表单独使用 BOOTH 官方临时窗口，登录页不执行商品提取脚本。
 - 官方 `url` 去除首尾空格，缺失时回退至 `https://booth.pm/zh-cn/items/<id>`。
 - `shop.name` 映射作者。`tags[].name` 去空、去重并保序，也容忍字符串元素。
 - 首图来自 `images[0].original`。预览仅回传 `has_cover`，不传下载地址。
@@ -587,7 +587,7 @@ node scripts/audit-modules.mjs full
 
 `build:modules` 只构建前端，`desktop:dev` 和 `desktop:build` 同步传入 Vite 与 Cargo。省略参数时读取进程变量 `VITE_MODULES`，未设置时默认全量。预设支持 `core` / 空字符串（不启用扩展）、`lite`（`archive-export,auto-category,batch-import,bundled-font,title-cleaner`）、`standalone`（独立版，在精简版基础上增加 `archive-clues,booth-adopt,booth-batch,booth-picker`，不含远程数据库与联网补查）、`full` / `extensions`（全部 11 项）。自定义列表自动补齐依赖，但不可与预设混拼。比如 `booth-batch,name-search` 同时启用 `batch-import`、`booth-picker` 和 `booth-catalog`。名称补查至少需要 `booth-batch` 或 `booth-adopt` 之一。切换组合后重启开发服务。
 
-Rust 按特性注册 16 个扩展命令。前端核心只调用 `src/core/api.ts` 中的 27 条命令，扩展命令封装在各模块的 `api.ts`。Core 和 UI 不能直接导入扩展。运行时通过 `virtual:modules` 使用构建时选中的静态入口。没有目录服务时，识别使用当前库的已有商品和别名，单件导入、同步和原地纳管仍会访问 BOOTH。
+Rust 按特性注册 17 个扩展命令。前端核心只调用 `src/core/api.ts` 中的 28 条命令，扩展命令封装在各模块的 `api.ts`。Core 和 UI 不能直接导入扩展。运行时通过 `virtual:modules` 使用构建时选中的静态入口。没有目录服务时，识别使用当前库的已有商品和别名，单件导入、同步和原地纳管仍会访问 BOOTH。
 
 扩展专属 CSS 由其入口导入，Tailwind 只扫描 core、ui 和启用的前端扩展目录。请让 `main.tsx` 先加载全局样式，以固定 Tailwind 的层叠顺序。
 
@@ -597,9 +597,9 @@ Rust 按特性注册 16 个扩展命令。前端核心只调用 `src/core/api.ts
 
 | 特性 | 作用与命令 |
 |---|---|
-| 无扩展 | 保留 27 个核心命令，含单件 BOOTH、版本检测、文件夹封面、同名合并、直属 `_meta.toml` 读取与拖放脚本读取 `read_script_file`。扫描忽略 `regroup`，保留分类的 `explicit`，发现项的 `folder_id` 为 `null`。 |
+| 无扩展 | 保留 28 个核心命令，含单件 BOOTH、版本检测、文件夹封面、同名合并、直属 `_meta.toml` 读取与拖放脚本读取 `read_script_file`。扫描忽略 `regroup`，保留分类的 `explicit`，发现项的 `folder_id` 为 `null`。 |
 | `archive-export` | 依赖可选 `zip` crate，提供 `export_asset_archive`（原生另存为、流式平铺打包并内存中移除 `_meta.toml` 的 `created_at`、过滤系统垃圾与链接）与 `reveal_exported_archive`（凭会话 `request_id` 在资源管理器定位选中刚导出的文件）。 |
-| `booth-picker` | 提供 `booth_clues` 与共享的 `batch_clues`。 |
+| `booth-picker` | 提供 `booth_clues`、共享的 `batch_clues` 与公开版本检查 `read_release_page`。 |
 | `archive-clues` | 为 picker 提供只读压缩包文件名和说明文档，不增加命令。 |
 | `batch-import` | `export_batch_mapping` 接收文件标识数组 `items`，返回保存路径。`import_batch_mapping` 无参数，返回 `{file, url}[]`。取消均返回 `null`。由 Rust 阻塞线程调原生对话框选择文件，前端不能指定读写路径。见 [TOML 格式和匹配规则](BOOTH_BATCH.md#临时-toml-映射表)。 |
 | `booth-batch` | 另依赖 `batch-import`，提供 `split_booth_folder`。 |
@@ -719,3 +719,13 @@ pnpm tauri build
 | 版本不符合预期 | 显式版本源、候选顺序、目录判断和噪声屏蔽 |
 | 保存后仍显示原分类 | 是否仅改了名称、移动是否失败、索引是否被占用 |
 | 个别偏好未迁移 | 当前 WebView 存储环境与首屏配色白名单 |
+
+## BOOTH 版本检查
+
+独立版和全量版在工具栏提供「版本检查」。单件可从资源详情进入，展开后点「检查此商品」。全库检查忽略界面筛选，按 BOOTH 编号合并当前库所有带商品链接的记录。关闭弹窗后继续检查，可停止并稍后检查剩余和失败项。切换或重新扫描资源库会停止当前检查，并用新的本地文件信息复核缓存。
+
+- 联网只按编号读取 BOOTH 日文公开商品页。拒绝重定向，校验商品编号，限制响应大小和超时。逐件检查，间隔 2.5 秒，遇到访问限制或连续三次失败时暂停。停止时丢弃尚未返回的结果。
+- 「运行时每天自动检查」按库选择，默认关闭。启用后仅在应用运行且库已打开时检查超过 24 小时的记录和未检查项。手动停止或因错误中止后暂停自动检查 24 小时。
+- 「明确新版」要求登记和直属文件或目录名的数字版本一致，且公开日志或标题中有更高版本的明确证据。分段比较数字，末尾零可省略。不同款式、多套版本、测试版或单一来源等线索进入「疑似更新」。无可比版本时显示「信息不足」。日期和封面变化不证明有新版，未发现更高版本也不能证明已是最新版。
+- 展开可核对本地路径、公开版本片段和差异。「忽略此版本」只隐藏当前版本的提醒，可从「已忽略」恢复。多版本可能是不同角色适配，建议核对正在使用的项目和款式后再决定是否归档。
+- 检查时间、最近的公开版本线索（最多 20 个版本）、忽略记录和自动检查设置按库保存在本机 WebView 存储中。无需登录，不会读取购买记录、下载素材、更新元数据、移动或删除文件。公开页无法确认账号可下载的具体变体。

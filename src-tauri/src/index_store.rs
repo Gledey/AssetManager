@@ -222,27 +222,7 @@ pub fn display(path: &Path) -> String {
     dunce::simplified(path).to_string_lossy().into_owned()
 }
 
-pub fn junk(name: &str) -> bool {
-    [
-        ".git",
-        "Thumbs.db",
-        "desktop.ini",
-        "$RECYCLE.BIN",
-        "System Volume Information",
-    ]
-    .iter()
-    .any(|s| name.eq_ignore_ascii_case(s))
-}
-
-pub fn link(meta: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        meta.file_attributes() & 0x400 != 0
-    }
-    #[cfg(not(windows))]
-    meta.is_symlink()
-}
+pub use crate::asset_format::{junk, link};
 
 pub fn join(parent: &str, name: &str) -> String {
     if parent.is_empty() {

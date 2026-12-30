@@ -1,5 +1,6 @@
 import type { ComponentType, ReactNode } from "react";
 import type { Asset, BoothPreview, CreateResult, MergeResult, Detail, Fields, Scan } from "./api";
+import type { PurchaseSync } from "./purchaseSync";
 import type { CoreHost } from "./host";
 import type { WorkbenchProps } from "./UntrackedDrawer";
 import type { useBoothPreview } from "./useBoothPreview";
@@ -7,6 +8,7 @@ import type { useBoothPreview } from "./useBoothPreview";
 export type HostProps = { host: CoreHost };
 export type ModalProps = HostProps & { payload?: unknown };
 export type DetailProps = HostProps & { asset: Detail; editing: boolean };
+export type PurchasePanelProps = HostProps & { sync: PurchaseSync };
 export type GridProps = HostProps & { visible: Asset[]; sync: (total: number, items: Asset[]) => void };
 export type DropContext = HostProps & { destination: "main" | "create"; paths: string[] };
 
@@ -112,6 +114,7 @@ export type BadgeProps = HostProps & { asset: Asset };
 export interface ExtensionDefinition {
   id: string;
   effects?: Effect[];
+  purchasePanels?: (View<PurchasePanelProps> & { title: string })[];
   toolbarActions?: View<HostProps>[];
   overlays?: View<HostProps>[];
   modals?: View<ModalProps>[];
@@ -151,6 +154,7 @@ export function assemble(definitions: readonly ExtensionDefinition[]) {
   }
   return {
     effects: collect(d => d.effects),
+    purchasePanels: collect(d => d.purchasePanels),
     toolbarActions: collect(d => d.toolbarActions),
     overlays: collect(d => d.overlays),
     modals: collect(d => d.modals),

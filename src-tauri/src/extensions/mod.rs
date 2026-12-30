@@ -10,6 +10,8 @@ pub(crate) mod batch_mapping;
 pub(crate) mod booth_clues;
 #[cfg(feature = "booth-catalog")]
 pub(crate) mod catalog_fetch;
+#[cfg(feature = "booth-picker")]
+pub(crate) mod releases;
 #[cfg(feature = "booth-adopt")]
 pub(crate) mod commands;
 #[cfg(feature = "booth-adopt")]

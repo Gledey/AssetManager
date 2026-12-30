@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod asset_format;
 mod booth;
 mod extensions;
 #[cfg(windows)]
@@ -10,6 +11,8 @@ mod library;
 mod merge;
 mod metadata;
 mod scanner;
+mod purchase_format;
+mod purchases;
 #[cfg(test)]
 mod tests;
 mod version;
@@ -39,12 +42,21 @@ fn allow_cover(app: &AppHandle, asset: &Asset) -> Result<()> {
     Ok(())
 }
 
+// Only advertise the companion shipped beside this executable. Never resolve via PATH.
+fn companion_path(exe: &std::path::Path) -> Option<String> {
+    let cli = exe.with_file_name("assetctl.exe");
+    let info = cli.symlink_metadata().ok()?;
+    (info.is_file() && info.len() > 0 && !index_store::link(&info))
+        .then(|| index_store::display(&cli))
+}
+
 #[tauri::command(async)]
 fn scan_library(state: Backend<'_>, app: AppHandle, regroup: Option<bool>) -> Reply<ScanResult> {
     run_store(state, |s| {
-        let result = s
+        let mut result = s
             .library()?
             .scan_with(extensions::scan_policy(regroup.unwrap_or(false)))?;
+        result.cli_path = std::env::current_exe().ok().and_then(|exe| companion_path(&exe));
         for asset in &result.assets {
             allow_cover(&app, asset)?
         }
@@ -382,6 +394,9 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(ScriptDrop::default())
         .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                purchases::close(window.app_handle());
+            }
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                 window.state::<ScriptDrop>().remember(paths);
             }
@@ -395,6 +410,7 @@ fn main() {
         .manage(Mutex::new(Store::resolve().expect("无法初始化数据目录")));
     extensions::configure(builder)
         .invoke_handler(tauri::generate_handler![
+            purchases::booth_library,
             fetch_booth_preview,
             import_booth,
             check_merge_conflicts,
@@ -404,6 +420,8 @@ fn main() {
             detect_version,
             #[cfg(feature = "booth-picker")]
             extensions::booth_clues::booth_clues,
+            #[cfg(feature = "booth-picker")]
+            extensions::releases::read_release_page,
             #[cfg(feature = "booth-picker")]
             extensions::booth_clues::batch_clues,
             #[cfg(feature = "archive-export")]

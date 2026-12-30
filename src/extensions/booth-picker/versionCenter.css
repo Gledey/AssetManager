@@ -1,0 +1,21 @@
+.release-center { font-size:13px; line-height:1.6 }
+.release-center small { display:block; overflow-wrap:anywhere }
+.release-tools { display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin:12px 0 }
+.release-tools label { display:flex; gap:6px; align-items:center }
+.release-tools input[type=search] { flex:1; min-width:155px }
+.release-tools select { width:auto; max-width:100% }
+.release-center progress { display:block; width:100%; accent-color:var(--green); margin-bottom:6px; height:8px }
+.release-list { margin-top:10px; max-height:43vh; overflow:auto; padding-right:5px }
+.release-row { border-bottom:1px solid var(--line) }
+.release-summary { display:flex; align-items:center; gap:10px; width:100%; padding:11px 7px; text-align:left; border-radius:7px }
+.release-summary:hover { background:var(--hover) }
+.release-summary div { min-width:0; flex:1 }
+.release-summary strong { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.release-summary[aria-expanded=true] strong { white-space:normal; overflow-wrap:anywhere }
+.release-summary span,.release-button b { background:var(--hover); color:var(--secondary); font-size:12px; padding:3px 8px; border-radius:8px }
+.release-summary [data-state=new],.release-button b { background:var(--accent); color:white }
+.release-summary [data-state=possible] { background:var(--tint); color:var(--green); font-weight:bold }
+.release-info { padding:12px; border:1px solid var(--line); border-radius:9px; margin-bottom:10px; overflow-wrap:anywhere }
+.release-info summary { font-weight:600; padding:7px 0; cursor:pointer }
+.release-note { border-left:2px solid var(--green); padding-left:9px; margin:7px 0 }
+.release-detail { margin-bottom:10px; font-size:13px }
